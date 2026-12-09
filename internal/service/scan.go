@@ -87,6 +87,9 @@ func (s *Scan) Do(parentCtx context.Context, seq iter.Seq2[model.Entry, error]) 
 }
 
 func (s *Scan) scan(ctx context.Context, entry model.Entry) ([]model.Detection, error) {
+	if r, ok := entry.(model.Releaser); ok {
+		defer r.Release()
+	}
 	ctx = log.ContextAttrs(ctx, slog.String("location", entry.Location()))
 	slog.DebugContext(ctx, "scanning")
 	if ctx.Err() != nil {

@@ -2,7 +2,9 @@ package walk
 
 import (
 	"archive/tar"
+	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/anchore/stereoscope/pkg/file"
@@ -27,4 +29,32 @@ func TestIsHardLink(t *testing.T) {
 	require.False(t, isHardLink(img, filenode.FileNode{}), "a node without a reference")
 	require.False(t, isHardLink(img, filenode.FileNode{Reference: file.NewFileReference("/missing")}),
 		"a reference missing from the catalog")
+}
+
+func TestImageRefs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("cleans up after the walk and every entry", func(t *testing.T) {
+		t.Parallel()
+		var cleanups atomic.Int32
+		refs := newImageRefs(t.Context(), func() error {
+			cleanups.Add(1)
+			return nil
+		})
+		refs.acquire()
+		refs.acquire()
+
+		refs.release()
+		refs.release()
+		require.Zero(t, cleanups.Load(), "an entry is still being scanned")
+
+		refs.release()
+		require.EqualValues(t, 1, cleanups.Load())
+	})
+
+	t.Run("a cleanup error is not fatal", func(t *testing.T) {
+		t.Parallel()
+		refs := newImageRefs(t.Context(), func() error { return errors.New("busy") })
+		require.NotPanics(t, refs.release)
+	})
 }
