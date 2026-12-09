@@ -185,6 +185,13 @@ func TestParseCertificates(t *testing.T) {
 		_, err := x509compat.ParseCertificates(der)
 		require.EqualError(t, err, "x509: malformed tbs certificate")
 	})
+	t.Run("a leading non-certificate element is an error", func(t *testing.T) {
+		t.Parallel()
+		der := append([]byte{0x02, 0x01, 0x01}, malformed...)
+		certs, err := x509compat.ParseCertificates(der)
+		require.Nil(t, certs)
+		require.EqualError(t, err, "x509: malformed certificate")
+	})
 }
 
 func TestParseCertificateRequest(t *testing.T) {

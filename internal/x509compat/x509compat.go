@@ -59,8 +59,11 @@ func ParseCertificates(der []byte) ([]*x509.Certificate, error) {
 	rest := cryptobyte.String(der)
 	for !rest.Empty() {
 		var elem cryptobyte.String
+		// ReadASN1Element consumes an element of another type before it
+		// fails, so the error comes from the input as it was before the read.
+		before := rest
 		if !rest.ReadASN1Element(&elem, asn1.SEQUENCE) {
-			_, err = x509.ParseCertificate(rest)
+			_, err = x509.ParseCertificate(before)
 			return nil, err
 		}
 		cert, err := ParseCertificate(elem)
