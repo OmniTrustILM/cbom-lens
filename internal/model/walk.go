@@ -12,3 +12,10 @@ type Entry interface {
 	Open() (io.ReadCloser, error)
 	Stat() (fs.FileInfo, error)
 }
+
+// Releaser is implemented by an Entry whose source holds resources, such as
+// the unpacked layers of a container image, until every entry from it has
+// been scanned. The scanner calls Release once it is done with the entry.
+type Releaser interface {
+	Release()
+}

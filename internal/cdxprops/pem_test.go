@@ -27,6 +27,7 @@ import (
 	"github.com/OmniTrustILM/cbom-lens/internal/log"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 	pemscan "github.com/OmniTrustILM/cbom-lens/internal/scanner/pem"
+	"github.com/OmniTrustILM/cbom-lens/internal/x509compat"
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
 	"github.com/stretchr/testify/require"
@@ -1229,7 +1230,7 @@ func csrWithSPKI(t *testing.T, subject pkix.Name, algorithm pkix.AlgorithmIdenti
 	})
 	require.NoError(t, err)
 
-	csr, err := x509.ParseCertificateRequest(der)
+	csr, err := x509compat.ParseCertificateRequest(der)
 	require.NoError(t, err, "an unrecognised SPKI algorithm must still parse")
 	return csr
 }
@@ -1422,7 +1423,7 @@ func TestPEMBundle_TwoCRLsSameIssuerStayDistinct(t *testing.T) {
 		}, ca.Cert, signer)
 		require.NoError(t, err)
 
-		crl, err := x509.ParseRevocationList(der)
+		crl, err := x509compat.ParseRevocationList(der)
 		require.NoError(t, err)
 		return crl
 	}
@@ -1473,7 +1474,7 @@ func TestPEMBundle_EmptyDNFallsBackToUnknown(t *testing.T) {
 
 	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
 	require.NoError(t, err)
-	csr, err := x509.ParseCertificateRequest(csrDER)
+	csr, err := x509compat.ParseCertificateRequest(csrDER)
 	require.NoError(t, err)
 	require.Empty(t, csr.Subject.String(), "the request's subject must really be empty")
 
@@ -1487,7 +1488,7 @@ func TestPEMBundle_EmptyDNFallsBackToUnknown(t *testing.T) {
 	}
 	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, key.Public(), key)
 	require.NoError(t, err)
-	ca, err := x509.ParseCertificate(caDER)
+	ca, err := x509compat.ParseCertificate(caDER)
 	require.NoError(t, err)
 	require.Empty(t, ca.Subject.String(), "the issuer's subject must really be empty")
 
@@ -1497,7 +1498,7 @@ func TestPEMBundle_EmptyDNFallsBackToUnknown(t *testing.T) {
 		NextUpdate: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC),
 	}, ca, key)
 	require.NoError(t, err)
-	crl, err := x509.ParseRevocationList(crlDER)
+	crl, err := x509compat.ParseRevocationList(crlDER)
 	require.NoError(t, err)
 	require.Empty(t, crl.Issuer.String(), "the list's issuer must really be empty")
 
@@ -1614,7 +1615,7 @@ func csrFor(t *testing.T, commonName string, key crypto.PrivateKey) *x509.Certif
 		Subject: pkix.Name{CommonName: commonName},
 	}, key)
 	require.NoError(t, err)
-	csr, err := x509.ParseCertificateRequest(der)
+	csr, err := x509compat.ParseCertificateRequest(der)
 	require.NoError(t, err)
 	return csr
 }
@@ -1858,7 +1859,7 @@ func crlSignedWith(t *testing.T, algo x509.SignatureAlgorithm) *x509.RevocationL
 	}, ca.Cert, signer)
 	require.NoError(t, err)
 
-	crl, err := x509.ParseRevocationList(der)
+	crl, err := x509compat.ParseRevocationList(der)
 	require.NoError(t, err)
 	require.Equal(t, algo, crl.SignatureAlgorithm,
 		"the fixture must be signed with the algorithm under test")
@@ -1964,7 +1965,7 @@ func crlWithSubstitutedSignatureOID(t *testing.T) *x509.RevocationList {
 		"the OID must appear exactly twice, or the substitution is not the one described")
 	patched := bytes.ReplaceAll(signed.Raw, from, to)
 
-	crl, err := x509.ParseRevocationList(patched)
+	crl, err := x509compat.ParseRevocationList(patched)
 	require.NoError(t, err, "an unrecognised signature OID must still parse")
 	require.Equal(t, x509.UnknownSignatureAlgorithm, crl.SignatureAlgorithm,
 		"the fixture must reach the unrecognised-algorithm path")

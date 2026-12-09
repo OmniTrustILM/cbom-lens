@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"log/slog"
 
+	"github.com/OmniTrustILM/cbom-lens/internal/x509compat"
 	keystore "github.com/pavlo-v-chernykh/keystore-go/v4"
 )
 
@@ -77,14 +78,14 @@ func jksAll(b []byte) ([]*x509.Certificate, string) {
 		for _, alias := range aliases {
 			// 1) TrustedCertificateEntry
 			if tce, err := ks.GetTrustedCertificateEntry(alias); err == nil {
-				if c, err := x509.ParseCertificate(tce.Certificate.Content); err == nil {
+				if c, err := x509compat.ParseCertificate(tce.Certificate.Content); err == nil {
 					out = append(out, c)
 				}
 			}
 			// 2) PrivateKeyEntry -> includes certificate chain
 			if pke, err := ks.GetPrivateKeyEntry(alias, []byte(pw)); err == nil {
 				for _, kc := range pke.CertificateChain {
-					if c, err := x509.ParseCertificate(kc.Content); err == nil {
+					if c, err := x509compat.ParseCertificate(kc.Content); err == nil {
 						out = append(out, c)
 					}
 				}

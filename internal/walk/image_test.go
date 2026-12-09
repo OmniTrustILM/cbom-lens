@@ -338,6 +338,36 @@ RUN echo "this is a new layer, longer content is 42" > /a/c/c.txt
 		stats := maps.Collect(counter.Stats())
 		t.Logf("stats=%+v", stats)
 	})
+
+	t.Run("image is cleaned up once its entries are released", func(t *testing.T) {
+		config := model.ContainerConfig{
+			Name:   t.Name(),
+			Type:   model.ContainerTypeDocker,
+			Host:   host,
+			Images: []string{info.Image},
+		}
+		var kept model.Entry
+		for entry, err := range walk.Images(t.Context(), stats.New(t.Name()), model.ContainersConfig{config}) {
+			require.NoError(t, err)
+			if kept == nil && strings.HasSuffix(entry.Location(), "/a/a.txt") {
+				kept = entry
+			}
+			entry.(model.Releaser).Release()
+		}
+		require.NotNil(t, kept)
+
+		_, err := readEntry(kept)
+		require.Error(t, err, "the image's layers are closed")
+	})
+}
+
+func readEntry(entry model.Entry) ([]byte, error) {
+	f, err := entry.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return io.ReadAll(f)
 }
 
 type then struct {

@@ -139,9 +139,6 @@ func compileSchemaSet(fsys fs.FS, set schemaSet) (*jss.Schema, error) {
 		if err != nil {
 			return nil, fmt.Errorf("compiling subschema %s: %w", sub.uri, err)
 		}
-		// Belt and braces: force-register the subschema under the absolute
-		// URI, even when its $id already matches it.
-		compiler.SetSchema(sub.uri, subSchema)
 		all = append(all, compiled{path: sub.path, schema: subSchema})
 	}
 

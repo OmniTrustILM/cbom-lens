@@ -2,8 +2,9 @@ package x509
 
 import (
 	"context"
-	"crypto/x509"
 	"log/slog"
+
+	"github.com/OmniTrustILM/cbom-lens/internal/x509compat"
 )
 
 // derScanner handles raw DER certificate detection
@@ -16,7 +17,7 @@ func (d derScanner) scan(ctx context.Context, b []byte) []certHit {
 	var out []certHit
 
 	// Try to parse as raw DER certificates first
-	if cs, err := x509.ParseCertificates(b); err == nil {
+	if cs, err := x509compat.ParseCertificates(b); err == nil {
 		for _, c := range cs {
 			if c != nil {
 				out = append(out, certHit{Cert: c, Source: "DER"})

@@ -1,6 +1,7 @@
 package walk
 
 import (
+	"archive/tar"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"io/fs"
 	"iter"
 	"log/slog"
+	"sync/atomic"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/log"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
@@ -107,14 +109,21 @@ func image1(ctx context.Context, counter *stats.Stats, name string, image *image
 	}
 
 	return func(yield func(model.Entry, error) bool) {
+		refs := newImageRefs(func() {
+			if err := image.Cleanup(); err != nil {
+				slog.DebugContext(ctx, "can't clean up image", "error", err)
+			}
+		})
+		defer refs.release()
 		done := make(chan struct{})
 		fn := func(path file.Path, node filenode.FileNode) error {
 			counter.IncFiles()
-			if node.FileType != file.TypeRegular {
+			if node.FileType != file.TypeRegular || isHardLink(image, node) {
 				counter.IncExcludedFiles()
 				return nil
 			}
-			if !yield(dentry{name: name, node: node, image: image}, nil) {
+			refs.acquire()
+			if !yield(dentry{name: name, node: node, image: image, refs: refs}, nil) {
 				close(done)
 			}
 			return nil
@@ -139,6 +148,46 @@ func image1(ctx context.Context, counter *stats.Stats, name string, image *image
 			LinkOptions: nil,
 		}
 		_ = image.SquashedTree().Walk(fn, &cond)
+	}
+}
+
+// isHardLink reports whether the layer tar recorded node as a hardlink. Since
+// stereoscope v0.3.1 such a node carries the type and contents of the file it
+// names, which is walked on its own; the original tar header is kept as Sys().
+func isHardLink(img *image.Image, node filenode.FileNode) bool {
+	if node.Reference == nil {
+		return false
+	}
+	entry, err := img.FileCatalog.Get(*node.Reference)
+	if err != nil {
+		return false
+	}
+	hdr, ok := entry.Sys().(*tar.Header)
+	return ok && hdr.Typeflag == tar.TypeLink
+}
+
+// imageRefs cleans an image up once the walk over it and the scan of every
+// entry it yielded have finished. Stereoscope keeps a descriptor open for each
+// layer, and the unpacked layers on disk, until Image.Cleanup.
+type imageRefs struct {
+	cleanup func()
+	refs    atomic.Int64
+}
+
+// newImageRefs returns imageRefs holding the walker's own reference.
+func newImageRefs(cleanup func()) *imageRefs {
+	r := &imageRefs{cleanup: cleanup}
+	r.refs.Store(1)
+	return r
+}
+
+func (r *imageRefs) acquire() {
+	r.refs.Add(1)
+}
+
+func (r *imageRefs) release() {
+	if r.refs.Add(-1) == 0 {
+		r.cleanup()
 	}
 }
 
@@ -189,6 +238,12 @@ type dentry struct {
 	name  string
 	node  filenode.FileNode
 	image *image.Image
+	refs  *imageRefs
+}
+
+// Release tells the image that this entry has been scanned.
+func (e dentry) Release() {
+	e.refs.release()
 }
 
 func (e dentry) Location() string {

@@ -15,6 +15,7 @@ import (
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops/cdxtest"
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops/ilm"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
+	"github.com/OmniTrustILM/cbom-lens/internal/x509compat"
 
 	"github.com/stretchr/testify/require"
 )
@@ -84,7 +85,7 @@ func Test_spkiFromRaw_RealCertificateFixturesMatchTheRegistry(t *testing.T) {
 			require.NotNil(t, block)
 			require.Equal(t, "CERTIFICATE", block.Type)
 
-			cert, err := x509.ParseCertificate(block.Bytes)
+			cert, err := x509compat.ParseCertificate(block.Bytes)
 			require.NoError(t, err)
 			require.Nil(t, cert.PublicKey,
 				"this fixture is here for the branch Go's parser leaves empty")
@@ -791,7 +792,7 @@ func mlDSA65Cert(t *testing.T) *x509.Certificate {
 	block, _ := pem.Decode(data)
 	require.NotNil(t, block)
 
-	cert, err := x509.ParseCertificate(block.Bytes)
+	cert, err := x509compat.ParseCertificate(block.Bytes)
 	require.NoError(t, err)
 	require.Equal(t, x509.UnknownSignatureAlgorithm, cert.SignatureAlgorithm,
 		"the fixture is here for the algorithm Go's enum does not name")
@@ -811,7 +812,7 @@ func slhDSASHA2128sCert(t *testing.T) *x509.Certificate {
 	block, _ := pem.Decode(data)
 	require.NotNil(t, block)
 
-	cert, err := x509.ParseCertificate(block.Bytes)
+	cert, err := x509compat.ParseCertificate(block.Bytes)
 	require.NoError(t, err)
 	require.Equal(t, x509.UnknownSignatureAlgorithm, cert.SignatureAlgorithm,
 		"the fixture is here for the algorithm Go's enum does not name")

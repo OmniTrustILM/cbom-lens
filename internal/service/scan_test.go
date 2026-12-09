@@ -1,13 +1,16 @@
 package service_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -82,6 +85,71 @@ func TestScanner_Do(t *testing.T) {
 		}
 		require.Equal(t, exp, value, key)
 	}
+}
+
+// releasingEntry is an in-memory model.Entry that counts its releases.
+type releasingEntry struct {
+	data     []byte
+	size     int64
+	statErr  error
+	released *atomic.Int32
+}
+
+func (e releasingEntry) Location() string { return "test:///entry" }
+
+func (e releasingEntry) Open() (io.ReadCloser, error) {
+	return io.NopCloser(bytes.NewReader(e.data)), nil
+}
+
+func (e releasingEntry) Stat() (fs.FileInfo, error) {
+	if e.statErr != nil {
+		return nil, e.statErr
+	}
+	return sizeInfo(e.size), nil
+}
+
+func (e releasingEntry) Release() { e.released.Add(1) }
+
+type sizeInfo int64
+
+func (s sizeInfo) Name() string       { return "entry" }
+func (s sizeInfo) Size() int64        { return int64(s) }
+func (s sizeInfo) Mode() fs.FileMode  { return 0o644 }
+func (s sizeInfo) ModTime() time.Time { return time.Time{} }
+func (s sizeInfo) IsDir() bool        { return false }
+func (s sizeInfo) Sys() any           { return nil }
+
+func TestScanner_Do_ReleasesEntries(t *testing.T) {
+	t.Parallel()
+
+	var released atomic.Int32
+	entries := []releasingEntry{
+		{data: []byte("scanned"), size: 7, released: &released},
+		{statErr: errors.New("stat failed"), released: &released},
+		{size: 11 * 1024 * 1024, released: &released},
+	}
+	seq := func(yield func(model.Entry, error) bool) {
+		for _, e := range entries {
+			if !yield(e, nil) {
+				return
+			}
+		}
+	}
+
+	noMatch := NewMockDetector(t)
+	noMatch.On("Detect", mock.Anything, []byte("scanned"), "test:///entry").
+		Return(nil, model.ErrNoMatch).
+		Once()
+	scanner := scan.New(2, stats.New(t.Name()), []scan.Detector{noMatch})
+	var errs []error
+	for _, err := range scanner.Do(t.Context(), seq) {
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	require.Len(t, errs, 2, "the stat error and the too big entry")
+
+	require.EqualValues(t, len(entries), released.Load())
 }
 
 func TestScanner_Do_Permissions(t *testing.T) {

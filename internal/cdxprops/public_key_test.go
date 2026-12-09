@@ -22,6 +22,7 @@ import (
 
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops/cdxtest"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
+	"github.com/OmniTrustILM/cbom-lens/internal/x509compat"
 
 	"github.com/stretchr/testify/require"
 )
@@ -67,7 +68,7 @@ func TestCertWithSPKI_GoAcceptsAnUnknownAlgorithmSPKI(t *testing.T) {
 	der, err := cdxtest.CertWithSPKI(spki)
 	require.NoError(t, err)
 
-	cert, err := x509.ParseCertificate(der)
+	cert, err := x509compat.ParseCertificate(der)
 	require.NoError(t, err,
 		"Go must accept this certificate, or nothing downstream can ever see it")
 
@@ -95,7 +96,7 @@ func TestConverter_publicKeyComponents(t *testing.T) {
 	require.NotNil(t, block)
 	require.Equal(t, "CERTIFICATE", block.Type)
 
-	cert, err := x509.ParseCertificate(block.Bytes)
+	cert, err := x509compat.ParseCertificate(block.Bytes)
 	require.NoError(t, err)
 
 	c := NewConverter()
@@ -140,7 +141,7 @@ func rsaCertForKey(t *testing.T, key *rsa.PrivateKey, usage x509.KeyUsage) *x509
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	require.NoError(t, err)
 
-	cert, err := x509.ParseCertificate(der)
+	cert, err := x509compat.ParseCertificate(der)
 	require.NoError(t, err)
 	return cert
 }
@@ -259,7 +260,7 @@ func TestRSAAlgorithmAsset_IsOneAssetWhicheverProducerBuiltIt(t *testing.T) {
 	csrDER, err := x509.CreateCertificateRequest(rand.Reader,
 		&x509.CertificateRequest{Subject: pkix.Name{CommonName: "csr.example"}}, key)
 	require.NoError(t, err)
-	csr, err := x509.ParseCertificateRequest(csrDER)
+	csr, err := x509compat.ParseCertificateRequest(csrDER)
 	require.NoError(t, err)
 
 	c := NewConverter()
@@ -398,7 +399,7 @@ func TestAlgorithmAsset_PQCKeyIsOneAssetFromACertificateAndFromAPublicKeyBlock(t
 			require.NoError(t, err)
 			certBlock, _ := pem.Decode(certPEM)
 			require.NotNil(t, certBlock)
-			cert, err := x509.ParseCertificate(certBlock.Bytes)
+			cert, err := x509compat.ParseCertificate(certBlock.Bytes)
 			require.NoError(t, err)
 			fromCertificate, _ := c.publicKeyComponents(
 				t.Context(), cert.PublicKeyAlgorithm, cert.PublicKey, cert.RawSubjectPublicKeyInfo)
@@ -541,7 +542,7 @@ func TestPublicKeyComponents_PQCKeysAreDistinct(t *testing.T) {
 		require.NoError(t, err)
 		block, _ := pem.Decode(raw)
 		require.NotNil(t, block, f)
-		cert, err := x509.ParseCertificate(block.Bytes)
+		cert, err := x509compat.ParseCertificate(block.Bytes)
 		require.NoError(t, err, f)
 
 		// Precondition: this is the situation being guarded against.
@@ -574,7 +575,7 @@ func certWithSPKI(t *testing.T, spki []byte) *x509.Certificate {
 	der, err := cdxtest.CertWithSPKI(spki)
 	require.NoError(t, err)
 
-	cert, err := x509.ParseCertificate(der)
+	cert, err := x509compat.ParseCertificate(der)
 	require.NoError(t, err, "Go accepts an SPKI whose algorithm it does not know")
 	return cert
 }
@@ -744,7 +745,7 @@ func TestPublicKeyComponents_RealPQCCertificatesStillYieldTheirKey(t *testing.T)
 			block, _ := pem.Decode(data)
 			require.NotNil(t, block)
 
-			cert, err := x509.ParseCertificate(block.Bytes)
+			cert, err := x509compat.ParseCertificate(block.Bytes)
 			require.NoError(t, err)
 			require.Nil(t, cert.PublicKey,
 				"this fixture reaches the guarded branch because Go cannot parse its key")
