@@ -222,6 +222,12 @@ func (c Converter) certComponent(_ context.Context, hit model.CertHit) cdx.Compo
 	// Extract subject alternative names
 	name := formatCertificateName(cert)
 
+	// Nmap sightings have a network address and port in place of a file path.
+	var extension string
+	if hit.Source != "NMAP" {
+		extension = filepath.Ext(hit.Location)
+	}
+
 	// Build certificate properties
 	certProps := cdx.CertificateProperties{
 		SubjectName:          cert.Subject.String(),
@@ -229,7 +235,7 @@ func (c Converter) certComponent(_ context.Context, hit model.CertHit) cdx.Compo
 		NotValidBefore:       cert.NotBefore.Format(time.RFC3339),
 		NotValidAfter:        cert.NotAfter.Format(time.RFC3339),
 		CertificateFormat:    "X.509",
-		CertificateExtension: filepath.Ext(hit.Location),
+		CertificateExtension: extension,
 	}
 
 	// Build the certificate component
