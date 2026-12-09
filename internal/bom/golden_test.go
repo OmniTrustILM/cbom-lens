@@ -310,47 +310,49 @@ func certFromNmapFixture(t *testing.T, host nmapv4.Host) *x509.Certificate {
 	return nil
 }
 
-// TestGolden_DependsOnIsIndependentOfDetectionOrder is the corpus-level
-// tripwire: the same representative scan, appended back to front, must deliver
-// the SAME dependency rows byte for byte, in both spec versions.
-//
-// The unit tests in builder_test.go build their own detections; this one runs
-// the real converters over the committed fixtures, which is where a collision
-// nobody modelled shows up. The corpus already contains one -- a certificate and
-// a CRL both signed ECDSA-SHA256, sharing crypto/algorithm/sha-256-ecdsa -- and
-// it survived first-wins only because the certificate happens to be appended
-// first and the CRL's edge set is a subset of it. Reversed, first-wins drops the
-// certificate's edge to its own public-key algorithm and this test fails, while
-// TestGolden_1_6 does not: a golden pins one arrival order, and the order is the
-// bug.
-//
-// Scoped to the dependency rows deliberately. The WHOLE document is NOT yet
-// order-independent: certificateExtension (1.6) / certificateFileExtension (1.7)
-// is filepath.Ext(hit.Location) on a component whose bom-ref is a digest of
-// cert.Raw alone, so the nmap and the PEM sighting of one certificate disagree
-// on it and the first appended wins -- reversing this corpus flips it from
-// ".pem" to ".44:443". That is the same defect this change fixed for dependsOn,
-// one field over, and out of scope here. Widening this test to the whole
-// document is the right move once that is fixed; weakening it is not.
-func TestGolden_DependsOnIsIndependentOfDetectionOrder(t *testing.T) {
+func TestGolden_DocumentIsIndependentOfDetectionOrder(t *testing.T) {
 	for _, version := range []string{"1.6", "1.7"} {
 		t.Run(version, func(t *testing.T) {
-			forward := fixtureDetections(t)
-			reversed := fixtureDetections(t)
-			slices.Reverse(reversed)
+			detections := fixtureDetections(t)
+			want := renderDependsOnBOM(t, version, detections...)
+			slices.Reverse(detections)
+			got := renderDependsOnBOM(t, version, detections...)
 
-			want := goldenDependencyRows(t, renderDependsOnBOM(t, version, forward...))
-			got := goldenDependencyRows(t, renderDependsOnBOM(t, version, reversed...))
-
-			// The corpus really does exercise the merge, so two empty renderings
-			// cannot pass this by agreeing about nothing.
-			require.NotEmpty(t, want)
 			require.Contains(t, want, `"dependsOn"`,
 				"the corpus must contain at least one dependency edge")
+			require.Equal(t, want, got, "reversing the same scan must emit the same document")
+		})
+	}
+}
 
-			require.Equal(t, want, got,
-				"appending the same scan in the opposite order must deliver the "+
-					"same dependency rows byte for byte")
+func TestGolden_CertificateFileExtension(t *testing.T) {
+	cert := certFromPEMFixture(t, filepath.Join("testdata", "fixtures", "ec-p256-cert.pem"))
+	conv := cdxprops.NewConverter()
+	pem := conv.CertHit(t.Context(), model.CertHit{Cert: cert, Source: "PEM", Location: "/fixtures/cert.pem"})
+	crt := conv.CertHit(t.Context(), model.CertHit{Cert: cert, Source: "PEM", Location: "/fixtures/cert.crt"})
+	wire := conv.CertHit(t.Context(), model.CertHit{Cert: cert, Source: "NMAP", Location: "192.0.2.44:443"})
+	require.NotNil(t, pem)
+	require.NotNil(t, crt)
+	require.NotNil(t, wire)
+
+	for _, tc := range []struct {
+		version, field, want string
+	}{
+		{version: "1.6", field: "certificateExtension", want: ".crt"},
+		{version: "1.7", field: "certificateFileExtension", want: "crt"},
+	} {
+		t.Run(tc.version+"/network only", func(t *testing.T) {
+			doc := renderDependsOnBOM(t, tc.version, *wire)
+			require.Contains(t, doc, `"certificateProperties"`)
+			require.NotContains(t, doc, fmt.Sprintf("%q:", tc.field))
+		})
+
+		t.Run(tc.version+"/multiple file extensions", func(t *testing.T) {
+			detections := []model.Detection{*pem, *crt, *wire}
+			for _, order := range permutations(len(detections)) {
+				doc := renderDependsOnBOM(t, tc.version, detections[order[0]], detections[order[1]], detections[order[2]])
+				require.Contains(t, doc, fmt.Sprintf("%q: %q", tc.field, tc.want), "order %v", order)
+			}
 		})
 	}
 }
@@ -376,16 +378,8 @@ func TestGolden_DependsOnIsIndependentOfDetectionOrder(t *testing.T) {
 // renderings, and n>=3 is the smallest size that separates "sorted set" from
 // "last writer wins under a total comparator".
 //
-// The fixture deliberately does NOT include one certificate found at two
-// locations. certificateExtension is filepath.Ext(hit.Location) on a component
-// whose ref digests cert.Raw alone, a documented and out-of-scope order
-// dependence (see TestGolden_DependsOnIsIndependentOfDetectionOrder), and a
-// fixture carrying it would fail this test for a reason that is not this fix.
-// Two different certificates at two paths avoid it while still colliding on
-// everything this fix is about: one key, one algorithm, one shared
-// signature-algorithm ref. It does exercise mergeRelatedCryptoMaterialFormat,
-// since the bundle's copy of the public key carries format=PEM and the
-// certificates' copies carry none.
+// The private-key bundle exercises mergeRelatedCryptoMaterialFormat because
+// its copy of the public key supplies format=PEM.
 func TestGolden_OneRSAKeyIsOneAlgorithmAssetInEveryArrivalOrder(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
@@ -535,20 +529,6 @@ func permutations(n int) [][]int {
 	}
 	generate(n)
 	return out
-}
-
-// goldenDependencyRows re-encodes just the dependencies array of doc, so that a
-// difference elsewhere in the document cannot be mistaken for a dependency one.
-func goldenDependencyRows(t *testing.T, doc string) string {
-	t.Helper()
-
-	var bom cdx.BOM
-	require.NoError(t, json.Unmarshal([]byte(doc), &bom))
-	require.NotNil(t, bom.Dependencies)
-
-	raw, err := json.MarshalIndent(bom.Dependencies, "", "  ")
-	require.NoError(t, err)
-	return string(raw)
 }
 
 func TestGolden_1_7(t *testing.T) {
