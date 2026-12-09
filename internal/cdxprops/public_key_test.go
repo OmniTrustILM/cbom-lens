@@ -146,25 +146,6 @@ func rsaCertForKey(t *testing.T, key *rsa.PrivateKey, usage x509.KeyUsage) *x509
 	return cert
 }
 
-// algorithmComponentOf picks the one algorithm asset out of compos, failing if
-// there is not exactly one. Written as a search rather than an index because
-// every producer under test returns its components in its own order, and an
-// index would silently start asserting about a different component the day one
-// of them appends something.
-func algorithmComponentOf(t *testing.T, compos []cdx.Component) cdx.Component {
-	t.Helper()
-
-	var found []cdx.Component
-	for _, compo := range compos {
-		if compo.CryptoProperties != nil &&
-			compo.CryptoProperties.AssetType == cdx.CryptoAssetTypeAlgorithm {
-			found = append(found, compo)
-		}
-	}
-	require.Len(t, found, 1, "expected exactly one algorithm component")
-	return found[0]
-}
-
 // TestPublicKeyComponents_RSAAlgorithmIsAFunctionOfTheKeyNotTheCertificate is
 // the primary statement of this fix at the producer level: a cryptographic
 // primitive is a property of the ALGORITHM, so nothing a certificate declares
