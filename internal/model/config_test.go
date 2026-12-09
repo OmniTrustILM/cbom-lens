@@ -75,7 +75,7 @@ service:
 					}
 				},
 				"cbom": {
-					"version": "1.6",
+					"version": "1.7",
 					"extensions": null
 				}
 			}`,
@@ -140,7 +140,7 @@ service:
 					}
 				},
 				"cbom": {
-					"version": "1.6",
+					"version": "1.7",
 					"extensions": null
 				}
 			}`,
@@ -206,7 +206,7 @@ service:
 					}
 				},
 				"cbom": {
-					"version": "1.6",
+					"version": "1.7",
 					"extensions": null
 				}
 			}`,
@@ -265,7 +265,7 @@ containers:
     "mode": "manual"
   },
   "cbom": {
-    "version": "1.6",
+    "version": "1.7",
     "extensions": null
   }
 }`,
@@ -315,7 +315,7 @@ cbom:
   },
   "version": 0,
   "cbom": {
-    "version": "1.6",
+    "version": "1.7",
     "extensions": ["ilm"]
   }
 }`,
@@ -363,8 +363,31 @@ version: 0
 	sc, err := model.LoadScanConfig(strings.NewReader(yml))
 	require.NoError(t, err)
 	require.Equal(t, 0, sc.Version)
+	require.Equal(t, "1.7", sc.CBOM.Version)
 	// If Filesystem defaulting logic exists, assert it here, e.g.:
 	// require.Nil(t, sc.Filesystem) or require.False(t, sc.Filesystem.Enabled)
+}
+
+func TestLoadScanConfig_DiscoveryJobVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name, config, wantVersion string
+	}{
+		{"omitted CBOM section", "version: 0\n", "1.7"},
+		{"omitted version", "version: 0\ncbom:\n  extensions: [ilm]\n", "1.7"},
+		{"explicit 1.6", "version: 0\ncbom:\n  version: \"1.6\"\n", "1.6"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Discovery receives a partial scan config and forwards it as YAML to the scan subprocess.
+			var override model.Scan
+			require.NoError(t, yaml.Unmarshal([]byte(tc.config), &override))
+			input, err := yaml.Marshal(override)
+			require.NoError(t, err)
+
+			scan, err := model.LoadScanConfig(bytes.NewReader(input))
+			require.NoError(t, err)
+			require.Equal(t, tc.wantVersion, scan.CBOM.Version)
+		})
+	}
 }
 
 func TestLoadScanConfig_WithFilesystem(t *testing.T) {

@@ -12,13 +12,13 @@ For scanning strategies, see [Scanning use cases & best practices](scanning-use-
 
 Cryptographic assets (certificates, keys, algorithms, and so on) are represented as CycloneDX components with additional properties. The exact JSON structure is defined by the CycloneDX schema, with CBOM-Lens-specific conventions described below.
 
-CBOM-Lens emits **1.6 by default**. Set `cbom.version: "1.7"` in the configuration file to emit 1.7 instead. The schema set for both versions is vendored into the binary, and every emitted document is validated against it before being written or uploaded — a document that fails validation is refused rather than produced. Validation never requires network access.
+CBOM-Lens emits **1.7 by default**. Set `cbom.version: "1.6"` in the configuration file for consumers that read only 1.6 field names. The binary includes both schema versions and validates each document against its schema before writing or uploading it. Validation runs offline.
 
 ### What 1.7 adds
 
 The 1.7 schema itself removed nothing, and it deprecates by annotation rather than by constraint, so any 1.6 document also validates as 1.7 unchanged.
 
-CBOM-Lens's own 1.7 output is a different matter, and **1.6 stays the compatibility format**. Where 1.7 supersedes a field, the 1.7 output adopts the replacement and drops the original: the reference fields listed below are cleared in favour of `relatedCryptographicAssets`, and `certificateExtension` is migrated to `certificateFileExtension`. A consumer that reads only 1.6 field names will therefore miss those relationships in a 1.7 document. The single exception is `curve`, which is emitted alongside `ellipticCurve` — see below for why.
+In its 1.7 output, CBOM-Lens writes relationships in `relatedCryptographicAssets` and the certificate file extension in `certificateFileExtension`. The 1.6 output uses the original reference fields listed below and `certificateExtension`. In 1.7, CBOM-Lens emits `curve` alongside `ellipticCurve`.
 
 For cryptographic assets, 1.7 adds three things worth knowing about:
 

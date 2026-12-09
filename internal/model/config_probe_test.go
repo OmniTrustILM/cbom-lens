@@ -16,6 +16,7 @@ func TestDefaultConfig_ProbesDockerHost(t *testing.T) {
 
 	cfg := model.DefaultConfig(t.Context())
 
+	require.Equal(t, "1.7", cfg.CBOM.Version)
 	require.True(t, cfg.Containers.Enabled)
 	// containment, not equality: machines with a real docker/podman
 	// socket contribute additional entries

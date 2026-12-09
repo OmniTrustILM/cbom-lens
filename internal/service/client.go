@@ -17,7 +17,7 @@ import (
 const uploadPath = "api/v1/bom"
 
 // contentTypeForVersion labels uploads with a CycloneDX spec version, falling
-// back to 1.6 for anything it does not recognise.
+// back to the configuration default for unsupported values.
 //
 // The clamp makes the function total rather than relying on its callers: a value
 // carrying a ";" would otherwise append a second media-type parameter, and the
@@ -49,7 +49,7 @@ var supportedSpecVersions = map[string]struct{}{
 }
 
 // defaultSpecVersion matches the cbom.version configuration default.
-const defaultSpecVersion = "1.6"
+const defaultSpecVersion = "1.7"
 
 // specVersionFromPayload reads specVersion out of an encoded BOM, returning ""
 // when the document does not declare one, cannot be parsed, or names a version
