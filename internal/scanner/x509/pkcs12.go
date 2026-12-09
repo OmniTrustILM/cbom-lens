@@ -6,6 +6,7 @@ import (
 	"encoding/asn1"
 	"log/slog"
 
+	"github.com/OmniTrustILM/cbom-lens/internal/x509compat"
 	pkcs12 "software.sslmate.com/src/go-pkcs12"
 )
 
@@ -18,13 +19,9 @@ func (d pkcs12Scanner) scan(ctx context.Context, b []byte) []certHit {
 
 	var out []certHit
 
-	// Only try if it sniffs as PFX
-	if sniffPKCS12(b) {
-		certs := pkcs12All(b)
-		for _, c := range certs {
-			if c != nil {
-				out = append(out, certHit{Cert: c, Source: "PKCS12"})
-			}
+	for _, c := range ParsePKCS12(ctx, b) {
+		if c != nil {
+			out = append(out, certHit{Cert: c, Source: "PKCS12"})
 		}
 	}
 	slog.DebugContext(ctx, "Result of PKCS#12 (PFX) detection", "hits", len(out))
@@ -42,8 +39,11 @@ func ParsePKCS12(ctx context.Context, b []byte) []*x509.Certificate {
 	if !sniffPKCS12(b) {
 		return nil
 	}
-	return pkcs12All(b)
-
+	certs := pkcs12All(b)
+	for _, c := range certs {
+		x509compat.NormalizeCertificate(c)
+	}
+	return certs
 }
 
 // --- Strict PKCS#12 sniff ---

@@ -7,6 +7,7 @@ import (
 	"encoding/asn1"
 	"time"
 
+	"github.com/OmniTrustILM/cbom-lens/internal/x509compat"
 	"github.com/smallstep/pkcs7"
 )
 
@@ -80,6 +81,9 @@ func ParsePKCS7Safe(ctx context.Context, b []byte, permissive bool) []*x509.Cert
 		}
 		out := make([]*x509.Certificate, len(p7.Certificates))
 		copy(out, p7.Certificates)
+		for _, c := range out {
+			x509compat.NormalizeCertificate(c)
+		}
 		ch <- result{out}
 	}()
 

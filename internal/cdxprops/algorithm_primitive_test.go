@@ -16,6 +16,7 @@ import (
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops/cdxtest"
+	"github.com/OmniTrustILM/cbom-lens/internal/x509compat"
 
 	"github.com/stretchr/testify/require"
 )
@@ -36,7 +37,7 @@ func selfSignedCertFor(t *testing.T, pub crypto.PublicKey, priv crypto.Signer, c
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
 	require.NoError(t, err)
-	cert, err := x509.ParseCertificate(der)
+	cert, err := x509compat.ParseCertificate(der)
 	require.NoError(t, err)
 	return cert
 }

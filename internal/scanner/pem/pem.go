@@ -13,6 +13,7 @@ import (
 
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 	czx509 "github.com/OmniTrustILM/cbom-lens/internal/scanner/x509"
+	"github.com/OmniTrustILM/cbom-lens/internal/x509compat"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -60,7 +61,7 @@ func (d Scanner) Scan(ctx context.Context, b []byte, path string) (model.PEMBund
 		switch block.Type {
 		/*********** CERTIFICATES ***********/
 		case "CERTIFICATE", "TRUSTED CERTIFICATE":
-			if cs, err := x509.ParseCertificates(block.Bytes); err != nil {
+			if cs, err := x509compat.ParseCertificates(block.Bytes); err != nil {
 				bundle.ParseErrors[order] =
 					fmt.Errorf("failed to parse certificate at position %d: %w", order, err)
 			} else {
@@ -78,7 +79,7 @@ func (d Scanner) Scan(ctx context.Context, b []byte, path string) (model.PEMBund
 		/*********** PRIVATE KEYS ***********/
 		case "PRIVATE KEY":
 			// PKCS#8 format - can be RSA, ECDSA, Ed25519
-			if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err != nil {
+			if key, err := x509compat.ParsePKCS8PrivateKey(block.Bytes); err != nil {
 				bundle.ParseErrors[order] =
 					fmt.Errorf("failed to parse PKCS#8 private key at position %d: %w", order, err)
 			} else {
@@ -122,7 +123,7 @@ func (d Scanner) Scan(ctx context.Context, b []byte, path string) (model.PEMBund
 			}
 
 		case "CERTIFICATE REQUEST", "NEW CERTIFICATE REQUEST":
-			if csr, err := x509.ParseCertificateRequest(block.Bytes); err != nil {
+			if csr, err := x509compat.ParseCertificateRequest(block.Bytes); err != nil {
 				bundle.ParseErrors[order] =
 					fmt.Errorf("failed to parse certificate request at position %d: %w", order, err)
 			} else {
@@ -130,7 +131,7 @@ func (d Scanner) Scan(ctx context.Context, b []byte, path string) (model.PEMBund
 			}
 
 		case "PUBLIC KEY":
-			if pubKey, err := x509.ParsePKIXPublicKey(block.Bytes); err != nil {
+			if pubKey, err := x509compat.ParsePKIXPublicKey(block.Bytes); err != nil {
 				bundle.ParseErrors[order] =
 					fmt.Errorf("failed to parse public key at position %d: %w", order, err)
 			} else {
@@ -146,7 +147,7 @@ func (d Scanner) Scan(ctx context.Context, b []byte, path string) (model.PEMBund
 			}
 
 		case "X509 CRL":
-			if crl, err := x509.ParseRevocationList(block.Bytes); err != nil {
+			if crl, err := x509compat.ParseRevocationList(block.Bytes); err != nil {
 				bundle.ParseErrors[order] =
 					fmt.Errorf("failed to parse CRL at position %d: %w", order, err)
 			} else {

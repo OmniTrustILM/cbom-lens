@@ -9,6 +9,7 @@ import (
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
+	"github.com/OmniTrustILM/cbom-lens/internal/x509compat"
 
 	"github.com/stretchr/testify/require"
 )
@@ -183,7 +184,7 @@ func reissueWithKeyUsage(t *testing.T, cert *x509.Certificate, key *ecdsa.Privat
 	tmpl.KeyUsage = usage
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &key.PublicKey, key)
 	require.NoError(t, err)
-	out, err := x509.ParseCertificate(der)
+	out, err := x509compat.ParseCertificate(der)
 	require.NoError(t, err)
 	return out
 }

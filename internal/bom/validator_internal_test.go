@@ -38,7 +38,7 @@ func TestCompileSchemaSet_FailsClosedOnUnresolvedRef(t *testing.T) {
 
 	_, err := compileSchemaSet(fsys, set)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "unresolved")
+	require.Contains(t, err.Error(), "reference resolution failed")
 	require.Contains(t, err.Error(), "http://example.com/missing.json")
 }
 
@@ -78,7 +78,7 @@ func TestCompileSchemaSet_FailsClosedOnUnresolvedRefInSubschema(t *testing.T) {
 
 	_, err := compileSchemaSet(fsys, set)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "unresolved")
+	require.Contains(t, err.Error(), "reference resolution failed")
 	require.Contains(t, err.Error(), "http://example.com/other-missing.json")
 }
 
@@ -208,7 +208,7 @@ func TestCompileSchemaSet_NeverFetchesRemoteRefs(t *testing.T) {
 
 	_, err := compileSchemaSet(fsys, set)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "unresolved")
+	require.Contains(t, err.Error(), "reference resolution failed")
 	require.Contains(t, err.Error(), remote)
 	require.Zero(t, requests.Load(),
 		"compileSchemaSet must never fetch remote schemas")
