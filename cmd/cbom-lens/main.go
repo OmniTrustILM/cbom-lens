@@ -206,6 +206,13 @@ func doRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	var dscvrSrv *dscvr.Server
+	if config.Service.Mode == model.ServiceModeDiscovery {
+		if dscvrSrv, err = configureDiscovery(ctx, config, supervisor, configPath); err != nil {
+			return err
+		}
+	}
+
 	errChan := make(chan error, 1)
 	go func() {
 		defer close(errChan)
@@ -225,33 +232,11 @@ func doRun(cmd *cobra.Command, args []string) error {
 	})
 
 	var discoveryHttp *http.Server
-	var dscvrSrv *dscvr.Server
-
 	switch config.Service.Mode {
 	case model.ServiceModeManual:
 		supervisor.Start("**")
 
 	case model.ServiceModeDiscovery:
-		if dscvrSrv, err = dscvr.New(ctx, config.Service, supervisor, configPath); err != nil {
-			return err
-		}
-
-		var uploaders []model.Uploader
-		if config.Service.Dir != "" {
-			u, err := service.NewOSRootUploader(config.Service.Dir)
-			if err != nil {
-				return err
-			}
-			uploaders = append(uploaders, u)
-		}
-		bomUploader, err := service.NewBOMRepoUploader(config.Service.Repository.URL, config.CBOM.Version)
-		if err != nil {
-			return err
-		}
-		bomUploader = bomUploader.WithUploadCallback(dscvrSrv.UploadedCallback)
-		uploaders = append(uploaders, bomUploader)
-
-		supervisor = supervisor.WithUploaders(ctx, uploaders...)
 		discoveryHttp = &http.Server{
 			Addr:    config.Service.Server.Addr.String(),
 			Handler: dscvrSrv.Handler(),
@@ -285,6 +270,30 @@ func doRun(cmd *cobra.Command, args []string) error {
 	}
 
 	return retErr
+}
+
+func configureDiscovery(ctx context.Context, config model.Config, supervisor *service.Supervisor, jobName string) (*dscvr.Server, error) {
+	server, err := dscvr.New(ctx, config.Service, supervisor, jobName)
+	if err != nil {
+		return nil, err
+	}
+
+	var uploaders []model.Uploader
+	if config.Service.Dir != "" {
+		uploader, err := service.NewOSRootUploader(config.Service.Dir)
+		if err != nil {
+			return nil, err
+		}
+		uploaders = append(uploaders, uploader)
+	}
+	bomUploader, err := service.NewBOMRepoUploader(config.Service.Repository.URL, config.CBOM.Version)
+	if err != nil {
+		return nil, err
+	}
+	bomUploader = bomUploader.WithUploadCallback(server.UploadedCallback)
+	uploaders = append(uploaders, bomUploader)
+	supervisor.WithUploaders(ctx, uploaders...)
+	return server, nil
 }
 
 func loadConfig(_ *cobra.Command, _ []string) (model.Config, error) {
