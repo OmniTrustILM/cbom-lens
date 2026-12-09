@@ -159,7 +159,7 @@ type Core struct {
 }
 
 type CBOM struct {
-	Version    string   `json:"version" default:"1.6"`
+	Version    string   `json:"version" yaml:"version,omitempty" default:"1.7"`
 	Extensions []string `json:"extensions"`
 }
 

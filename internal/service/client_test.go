@@ -583,7 +583,7 @@ func parseURL(t *testing.T, s string) model.URL {
 func TestContentTypeForVersion(t *testing.T) {
 	// RFC 7231 canonical form: no whitespace around the parameter's '='.
 	require.Equal(t, "application/vnd.cyclonedx+json; version=1.6", contentTypeForVersion("1.6"))
-	require.Equal(t, "application/vnd.cyclonedx+json; version=1.6", contentTypeForVersion(""))
+	require.Equal(t, "application/vnd.cyclonedx+json; version=1.7", contentTypeForVersion(""))
 	require.Equal(t, "application/vnd.cyclonedx+json; version=1.7", contentTypeForVersion("1.7"))
 }
 
@@ -618,6 +618,11 @@ func TestUpload_ContentTypeFollowsDocument(t *testing.T) {
 		{
 			name:        "no specVersion in the payload falls back to the configuration",
 			configured:  "1.7",
+			payload:     `{"bomFormat":"CycloneDX","version":1}`,
+			wantVersion: "1.7",
+		},
+		{
+			name:        "no version in the payload or configuration uses the default",
 			payload:     `{"bomFormat":"CycloneDX","version":1}`,
 			wantVersion: "1.7",
 		},
@@ -682,11 +687,11 @@ func TestContentTypeForVersion_ClampsUnknownValues(t *testing.T) {
 	for _, tt := range []struct{ in, want string }{
 		{"1.6", "application/vnd.cyclonedx+json; version=1.6"},
 		{"1.7", "application/vnd.cyclonedx+json; version=1.7"},
-		{"", "application/vnd.cyclonedx+json; version=1.6"},
-		{"1.5", "application/vnd.cyclonedx+json; version=1.6"},
-		{"2.0", "application/vnd.cyclonedx+json; version=1.6"},
-		{"1.6; charset=x", "application/vnd.cyclonedx+json; version=1.6"},
-		{"1.6\r\nX-Injected: y", "application/vnd.cyclonedx+json; version=1.6"},
+		{"", "application/vnd.cyclonedx+json; version=1.7"},
+		{"1.5", "application/vnd.cyclonedx+json; version=1.7"},
+		{"2.0", "application/vnd.cyclonedx+json; version=1.7"},
+		{"1.6; charset=x", "application/vnd.cyclonedx+json; version=1.7"},
+		{"1.6\r\nX-Injected: y", "application/vnd.cyclonedx+json; version=1.7"},
 	} {
 		t.Run(tt.in, func(t *testing.T) {
 			require.Equal(t, tt.want, contentTypeForVersion(tt.in))
