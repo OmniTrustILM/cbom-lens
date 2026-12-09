@@ -131,13 +131,42 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Install nmap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nmap
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: 'true'
 
+      # The coverage and lint reports sonar-project.properties points to; pull
+      # requests get them from the Check PR run instead.
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: latest
+      - name: Build cbom-lens-ci
+        run: go build -race -cover -covermode=atomic -o cbom-lens-ci ./cmd/cbom-lens
+      - name: Run tests
+        run: go test -v -race -vet=off -coverprofile=coverage.unit.out ./...
+      - name: Convert cbom-lens-ci coverage
+        run: go tool covdata textfmt -i=coverage/ -o coverage.integration.out
+
+      # The new code period is "previous version", so the version must change
+      # with each release for new code to start there.
+      - name: Read the latest release
+        id: release
+        run: |
+          version=$(git describe --tags --abbrev=0)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: SonarCloud Scan
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.projectVersion=${{ steps.release.outputs.version }}
