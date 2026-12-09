@@ -530,7 +530,7 @@ service:
 						Line:     3,
 						Column:   9,
 					},
-					Raw: "#Config.service: conflicting values null and {#ServiceFields,mode:(*\"manual\"|\"timer\"|\"discovery\"),schedule?:(null|#Schedule),if (mode == \"timer\") {schedule:#Schedule},dir?:string,repository?:#Repository,server?:(null|#LensServer),core?:(null|#Core),if (mode == \"discovery\") {server:#LensServer,core:#Core}} (mismatched types null and struct)",
+					Raw: "#Config.service: conflicting values null and {#ServiceFields...,mode:(*\"manual\"|\"timer\"|\"discovery\"),schedule?:(null|#Schedule),if (mode == \"timer\") {schedule:#Schedule},dir?:string,repository?:#Repository,server?:(null|#LensServer),core?:(null|#Core),if (mode == \"discovery\") {server:#LensServer,core:#Core}} (mismatched types null and struct)",
 				},
 			},
 		},

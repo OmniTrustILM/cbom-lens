@@ -101,7 +101,7 @@ cbom?: #CBOM
 
 // CBOM-Lens service configuration.
 #Service: {
-  #ServiceFields
+  #ServiceFields...
   mode: *"manual" | "timer" | "discovery"
   schedule?: null | #Schedule
   if mode == "timer" { schedule: #Schedule }
