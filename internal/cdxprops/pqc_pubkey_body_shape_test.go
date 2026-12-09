@@ -415,7 +415,8 @@ func TestPQCPipeline_CSRSPKIRejectedBodyYieldsAlgorithmNotKey(t *testing.T) {
 			var algorithms []cdx.Component
 			for _, compo := range d.Components {
 				require.NotNil(t, compo.CryptoProperties, "the zero Component must never be appended")
-				if compo.CryptoProperties.AssetType == cdx.CryptoAssetTypeAlgorithm {
+				if compo.CryptoProperties.AssetType == cdx.CryptoAssetTypeAlgorithm &&
+					compo.CryptoProperties.OID != hssLMSOID.String() {
 					algorithms = append(algorithms, compo)
 				}
 			}

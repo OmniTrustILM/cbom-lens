@@ -39,22 +39,9 @@ const pemBundleLocation = "/test/bundle.pem"
 // comprehensivePEMBundle builds a bundle exercising every branch of
 // Converter.PEMBundle: a certificate, two private keys, a CSR, a standalone
 // public key, a CRL, and raw blocks that only analyzeParseError can make sense
-// of (two ML-DSA-65 keys and two garbage blocks). It yields 25 components:
-// 13 algorithm, 11 related-crypto-material and 1 certificate. No protocol asset
-// -- PEMBundle cannot produce one. More than one test wants this bundle, which
-// is why it is a helper.
-//
-// That is the count BEFORE the Builder dedupes by bom-ref; only 18 of the 25
-// are distinct, because the bundle deliberately holds the CSR's key twice (once
-// as a private key, once as the request's subject) and both ML-DSA blocks name
-// the same algorithm.
-//
-// The count was 20 until the post-quantum PRIVATE KEY block started
-// contributing key material as well as an algorithm, and 21 until the CSR and
-// the CRL started reporting their own cryptography: the request now contributes
-// its requested key and that key's algorithm, and the list contributes the
-// algorithm it was signed with and the hash that decomposes into. The two
-// garbage blocks still error out and contribute nothing.
+// of (two ML-DSA-65 keys and two garbage blocks). It yields 27 components
+// before deduplication: 15 algorithms, 11 related crypto materials and one
+// certificate.
 func comprehensivePEMBundle(t *testing.T) model.PEMBundle {
 	t.Helper()
 
@@ -168,7 +155,7 @@ func TestConverter_PEM(t *testing.T) {
 
 	components := detection.Components
 	// Verify we got all expected components
-	require.Len(t, components, 25)
+	require.Len(t, components, 27)
 
 	for idx, c := range components {
 		t.Logf("%d: name=%s, description=%s", idx, c.Name, c.Description)
@@ -956,6 +943,44 @@ func TestPEMBundle_CSRPublicKeyReachesTheBOM(t *testing.T) {
 	}
 }
 
+func TestPEMBundle_CSRSignatureAlgorithmReachesTheBOM(t *testing.T) {
+	t.Parallel()
+
+	key, err := cdxtest.GenECPrivateKey(elliptic.P256())
+	require.NoError(t, err)
+	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject:            pkix.Name{CommonName: "legacy.example"},
+		SignatureAlgorithm: x509.ECDSAWithSHA1,
+	}, key)
+	require.NoError(t, err)
+	bundle, err := pemscan.Scanner{}.Scan(t.Context(), pem.EncodeToMemory(&pem.Block{
+		Type: "CERTIFICATE REQUEST", Bytes: der,
+	}), "/test/legacy.csr")
+	require.NoError(t, err)
+	require.Len(t, bundle.CertificateRequests, 1)
+	require.Equal(t, x509.ECDSAWithSHA1, bundle.CertificateRequests[0].SignatureAlgorithm)
+	d := cdxprops.NewConverter().PEMBundle(t.Context(), bundle)
+	require.NotNil(t, d)
+
+	for _, version := range []string{"1.6", "1.7"} {
+		t.Run(version, func(t *testing.T) {
+			doc := emitDocument(t, version, *d)
+			byName := componentsByName(doc)
+			csr := byName["CSR: legacy.example"]
+			require.NotEmpty(t, csr.BOMRef)
+			refs := materialAlgorithmRefs(csr)
+			require.Len(t, refs, 1, "the CSR must reference its signature algorithm")
+			algorithm := componentsByRef(doc)[refs[0]]
+			require.NotNil(t, algorithm.CryptoProperties)
+			require.Equal(t, cdx.CryptoAssetTypeAlgorithm, algorithm.CryptoProperties.AssetType)
+			require.Equal(t, "1.2.840.10045.4.1", algorithm.CryptoProperties.OID)
+			hash := byName["SHA-1"]
+			require.NotEmpty(t, hash.BOMRef)
+			require.Contains(t, dependsOn(doc, algorithm.BOMRef), hash.BOMRef)
+		})
+	}
+}
+
 // TestPEMBundle_CRLSignatureAlgorithmReachesTheBOM is the CSR test's twin for
 // the other artefact crlToCDX described without describing its cryptography.
 //
@@ -1055,9 +1080,8 @@ func TestPEMBundle_CRLSignatureAlgorithmReachesTheBOM(t *testing.T) {
 // three is a fact about the request: an ML-KEM or an X25519 request was
 // published to the inventory as a signature scheme under an OID nothing is
 // registered under, which the consumer cannot tell from a real one. The part
-// that was true was not expressible anyway -- the request component carries no
-// algorithmRef and the key that would have carried one was never built, so the
-// component arrived pointed at by nothing. And its bom-ref is a content hash
+// that was true was not expressible anyway: the key that would have named the
+// public-key algorithm was never built. Its bom-ref is a content hash
 // over a component byte-identical for every such request, so forty pending PQC
 // requests on a host collapsed onto one asset that merely accumulated an
 // occurrence per file. Nothing is lost by dropping it: the SPKI's real OID is
@@ -1111,8 +1135,10 @@ func TestPEMBundle_CSRWithUnregisteredOIDStaysWellFormed(t *testing.T) {
 				require.NotEqual(t, "0.0.0.0", compo.CryptoProperties.OID,
 					"nothing is registered under 0.0.0.0, and a consumer cannot tell it "+
 						"from an OID that is: %s", ref)
-				require.NotEqual(t, cdx.CryptoAssetTypeAlgorithm, compo.CryptoProperties.AssetType,
-					"nothing in this request names an algorithm: %s", ref)
+				if compo.CryptoProperties.AssetType == cdx.CryptoAssetTypeAlgorithm {
+					require.Equal(t, hssLMSOID.String(), compo.CryptoProperties.OID,
+						"the only algorithm comes from the signature field")
+				}
 			}
 
 			// Everything the request itself asserts must survive. Refusing to
@@ -1122,6 +1148,11 @@ func TestPEMBundle_CSRWithUnregisteredOIDStaysWellFormed(t *testing.T) {
 			refs := csrRefs(doc)
 			require.Len(t, refs, 1, "got %v", slices.Sorted(maps.Keys(byRef)))
 			csrCompo := byRef[refs[0]]
+			sigRefs := materialAlgorithmRefs(csrCompo)
+			require.Len(t, sigRefs, 1)
+			sig := byRef[sigRefs[0]]
+			require.Equal(t, "HSS-LMS", sig.Name)
+			require.Empty(t, dependsOn(doc, sig.BOMRef))
 			require.Equal(t, "CSR: pqc-request.example", csrCompo.Name)
 			// By PREFIX, not by whole ref: the Builder rewrites the @sha256:... tail
 			// into a UUIDv5 before emission, so the digest csrToCDX computed is not
@@ -1225,7 +1256,7 @@ func csrWithSPKI(t *testing.T, subject pkix.Name, algorithm pkix.AlgorithmIdenti
 		Signature asn1.BitString
 	}{
 		TBS:       asn1.RawValue{FullBytes: tbsDER},
-		SigAlg:    algorithm,
+		SigAlg:    pkix.AlgorithmIdentifier{Algorithm: hssLMSOID},
 		Signature: asn1.BitString{Bytes: make([]byte, 8), BitLength: 8 * 8},
 	})
 	require.NoError(t, err)
@@ -2114,11 +2145,11 @@ func TestPEMBundle_CSRWithUnidentifiableKeyHandsTheBuilderNothingToDrop(t *testi
 			"the converter stamped an OID nothing is registered under onto %s",
 			compo.BOMRef)
 	}
-	require.Len(t, d.Components, 1,
-		"an unreadable SPKI leaves the request and nothing else, got %v",
+	require.Len(t, d.Components, 2,
+		"an unreadable SPKI leaves the request and its signature algorithm, got %v",
 		slices.Sorted(maps.Keys(refs)))
 	require.True(t, strings.HasPrefix(d.Components[0].BOMRef, "crypto/csr/"),
-		"the one component must be the request itself: %s", d.Components[0].BOMRef)
+		"the first component must be the request itself: %s", d.Components[0].BOMRef)
 
 	require.Empty(t, d.Dependencies,
 		"the request depends on nothing: the key it asks for was never built")
@@ -2177,7 +2208,8 @@ func TestPEMBundle_CSRWithDSAKeyKeepsItsTruthfulAlgorithm(t *testing.T) {
 	var algorithms []cdx.Component
 	for _, compo := range byRef {
 		if compo.CryptoProperties != nil &&
-			compo.CryptoProperties.AssetType == cdx.CryptoAssetTypeAlgorithm {
+			compo.CryptoProperties.AssetType == cdx.CryptoAssetTypeAlgorithm &&
+			compo.CryptoProperties.OID != hssLMSOID.String() {
 			algorithms = append(algorithms, compo)
 		}
 	}
@@ -2527,14 +2559,18 @@ func TestPEMBundle_CSRForMLKEMIsNotReportedAsASignatureScheme(t *testing.T) {
 				[]cdx.CryptoFunction{cdx.CryptoFunctionEncapsulate, cdx.CryptoFunctionDecapsulate},
 				"what an encapsulation key is FOR is the reason it is in the inventory")
 
+			requests := csrRefs(doc)
+			require.Len(t, requests, 1)
+			sigRefs := materialAlgorithmRefs(byRef[requests[0]])
+			require.Len(t, sigRefs, 1)
 			for ref, compo := range byRef {
-				if compo.CryptoProperties == nil ||
+				if ref == sigRefs[0] || compo.CryptoProperties == nil ||
 					compo.CryptoProperties.AlgorithmProperties == nil {
 					continue
 				}
 				require.NotEqual(t, cdx.CryptoPrimitiveSignature,
 					compo.CryptoProperties.AlgorithmProperties.Primitive,
-					"nothing in an ML-KEM request signs anything: %s", ref)
+					"the ML-KEM key must not introduce a signature algorithm: %s", ref)
 			}
 		})
 	}

@@ -665,6 +665,10 @@
           "format": "PEM",
           "relatedCryptographicAssets": [
             {
+              "type": "algorithm",
+              "ref": "crypto/algorithm/sha-256-ecdsa@cc3b5016-e3d3-5617-a8c9-a136bbac834f"
+            },
+            {
               "type": "publicKey",
               "ref": "crypto/key/ecdsa-p-256@a79b2e41-3ac9-520d-b696-bc0f078b4a63"
             }
