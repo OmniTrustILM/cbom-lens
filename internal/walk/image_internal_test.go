@@ -2,7 +2,6 @@ package walk
 
 import (
 	"archive/tar"
-	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -37,10 +36,7 @@ func TestImageRefs(t *testing.T) {
 	t.Run("cleans up after the walk and every entry", func(t *testing.T) {
 		t.Parallel()
 		var cleanups atomic.Int32
-		refs := newImageRefs(t.Context(), func() error {
-			cleanups.Add(1)
-			return nil
-		})
+		refs := newImageRefs(func() { cleanups.Add(1) })
 		refs.acquire()
 		refs.acquire()
 
@@ -50,11 +46,5 @@ func TestImageRefs(t *testing.T) {
 
 		refs.release()
 		require.EqualValues(t, 1, cleanups.Load())
-	})
-
-	t.Run("a cleanup error is not fatal", func(t *testing.T) {
-		t.Parallel()
-		refs := newImageRefs(t.Context(), func() error { return errors.New("busy") })
-		require.NotPanics(t, refs.release)
 	})
 }

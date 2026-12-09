@@ -109,7 +109,11 @@ func image1(ctx context.Context, counter *stats.Stats, name string, image *image
 	}
 
 	return func(yield func(model.Entry, error) bool) {
-		refs := newImageRefs(ctx, image.Cleanup)
+		refs := newImageRefs(func() {
+			if err := image.Cleanup(); err != nil {
+				slog.DebugContext(ctx, "can't clean up image", "error", err)
+			}
+		})
 		defer refs.release()
 		done := make(chan struct{})
 		fn := func(path file.Path, node filenode.FileNode) error {
@@ -166,14 +170,13 @@ func isHardLink(img *image.Image, node filenode.FileNode) bool {
 // entry it yielded have finished. Stereoscope keeps a descriptor open for each
 // layer, and the unpacked layers on disk, until Image.Cleanup.
 type imageRefs struct {
-	ctx     context.Context
-	cleanup func() error
+	cleanup func()
 	refs    atomic.Int64
 }
 
 // newImageRefs returns imageRefs holding the walker's own reference.
-func newImageRefs(ctx context.Context, cleanup func() error) *imageRefs {
-	r := &imageRefs{ctx: ctx, cleanup: cleanup}
+func newImageRefs(cleanup func()) *imageRefs {
+	r := &imageRefs{cleanup: cleanup}
 	r.refs.Store(1)
 	return r
 }
@@ -183,11 +186,8 @@ func (r *imageRefs) acquire() {
 }
 
 func (r *imageRefs) release() {
-	if r.refs.Add(-1) != 0 {
-		return
-	}
-	if err := r.cleanup(); err != nil {
-		slog.DebugContext(r.ctx, "can't clean up image", "error", err)
+	if r.refs.Add(-1) == 0 {
+		r.cleanup()
 	}
 }
 
