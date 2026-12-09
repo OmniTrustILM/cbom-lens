@@ -88,10 +88,8 @@ func (c Converter) restOfPEMBundleToCDX(ctx context.Context, bundle model.PEMBun
 	return components, deps, rels, errors.Join(errs...)
 }
 
-// csrToCDX converts a certificate signing request into the request component,
-// the algorithm of the key it asks to have certified, and -- when that key can
-// be identified -- the key material itself, plus the edge from the request to
-// it.
+// csrToCDX converts a certificate signing request, its signature algorithm and
+// hash, and the algorithm and material of the requested key when available.
 //
 // The key is the whole reason a request exists, and this used to drop it: Go
 // hands over PublicKey and PublicKeyAlgorithm and neither was read, so a
@@ -113,7 +111,7 @@ func (c Converter) restOfPEMBundleToCDX(ctx context.Context, bundle model.PEMBun
 // and the Builder's first-wins dedup would silently discard the second. The
 // DER covers the key. TestPEMBundle_TwoCSRsSameSubjectStayDistinct pins it.
 //
-// Both the key and the algorithm are conditional, because
+// Both the requested key and its algorithm are conditional, because
 // x509.ParseCertificateRequest does NOT fail on an SPKI algorithm it does not
 // recognise: it returns successfully with
 // PublicKeyAlgorithm=UnknownPublicKeyAlgorithm and a nil PublicKey, which is
@@ -141,11 +139,9 @@ func (c Converter) restOfPEMBundleToCDX(ctx context.Context, bundle model.PEMBun
 // signature scheme under an arc nothing is registered under, which a consumer
 // cannot tell from a real one. The single true proposition in it, that the
 // request references SOME algorithm, was not expressible here in any case:
-// nothing pointed at the component, because the request carries no algorithmRef
-// and the key that would have carried one was never built. And its ref is a
-// Converter.BOMRefHash over content identical for every such request, so one
-// asset stood in for every post-quantum request on the host and did nothing but
-// accumulate an occurrence per file. What the SPKI really declares survives:
+// nothing pointed at the component because the key that would have named it
+// was never built. Identical placeholder contents gave every affected request
+// the same algorithm ref. What the SPKI really declares survives:
 // spkiOIDFromRaw reads the OID off the DER and the Warn hands it to the
 // operator, as a diagnostic about an input this tool cannot describe rather
 // than as a claim in the document.
@@ -191,6 +187,7 @@ func (c Converter) restOfPEMBundleToCDX(ctx context.Context, bundle model.PEMBun
 // true to say.
 func (c Converter) csrToCDX(ctx context.Context, csr *x509.CertificateRequest) ([]cdx.Component, []cdx.Dependency, []cbom.Relationship) {
 	name := nameOrUnknown(csr.Subject)
+	sigAlgCompo, hashAlgCompo := c.signatureAlgorithmComponents(ctx, csr.SignatureAlgorithm, csr.Raw)
 	compo := cdx.Component{
 		Type:   cdx.ComponentTypeCryptographicAsset,
 		Name:   "CSR: " + name,
@@ -198,13 +195,23 @@ func (c Converter) csrToCDX(ctx context.Context, csr *x509.CertificateRequest) (
 		CryptoProperties: &cdx.CryptoProperties{
 			AssetType: cdx.CryptoAssetTypeRelatedCryptoMaterial,
 			RelatedCryptoMaterialProperties: &cdx.RelatedCryptoMaterialProperties{
-				Type: cdx.RelatedCryptoMaterialTypeOther,
+				Type:         cdx.RelatedCryptoMaterialTypeOther,
+				AlgorithmRef: cdx.BOMReference(sigAlgCompo.BOMRef),
 			},
 		},
 		Properties: &[]cdx.Property{
 			{Name: "pem_type", Value: "CSR"},
 			{Name: "subject", Value: csr.Subject.String()},
 		},
+	}
+	components := []cdx.Component{compo, sigAlgCompo}
+	var deps []cdx.Dependency
+	if hashAlgCompo != nil {
+		components = append(components, *hashAlgCompo)
+		deps = append(deps, cdx.Dependency{
+			Ref:          sigAlgCompo.BOMRef,
+			Dependencies: &[]string{hashAlgCompo.BOMRef},
+		})
 	}
 
 	// The key-to-algorithm edge is not built here: whichever producer
@@ -222,10 +229,11 @@ func (c Converter) csrToCDX(ctx context.Context, csr *x509.CertificateRequest) (
 		slog.WarnContext(ctx, "not reporting an algorithm for a certificate request: nothing maps this SPKI OID to an algorithm",
 			"subject", csr.Subject.String(),
 			"spki_oid", spkiOIDFromRaw(csr.RawSubjectPublicKeyInfo))
-		return []cdx.Component{compo}, nil, nil
+		return components, deps, nil
 	}
+	components = append(components, algo)
 	if key == nil {
-		return []cdx.Component{compo, algo}, nil, nil
+		return components, deps, nil
 	}
 	// Two channels, because the two schema versions carry this edge in
 	// different places and neither is derivable from the other. 1.6 has no
@@ -235,11 +243,11 @@ func (c Converter) csrToCDX(ctx context.Context, csr *x509.CertificateRequest) (
 	// and Builder.cryptoRels cannot recover an edge that never had a 1.6 field
 	// to be read back out of, so the relationship is stated rather than
 	// inferred.
-	return []cdx.Component{compo, algo, *key},
-		[]cdx.Dependency{{
+	return append(components, *key),
+		append(deps, cdx.Dependency{
 			Ref:          compo.BOMRef,
 			Dependencies: &[]string{key.BOMRef},
-		}},
+		}),
 		[]cbom.Relationship{{
 			From: cbom.AssetRef(compo.BOMRef),
 			To:   cbom.AssetRef(key.BOMRef),

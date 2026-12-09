@@ -268,7 +268,17 @@ func TestRSAAlgorithmAsset_IsOneAssetWhicheverProducerBuiltIt(t *testing.T) {
 	fromCertificate, _ := c.publicKeyComponents(t.Context(), x509.RSA, &key.PublicKey, cert.RawSubjectPublicKeyInfo)
 
 	csrCompos, _, _ := c.csrToCDX(t.Context(), csr)
-	fromCSR := algorithmComponentOf(t, csrCompos)
+	csrByRef := make(map[string]cdx.Component, len(csrCompos))
+	var requestedKeyAlgorithmRef cdx.BOMReference
+	for _, compo := range csrCompos {
+		csrByRef[compo.BOMRef] = compo
+		if material := compo.CryptoProperties.RelatedCryptoMaterialProperties; material != nil &&
+			material.Type == cdx.RelatedCryptoMaterialTypePublicKey {
+			requestedKeyAlgorithmRef = material.AlgorithmRef
+		}
+	}
+	require.NotEmpty(t, requestedKeyAlgorithmRef)
+	fromCSR := csrByRef[string(requestedKeyAlgorithmRef)]
 
 	fromBarePublicKey, _ := c.publicKeyComponents(t.Context(), x509.RSA, &key.PublicKey, nil)
 
