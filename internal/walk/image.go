@@ -1,6 +1,7 @@
 package walk
 
 import (
+	"archive/tar"
 	"context"
 	"errors"
 	"fmt"
@@ -110,7 +111,7 @@ func image1(ctx context.Context, counter *stats.Stats, name string, image *image
 		done := make(chan struct{})
 		fn := func(path file.Path, node filenode.FileNode) error {
 			counter.IncFiles()
-			if node.FileType != file.TypeRegular {
+			if node.FileType != file.TypeRegular || isHardLink(image, node) {
 				counter.IncExcludedFiles()
 				return nil
 			}
@@ -140,6 +141,21 @@ func image1(ctx context.Context, counter *stats.Stats, name string, image *image
 		}
 		_ = image.SquashedTree().Walk(fn, &cond)
 	}
+}
+
+// isHardLink reports whether the layer tar recorded node as a hardlink. Since
+// stereoscope v0.3.1 such a node carries the type and contents of the file it
+// names, which is walked on its own; the original tar header is kept as Sys().
+func isHardLink(img *image.Image, node filenode.FileNode) bool {
+	if node.Reference == nil {
+		return false
+	}
+	entry, err := img.FileCatalog.Get(*node.Reference)
+	if err != nil {
+		return false
+	}
+	hdr, ok := entry.Sys().(*tar.Header)
+	return ok && hdr.Typeflag == tar.TypeLink
 }
 
 func newClient(ctx context.Context, cfg model.ContainerConfig) (*client.Client, error) {
