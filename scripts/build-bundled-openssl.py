@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import io
 import os
 from pathlib import Path
 import platform
@@ -48,10 +49,10 @@ def fetch_source(work_dir, local_archive):
              "--output", archive, SOURCE_URL],
             check=True,
         )
-    with archive.open("rb") as source:
-        if hashlib.file_digest(source, "sha256").hexdigest() != SHA256:
-            raise SystemExit(f"SHA-256 mismatch for {archive}")
-    with tarfile.open(archive, "r:gz") as source:
+    contents = archive.read_bytes()
+    if hashlib.sha256(contents).hexdigest() != SHA256:
+        raise SystemExit(f"SHA-256 mismatch for {archive}")
+    with io.BytesIO(contents) as verified, tarfile.open(fileobj=verified, mode="r:gz") as source:
         source.extractall(work_dir, filter="data")
     return work_dir / SOURCE_NAME
 
