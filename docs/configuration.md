@@ -147,9 +147,12 @@ Use this to scan images in registries or local engines for cryptographic materia
 
 ---
 
-## 5. Port scans (nmap)
+## 5. Port scans
 
-The `ports` section controls network scans using **nmap**.
+The `ports` section controls TCP scans on the enabled loopback addresses.
+Release binaries use the built-in scanner by default. See
+[Port scanner coverage](port-scanner-coverage.md) for supported protocols,
+CBOM evidence in both CycloneDX versions, and differences from Nmap.
 
 Minimal example:
 
@@ -160,15 +163,20 @@ ports:
   ipv6: false
 ```
 
-Additional options (see the [Configuration reference](config.md) for full details) may include:
+See the [Configuration reference](config.md#ports) for all port settings.
 
-- Which TCP ports to scan.
-- Path to the nmap binary.
+### Migrate a configuration with `ports.binary`
 
-Notes:
+Remove `ports.binary` to select the built-in scanner in a release build. Keep
+your `ports.enabled`, `ports.ipv4`, and `ports.ipv6` settings. Keep `ports.ports`
+when it uses comma-separated port numbers or numeric ranges. Translate
+Nmap-specific expressions before removing the pin. Set `ports.enabled: true`
+when you want to enable port scanning. See [the built-in port syntax](port-scanner-coverage.md#scan-scope).
 
-- nmap must be installed and available on the target machine.
-- CBOM-Lens uses nmap output to detect TLS and SSH endpoints and derive cryptographic information.
+An explicit path to an available nmap executable selects nmap. If that path is
+missing, a bundled build warns and uses the built-in scanner. An error from an
+available executable is reported as a scan error. Builds without the bundled
+helper use nmap and look on `PATH` when `ports.binary` is omitted.
 
 ---
 

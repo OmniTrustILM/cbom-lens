@@ -1,6 +1,7 @@
 package cdxprops
 
 import (
+	"cmp"
 	"strconv"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
@@ -289,6 +290,8 @@ var _fallbackNames = map[string]string{
 	"TLS_AKE_WITH_AES_128_GCM_SHA256":       "TLS_AES_128_GCM_SHA256",
 	"TLS_AKE_WITH_AES_256_GCM_SHA384":       "TLS_AES_256_GCM_SHA384",
 	"TLS_AKE_WITH_CHACHA20_POLY1305_SHA256": "TLS_CHACHA20_POLY1305_SHA256",
+	"TLS_AKE_WITH_AES_128_CCM_SHA256":       "TLS_AES_128_CCM_SHA256",
+	"TLS_AKE_WITH_AES_128_CCM_8_SHA256":     "TLS_AES_128_CCM_8_SHA256",
 }
 
 var byCode = map[CipherSuiteCode]CipherSuite{
@@ -577,12 +580,7 @@ var byCode = map[CipherSuiteCode]CipherSuite{
 // always normalized
 func ParseCipherSuite(c model.SSLCipher) (CipherSuite, bool) {
 	var ret CipherSuite
-	name := c.Name
-
-	// fallback names
-	if fallback, ok := _fallbackNames[name]; ok {
-		name = fallback
-	}
+	name := CanonicalCipherSuiteName(c.Name)
 
 	code, ok := Code(name)
 	if !ok {
@@ -598,4 +596,9 @@ func ParseCipherSuite(c model.SSLCipher) (CipherSuite, bool) {
 	suite.Code = code
 	suite.KexInfo = c.KexInfo
 	return suite, true
+}
+
+// CanonicalCipherSuiteName resolves aliases used by TLS implementations and scanners.
+func CanonicalCipherSuiteName(name string) string {
+	return cmp.Or(_fallbackNames[name], name)
 }

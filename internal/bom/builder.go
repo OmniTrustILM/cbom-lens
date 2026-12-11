@@ -110,10 +110,11 @@ func (b *Builder) WithSerial(f func() string) *Builder {
 // per bom-ref, plus the detection's dependency edges, unioned per ref. A repeat
 // of a bom-ref does not replace the component already held -- what the second
 // detection knows and the first does not is merged into it explicitly, which
-// today means its evidence location, its related-crypto-material format and its
-// certificate source_format. The dependency edges are the one thing that is not
-// first-wins at all: two detections naming one ref are describing one asset's
-// edges, and both are right, so mergeDependsOn unions them and sorts the result.
+// includes its evidence location, its related-crypto-material format, its
+// certificate source_format, and the suites and references of a port TLS
+// protocol shared by multiple endpoints in CycloneDX 1.6. Two detections
+// naming one ref also describe the same asset's dependency edges, so
+// mergeDependsOn unions them and sorts the result.
 // That sentence used to read "first ref wins", which cost a certificate its edge
 // to its own public-key algorithm whenever a CRL signed with the same algorithm
 // happened to be scanned first.
@@ -209,6 +210,7 @@ func (b *Builder) appendDetection(ctx context.Context, detection model.Detection
 			mergeRelatedCryptoMaterialFormat(ctx, stored, &compo)
 			mergeCertificateFileExtension(stored, &compo)
 			mergeCertificateSourceFormat(ctx, stored, &compo)
+			b.mergeTLS16(detection.Type, stored, &compo)
 			addEvidenceLocation(stored, detection.Location)
 			continue
 		}
@@ -453,7 +455,7 @@ func (b *Builder) model(ctx context.Context) cbom.BOMModel {
 		if compop == nil {
 			continue
 		}
-		comp := sr.component(ctx, *compop)
+		comp := sr.component(ctx, b.componentForRender(compop))
 		assets = append(assets, cbom.Asset{
 			Ref:       cbom.AssetRef(comp.BOMRef),
 			Component: comp,

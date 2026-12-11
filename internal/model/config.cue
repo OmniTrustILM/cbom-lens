@@ -62,7 +62,7 @@ cbom?: #CBOM
 
 // Local port scanning module configuration.
 // enabled: when false this entry is ignored.
-// binary: optional path to nmap binary, $PATH is used by default
+// binary: optional nmap executable. Bundled builds use native scanning when left empty.
 // ports: comma/range expression (e.g. "22,80,443,8000-8100") default full range.
 // ipv4 / ipv6: protocol selection flags. Both default to true.
 #Ports: {

@@ -2,23 +2,29 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"iter"
 	"log/slog"
 	"net/netip"
 	"os"
+	"os/exec"
 	"strings"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/bom"
+	"github.com/OmniTrustILM/cbom-lens/internal/bundledopenssl"
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 	"github.com/OmniTrustILM/cbom-lens/internal/nmap"
+	"github.com/OmniTrustILM/cbom-lens/internal/portscan"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/gitleaks"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/pem"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/x509"
 	"github.com/OmniTrustILM/cbom-lens/internal/service"
 	"github.com/OmniTrustILM/cbom-lens/internal/stats"
+	"github.com/OmniTrustILM/cbom-lens/internal/tlsprobe"
 	"github.com/OmniTrustILM/cbom-lens/internal/walk"
 	"github.com/OmniTrustILM/cbom-lens/internal/walk/registry"
 
@@ -63,7 +69,7 @@ func NewLens(ctx context.Context, counter *stats.Stats, config model.Scan) (Lens
 	}
 
 	// scan result to cyclonedx-go converter
-	converter := cdxprops.NewConverter()
+	converter := cdxprops.NewConverter().WithTLSCapabilities(config.CBOM.Version == "1.7")
 	// enable ILM extensions
 	for _, ext := range config.CBOM.Extensions {
 		if strings.EqualFold(ext, "ilm") {
@@ -111,6 +117,10 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("creating CBOM builder: %w", err)
 	}
+	probe, cleanup := s.initPortProbe(ctx)
+	if cleanup != nil {
+		defer cleanup()
+	}
 	detections := make(chan model.Detection)
 	processed := make(chan struct{})
 	go func() {
@@ -149,11 +159,11 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 		})
 	}
 
-	// nmap scans
+	// Local port scans
 	for _, ip := range s.ips {
 		g.Go(func() error {
 			for _, n := range s.nmaps {
-				s.nmapScan(ctx, n, ip, s.converter, detections)
+				s.portScan(ctx, n, ip, probe, detections)
 			}
 			return nil
 		})
@@ -169,6 +179,25 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 		return fmt.Errorf("formatting BOM as JSON: %w", err)
 	}
 	return nil
+}
+
+func (s Lens) initPortProbe(ctx context.Context) (*tlsprobe.Prober, func()) {
+	if len(s.ips) == 0 {
+		return nil, nil
+	}
+	if !bundledopenssl.Available() {
+		slog.WarnContext(ctx, "TLS capability detection requires a build with bundled OpenSSL")
+		return nil, nil
+	}
+	path, cleanup, err := bundledopenssl.Extract()
+	var probe *tlsprobe.Prober
+	if err == nil {
+		probe, err = tlsprobe.New(ctx, path)
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "bundled TLS probe is unavailable", "error", err)
+	}
+	return probe, cleanup
 }
 
 func goScan(ctx context.Context, scanner *service.Scan, seq iter.Seq2[model.Entry, error], detections chan<- model.Detection) {
@@ -188,15 +217,15 @@ func goScan(ctx context.Context, scanner *service.Scan, seq iter.Seq2[model.Entr
 	}
 }
 
-func (s Lens) nmapScan(ctx context.Context, scanner nmap.Scanner, ip netip.Addr, c cdxprops.Converter, detections chan<- model.Detection) {
+func (s Lens) portScan(ctx context.Context, scanner nmap.Scanner, ip netip.Addr, probe *tlsprobe.Prober, detections chan<- model.Detection) {
 	s.counter.IncSources()
-	nmapScan, err := scanner.Scan(ctx, ip)
+	inventory, err := s.portInventory(ctx, scanner, ip, probe)
 	if err != nil {
-		slog.ErrorContext(ctx, "nmap scan failed", "error", err)
 		s.counter.IncErrSources()
+		slog.ErrorContext(ctx, "port scan failed", "error", err)
 		return
 	}
-	d := c.Nmap(ctx, nmapScan)
+	d := s.converter.Nmap(ctx, inventory)
 	if d == nil {
 		return
 	}
@@ -204,6 +233,27 @@ func (s Lens) nmapScan(ctx context.Context, scanner nmap.Scanner, ip netip.Addr,
 	for _, detection := range d {
 		detections <- detection
 	}
+}
+
+func (s Lens) portInventory(ctx context.Context, scanner nmap.Scanner, ip netip.Addr, probe *tlsprobe.Prober) (model.Nmap, error) {
+	if probe == nil {
+		return scanner.Scan(ctx, ip)
+	}
+
+	binary := s.config.Ports.Binary
+	if binary == "" {
+		return portscan.Scan(ctx, ip, s.config.Ports.Ports, probe)
+	}
+	if _, err := exec.LookPath(binary); errors.Is(err, fs.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
+		slog.WarnContext(ctx, "configured nmap executable not found, using native port scan", "target", ip.String())
+		return portscan.Scan(ctx, ip, s.config.Ports.Ports, probe)
+	}
+
+	inventory, err := scanner.Scan(ctx, ip)
+	if err == nil {
+		portscan.Enrich(ctx, ip, &inventory, probe)
+	}
+	return inventory, err
 }
 
 func filesystems(ctx context.Context, counter *stats.Stats, cfg model.Filesystem) (iter.Seq2[model.Entry, error], error) {

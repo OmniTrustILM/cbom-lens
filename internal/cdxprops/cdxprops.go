@@ -1,11 +1,14 @@
 package cdxprops
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
+	"net"
+	"net/netip"
 	"os"
 	"runtime"
 	"strconv"
@@ -26,6 +29,7 @@ type Converter struct {
 	// derived value. BOMRefHash covers implementationPlatform, so tests pin it
 	// to keep refs architecture-independent.
 	implementationPlatform cdx.ImplementationPlatform
+	tlsCapabilities        bool
 }
 
 func NewConverter() Converter {
@@ -50,6 +54,13 @@ func (c Converter) WithIlmExtensions(ilm bool) Converter {
 // field, so pinning it makes refs reproducible across architectures.
 func (c Converter) WithImplementationPlatform(platform cdx.ImplementationPlatform) Converter {
 	c.implementationPlatform = platform
+	return c
+}
+
+// WithTLSCapabilities enables endpoint-specific TLS protocols and cipher-suite
+// capabilities when producing CycloneDX 1.7.
+func (c Converter) WithTLSCapabilities(enabled bool) Converter {
+	c.tlsCapabilities = enabled
 	return c
 }
 
@@ -126,8 +137,8 @@ func (c Converter) CertHit(ctx context.Context, hit model.CertHit) *model.Detect
 
 // Nmap converts nmap port scanning results into detections with CycloneDX components, dependencies and services.
 //
-// The function attempts to resolve the system hostname for the location field, instead of using 127.0.0.1 (localhost).
-// This will change in future when nmap scans multiple hosts.
+// Native TCP detections and endpoints with directly verified TLS use
+// the listener address. Other detections use the system hostname.
 //
 // Returns nil if an error is encountered during processing.
 // For empty nmap port scanning results, empty slice (not nil) is returned.
@@ -137,20 +148,26 @@ func (c Converter) Nmap(ctx context.Context, nmap model.Nmap) []model.Detection 
 	if err != nil {
 		hostname = "N/A"
 	}
+	address, _ := netip.ParseAddr(nmap.Address)
 
 	detections := make([]model.Detection, len(nmap.Ports))
 	for i, port := range nmap.Ports {
-		compos, deps, services, err := c.parseNmap(ctx, port)
+		compos, deps, services, err := c.parseNmap(ctx, nmap.Address, port)
 
 		if err != nil {
 			slog.WarnContext(ctx, "failed to parse nmap", "error", err)
 			return nil
 		}
 
+		portNumber := strconv.Itoa(port.PortNumber)
+		endpoint := hostname + ":" + portNumber
+		if (port.HasTLSProbeEvidence() || nmap.Source == model.NativeTCPScanSource) && address.IsValid() {
+			endpoint = net.JoinHostPort(address.String(), portNumber)
+		}
 		detections[i] = model.Detection{
-			Source:       "NMAP",
+			Source:       cmp.Or(nmap.Source, "NMAP"),
 			Type:         model.DetectionTypePort,
-			Location:     port.Protocol + "://" + hostname + ":" + strconv.Itoa(port.PortNumber),
+			Location:     port.Protocol + "://" + endpoint,
 			Components:   compos,
 			Dependencies: deps,
 			Services:     services,

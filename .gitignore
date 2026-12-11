@@ -48,6 +48,7 @@ coverage.html
 # Binaries
 /cbom-lens
 /cbom-lens-ci
+/internal/bundledopenssl/payload/
 
 # Linter reports
 golangci-lint-report.xml

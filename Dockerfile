@@ -1,3 +1,14 @@
+FROM alpine:3.24 AS openssl-builder
+
+RUN apk add --no-cache build-base ca-certificates curl linux-headers perl python3
+WORKDIR /src
+COPY scripts/build-bundled-openssl.py scripts/build-bundled-openssl.py
+COPY scripts/licenses/musl.txt scripts/licenses/musl.txt
+RUN python3 scripts/build-bundled-openssl.py
+
+FROM scratch AS bundled-openssl
+COPY --from=openssl-builder /src/internal/bundledopenssl/payload/ /
+
 ########################
 # Build Stage
 ########################
@@ -16,9 +27,10 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 # Copy the rest and build
 COPY . .
+COPY --from=bundled-openssl / internal/bundledopenssl/payload/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    go build -ldflags "${LDFLAGS}" -o /out/cbom-lens ./cmd/cbom-lens
+    go build -tags bundledopenssl -ldflags "${LDFLAGS}" -o /out/cbom-lens ./cmd/cbom-lens
 
 ########################
 # Run Stage

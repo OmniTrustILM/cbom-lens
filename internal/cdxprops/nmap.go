@@ -3,8 +3,12 @@ package cdxprops
 import (
 	"cmp"
 	"context"
+	"crypto/x509"
 	"fmt"
 	"log/slog"
+	"net"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops/ilm"
@@ -14,7 +18,8 @@ import (
 )
 
 const (
-	rsaIdentifier = "rsa@1.2.840.113549.1.1.1"
+	rsaIdentifier      = "rsa@1.2.840.113549.1.1.1"
+	algorithmRefPrefix = "crypto/algorithm/"
 )
 
 var (
@@ -54,20 +59,26 @@ type TLSInfo struct {
 	OID     string
 }
 
-func (c Converter) parseNmap(ctx context.Context, port model.NmapPort) (compos []cdx.Component, deps []cdx.Dependency, services []cdx.Service, err error) {
+func (c Converter) parseNmap(ctx context.Context, address string, port model.NmapPort) (compos []cdx.Component, deps []cdx.Dependency, services []cdx.Service, err error) {
 	tunnelOrService := cmp.Or(port.Service.Tunnel, port.Service.Name)
 
-	switch tunnelOrService {
-	case "ssh":
+	switch {
+	case tunnelOrService == "ssh":
 		compos = append(compos, c.sshToCompos(ctx, port)...)
-	case "ssl", "http", "https", "https-alt":
-		c := c.tlsToCompos(ctx, port)
-		compos = append(compos, c...)
+	case tunnelOrService == "ssl", tunnelOrService == "http", tunnelOrService == "https", tunnelOrService == "https-alt",
+		port.HasTLSProbeEvidence(), hasMailTLSEvidence(port):
+		compos = append(compos, c.tlsToCompos(ctx, address, port)...)
 	default:
 		slog.WarnContext(ctx, "can't parse unsupported nmap service: ignoring", "service_name", port.Service.Name, "tunnel", port.Service.Tunnel)
 	}
 
 	return
+}
+
+func hasMailTLSEvidence(port model.NmapPort) bool {
+	return port.Service.STARTTLSProtocol() != "" && (len(port.TLSCerts) != 0 || slices.ContainsFunc(port.Ciphers, func(row model.SSLEnumCiphers) bool {
+		return len(row.Ciphers) != 0
+	}))
 }
 
 func (c Converter) sshToCompos(_ context.Context, port model.NmapPort) []cdx.Component {
@@ -79,42 +90,53 @@ func (c Converter) sshToCompos(_ context.Context, port model.NmapPort) []cdx.Com
 	return ret
 }
 
-func (c Converter) tlsToCompos(ctx context.Context, port model.NmapPort) []cdx.Component {
-	compos := make([]cdx.Component, 0, len(port.Ciphers)+len(port.TLSCerts))
+func (c Converter) tlsToCompos(ctx context.Context, address string, port model.NmapPort) []cdx.Component {
+	compos := c.tlsCertificates(ctx, port.TLSCerts)
+	portRefs, portAuthSize := tlsCertificateReference(compos)
+	var endpoint string
+	if c.tlsCapabilities {
+		endpoint = port.Protocol + "/" + net.JoinHostPort(address, strconv.Itoa(port.PortNumber))
+	}
+	for _, cipher := range port.Ciphers {
+		refs, authSize := portRefs, portAuthSize
+		if cipher.DirectProbe || cipher.LegacyProbe || cipher.STARTTLS != "" {
+			refs, authSize = nil, ""
+		}
+		if cipher.Certificate != nil {
+			certificates := c.tlsCertificates(ctx, []model.CertHit{*cipher.Certificate})
+			refs, authSize = tlsCertificateReference(certificates)
+			compos = append(compos, certificates...)
+		}
+		compos = append(compos, c.tlsCipherToCompos(ctx, cipher, refs, authSize, endpoint)...)
+	}
+	return compos
+}
 
-	for _, certHit := range port.TLSCerts {
-		detection := c.CertHit(ctx, certHit)
+func (c Converter) tlsCertificates(ctx context.Context, hits []model.CertHit) []cdx.Component {
+	var compos []cdx.Component
+	for _, hit := range hits {
+		detection := c.CertHit(ctx, hit)
 		if detection == nil {
-			slog.WarnContext(ctx, "can't convert nmap TLS certificate to components: ignoring", "location", certHit.Location, "source", certHit.Source)
+			slog.WarnContext(ctx, "can't convert nmap TLS certificate to components: ignoring", "location", hit.Location, "source", hit.Source)
 			continue
 		}
 		compos = append(compos, detection.Components...)
 	}
-
-	var cryptoRefArray *[]cdx.BOMReference
-	var authSize string
-	for _, compo := range compos {
-		if compo.CryptoProperties != nil && compo.CryptoProperties.AssetType == cdx.CryptoAssetTypeCertificate {
-			var refs = []cdx.BOMReference{
-				cdx.BOMReference(compo.BOMRef),
-			}
-			cryptoRefArray = &refs
-
-			// infer auth size
-			if compo.CryptoProperties != nil &&
-				compo.CryptoProperties.CertificateProperties != nil {
-				authSize = publicKeySizeFromPkeyRef(string(compo.CryptoProperties.CertificateProperties.SubjectPublicKeyRef))
-			}
-			break
-		}
-	}
-
-	for _, cipher := range port.Ciphers {
-		compos = append(
-			compos,
-			c.tlsCipherToCompos(ctx, cipher, cryptoRefArray, authSize)...)
-	}
 	return compos
+}
+
+func tlsCertificateReference(compos []cdx.Component) (*[]cdx.BOMReference, string) {
+	for _, compo := range compos {
+		if compo.CryptoProperties == nil || compo.CryptoProperties.AssetType != cdx.CryptoAssetTypeCertificate {
+			continue
+		}
+		var authSize string
+		if cert := compo.CryptoProperties.CertificateProperties; cert != nil {
+			authSize = publicKeySizeFromPkeyRef(string(cert.SubjectPublicKeyRef))
+		}
+		return &[]cdx.BOMReference{cdx.BOMReference(compo.BOMRef)}, authSize
+	}
+	return nil, ""
 }
 
 func publicKeySizeFromPkeyRef(ref string) string {
@@ -127,7 +149,7 @@ func publicKeySizeFromPkeyRef(ref string) string {
 	// Accepts both shapes: the reference points at the key component
 	// (crypto/key/...) since #204, and at the algorithm component in older
 	// documents. Both encode the size in the same name suffix.
-	algo := strings.TrimPrefix(parts[0], "crypto/algorithm/")
+	algo := strings.TrimPrefix(parts[0], algorithmRefPrefix)
 	algo = strings.TrimPrefix(algo, "crypto/key/")
 	if ret, ok := strings.CutPrefix(algo, "rsa-"); ok {
 		return ret // e.g., "2048"
@@ -162,71 +184,144 @@ func ParseTLSInfo(input string) TLSInfo {
 	return TLSInfo{Name: "n/a", Version: "n/a", OID: "n/a"}
 }
 
-func (cv Converter) parseTLSCiphers(ctx context.Context, ciphers []model.SSLCipher, authKeyLen string) []cipherSuite {
-	ret := make([]cipherSuite, 0, len(ciphers))
-	for _, c := range ciphers {
+func (cv Converter) parseTLSCiphers(ctx context.Context, row model.SSLEnumCiphers, authKeyLen string) []cipherSuite {
+	observedOnly := row.LegacyProbe || row.STARTTLS != ""
+	useWireEvidence := observedOnly || row.DirectProbe
+	ret := make([]cipherSuite, 0, len(row.Ciphers))
+	for _, c := range row.Ciphers {
+		s := cipherSuite{name: c.Name}
+		if cv.tlsCapabilities {
+			s.tlsGroups = sortedTLSNames(c.TLSGroups)
+			s.tlsSignatureSchemes = sortedTLSNames(c.TLSSignatureSchemes)
+		}
 		suite, ok := ParseCipherSuite(c)
 		if !ok {
-			slog.WarnContext(ctx, "cipher suite not supported: ignoring", "name", c)
+			name := CanonicalCipherSuiteName(c.Name)
+			s.identifiers = unparsedCipherIdentifiers(c, name, useWireEvidence, len(c.TLSGroups) != 0 || len(c.TLSSignatureSchemes) != 0)
+			if len(s.identifiers) == 0 {
+				slog.WarnContext(ctx, "cipher suite not supported: ignoring", "name", c.Name)
+				continue
+			}
+			s.name = name
+			ret = append(ret, s)
 			continue
 		}
-		var identifiers = []string{
-			fmt.Sprintf("0x%X", byte(suite.Code>>8)),
-			fmt.Sprintf("0x%X", byte(suite.Code&0xFF)),
-		}
 
-		compos := make([]cdx.Component, 0, 4)
-		// kex info
-		info, ok := suite.KeyExchange.Exchange.info(suite.KexInfo)
-		if ok {
-			compo := info.componentWOBomRef(cv.ilm)
-			setAlgorithmPrimitive(&compo, cdx.CryptoPrimitiveKeyAgree)
-			cv.BOMRefHash(&compo, info.algorithmName)
-			compos = append(compos, compo)
+		s.identifiers = cipherSuiteIdentifiers(suite.Code)
+		if useWireEvidence && len(c.Identifiers) != 0 {
+			s.identifiers = c.Identifiers
 		}
-
-		// kex-auth
-		info, ok = suite.KeyExchange.Auth.info(authKeyLen)
-		if ok {
-			compo := info.componentWOBomRef(cv.ilm)
-			if suite.KeyExchange.Auth != "" {
-				setAlgorithmPrimitive(&compo, cdx.CryptoPrimitiveSignature)
-			}
-			cv.BOMRefHash(&compo, info.algorithmName)
-			compos = append(compos, compo)
-		}
-
-		// cipher algorithm
-		info, ok = suite.Cipher.info(suite.KeyLen, suite.Mode)
-		if ok {
-			compo := info.componentWOBomRef(cv.ilm)
-			setAlgorithmPrimitive(&compo, cdx.CryptoPrimitiveBlockCipher)
-			cv.BOMRefHash(&compo, info.algorithmName)
-			compos = append(compos, compo)
-		}
-
-		// hash algorithm
-		if suite.Hash != "" {
-			compo := cv.hashAlgorithmCompo(string(suite.Hash))
-			cv.BOMRefHash(&compo, "crypto/algorithm/"+string(suite.Hash))
-			compos = append(compos, compo)
-		}
-
-		s := cipherSuite{
-			name:        c.Name,
-			identifiers: identifiers,
-			compos:      compos,
-		}
-
+		s.compos = cv.tlsCipherAlgorithms(suite, authKeyLen, observedOnly, row)
 		ret = append(ret, s)
 	}
 	return ret
 }
 
+func (cv Converter) tlsCipherAlgorithms(suite CipherSuite, authKeyLen string, observedOnly bool, row model.SSLEnumCiphers) []cdx.Component {
+	// Only the suite that negotiated the leaf can reuse its key parameters.
+	if row.DirectProbe && (row.CertificateCipherSuite == 0 || uint16(suite.Code) != row.CertificateCipherSuite) {
+		authKeyLen = ""
+	}
+	compos := make([]cdx.Component, 0, 4)
+	info, ok := tlsExchangeInfo(suite, authKeyLen, observedOnly, row.DirectProbe)
+	if ok {
+		compo := info.componentWOBomRef(cv.ilm)
+		setAlgorithmPrimitive(&compo, cdx.CryptoPrimitiveKeyAgree)
+		cv.BOMRefHash(&compo, info.algorithmName)
+		compos = append(compos, compo)
+	}
+
+	auth := suite.KeyExchange.Auth
+	info, ok = auth.info(authKeyLen)
+	if ok && !observedOnly && (!row.DirectProbe || authKeyLen != "" && tlsAuthMatchesLeaf(auth, row.Certificate)) {
+		compo := info.componentWOBomRef(cv.ilm)
+		if auth != "" {
+			setAlgorithmPrimitive(&compo, cdx.CryptoPrimitiveSignature)
+		}
+		cv.BOMRefHash(&compo, info.algorithmName)
+		compos = append(compos, compo)
+	}
+
+	info, ok = suite.Cipher.info(suite.KeyLen, suite.Mode)
+	if ok {
+		compo := info.componentWOBomRef(cv.ilm)
+		setAlgorithmPrimitive(&compo, cdx.CryptoPrimitiveBlockCipher)
+		cv.BOMRefHash(&compo, info.algorithmName)
+		compos = append(compos, compo)
+	}
+
+	if suite.Hash != "" {
+		compo := cv.hashAlgorithmCompo(string(suite.Hash))
+		cv.BOMRefHash(&compo, algorithmRefPrefix+string(suite.Hash))
+		compos = append(compos, compo)
+	}
+	return compos
+}
+
+func tlsAuthMatchesLeaf(auth KeyAuthenticationAlgorithm, leaf *model.CertHit) bool {
+	if leaf == nil || leaf.Cert == nil {
+		return false
+	}
+	switch leaf.Cert.PublicKeyAlgorithm {
+	case x509.RSA:
+		return auth == KauthRSA
+	case x509.ECDSA:
+		return auth == KauthECDSA
+	default:
+		return false
+	}
+}
+
+func tlsExchangeInfo(suite CipherSuite, authKeyLen string, observedOnly, directProbe bool) (algorithmInfo, bool) {
+	exchange := suite.KeyExchange.Exchange
+	if directProbe && exchange == KexRSA {
+		// The exact-version leaf supplies a bit count for RSA or a curve name for ECDSA.
+		for _, candidate := range []string{suite.KexInfo, authKeyLen} {
+			if size, err := strconv.Atoi(candidate); err == nil && size > 0 {
+				return exchange.info(strconv.Itoa(size))
+			}
+		}
+		return algorithmInfo{}, false
+	}
+	if suite.KexInfo == "" && (observedOnly || directProbe && exchange == KexDHE) {
+		return algorithmInfo{}, false
+	}
+	return exchange.info(suite.KexInfo)
+}
+
+func unparsedCipherIdentifiers(c model.SSLCipher, name string, useWireEvidence, hasTLSParameters bool) []string {
+	if useWireEvidence && len(c.Identifiers) != 0 {
+		return c.Identifiers
+	}
+	if code, known := Code(name); known && (useWireEvidence || hasTLSParameters) {
+		return cipherSuiteIdentifiers(code)
+	}
+	return nil
+}
+
+func cipherSuiteIdentifiers(code CipherSuiteCode) []string {
+	return []string{
+		fmt.Sprintf("0x%X", byte(code>>8)),
+		fmt.Sprintf("0x%X", byte(code&0xFF)),
+	}
+}
+
 type cipherSuite struct {
-	name        string
-	compos      []cdx.Component
-	identifiers []string
+	name                string
+	compos              []cdx.Component
+	identifiers         []string
+	tlsGroups           *[]string
+	tlsSignatureSchemes *[]string
+}
+
+func sortedTLSNames(names []string) *[]string {
+	if len(names) == 0 {
+		return nil
+	}
+	names = slices.Clone(names)
+	slices.Sort(names)
+	names = slices.Compact(names)
+	return &names
 }
 
 func (c cipherSuite) cdx() cdx.CipherSuite {
@@ -239,19 +334,21 @@ func (c cipherSuite) cdx() cdx.CipherSuite {
 		algop = &algos
 	}
 	return cdx.CipherSuite{
-		Name:        c.name,
-		Algorithms:  algop,
-		Identifiers: &c.identifiers,
+		Name:                c.name,
+		Algorithms:          algop,
+		Identifiers:         &c.identifiers,
+		TLSGroups:           c.tlsGroups,
+		TLSSignatureSchemes: c.tlsSignatureSchemes,
 	}
 }
 
-func (c Converter) tlsCipherToCompos(ctx context.Context, cipher model.SSLEnumCiphers, cryptoRefArray *[]cdx.BOMReference, authKeyLen string) []cdx.Component {
+func (c Converter) tlsCipherToCompos(ctx context.Context, cipher model.SSLEnumCiphers, cryptoRefArray *[]cdx.BOMReference, authKeyLen, endpoint string) []cdx.Component {
 	info := ParseTLSInfo(cipher.Name)
 
 	var compos []cdx.Component
 	var suites []cdx.CipherSuite
 
-	for _, cs := range c.parseTLSCiphers(ctx, cipher.Ciphers, authKeyLen) {
+	for _, cs := range c.parseTLSCiphers(ctx, cipher, authKeyLen) {
 		compos = append(compos, cs.compos...)
 		suites = append(suites, cs.cdx())
 	}
@@ -261,10 +358,14 @@ func (c Converter) tlsCipherToCompos(ctx context.Context, cipher model.SSLEnumCi
 		suitesp = &suites
 	}
 
+	ref := "crypto/protocol/" + info.Name + "@" + info.Version
+	if endpoint != "" {
+		ref += "/" + endpoint
+	}
 	protoCompo := cdx.Component{
 		Name:   cipher.Name,
 		Type:   cdx.ComponentTypeCryptographicAsset,
-		BOMRef: "crypto/protocol/" + info.Name + "@" + info.Version,
+		BOMRef: ref,
 		CryptoProperties: &cdx.CryptoProperties{
 			AssetType: cdx.CryptoAssetTypeProtocol,
 			ProtocolProperties: &cdx.CryptoProtocolProperties{
@@ -276,7 +377,23 @@ func (c Converter) tlsCipherToCompos(ctx context.Context, cipher model.SSLEnumCi
 			OID: info.OID,
 		},
 	}
+	if c.tlsCapabilities {
+		protoCompo.Description = startTLSDescription(cipher.STARTTLS)
+	}
 	return append([]cdx.Component{protoCompo}, compos...)
+}
+
+func startTLSDescription(protocol string) string {
+	switch protocol {
+	case "smtp":
+		return "SMTP STARTTLS"
+	case "imap":
+		return "IMAP STARTTLS"
+	case "pop3":
+		return "POP3 STLS"
+	default:
+		return ""
+	}
 }
 
 // ParseSSHAlgorithm returns CycloneDX crypto algorithm properties for a known SSH
@@ -297,7 +414,7 @@ func parseSSHAlgorithm(algo string) cdx.CryptoAlgorithmProperties {
 func (c Converter) ParseSSHHostKey(key model.SSHHostKey) cdx.Component {
 	algoProp := parseSSHAlgorithm(key.Type)
 	compo := cdx.Component{
-		BOMRef: "crypto/algorithm/" + key.Type + "@" + key.Bits,
+		BOMRef: algorithmRefPrefix + key.Type + "@" + key.Bits,
 		Name:   key.Type,
 		Type:   cdx.ComponentTypeCryptographicAsset,
 		CryptoProperties: &cdx.CryptoProperties{

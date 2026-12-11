@@ -36,6 +36,11 @@ Build the main binary:
 go build -o cbom-lens ./cmd/cbom-lens
 ```
 
+To include the OpenSSL helper used by CycloneDX 1.7 port scans, build a native
+helper with `scripts/build-bundled-openssl.py` and pass `-tags bundledopenssl`
+to `go build`. The release workflow and Dockerfile show the build tools for
+each platform.
+
 Run it:
 
 ```sh
