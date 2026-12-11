@@ -30,14 +30,14 @@ Look at `evidence.occurrences[].location` for every place a component was observ
 ```json
 {
   "occurrences": [
-    { "location": "container://local-docker/example/app:1.0/etc/app/cert.pem" },
+    { "location": "container://local-docker/1.0/etc/app/cert.pem" },
     { "location": "filesystem:///opt/app/cert.pem" },
     { "location": "tcp://127.0.0.1:8443" }
   ]
 }
 ```
 
-A container location includes the configured engine name and an image reference. Registry evidence uses locations such as `registry://HKLM:64/SOFTWARE/App/cert`. In newer builds, supported ZIP members use the archive path followed by `!/` and the member path.
+A container location includes the configured engine name, the first tag identifier or the image manifest digest when no tag is available, and the path in the image. For example, `example/app:1.0` contributes `1.0` when it is the first tag. Registry evidence uses locations such as `registry://HKLM:64/SOFTWARE/App/cert`. In newer builds, supported ZIP members use the archive path followed by `!/` and the member path.
 
 ## Post-quantum algorithms
 
