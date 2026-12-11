@@ -1,6 +1,6 @@
 # Overview
 
-CBOM-Lens is a command-line tool that discovers cryptographic assets across filesystems, container images, and network ports and produces a Cryptographic Bill of Materials (CBOM) in CycloneDX 1.6 format.
+CBOM-Lens is a command-line tool that discovers cryptographic assets across filesystems, container images, and network ports and produces a Cryptographic Bill of Materials (CBOM) in CycloneDX format.
 
 It is designed to be used both as a standalone scanner and as part of the ILM platform.
 
@@ -9,7 +9,7 @@ It is designed to be used both as a standalone scanner and as part of the ILM pl
 - Scans **local filesystems** for certificates, keys, and secrets.
 - Scans **container images** from Docker/Podman for the same cryptographic assets.
 - Scans **network ports** using nmap to detect TLS and SSH endpoints and extract their cryptographic material.
-- Produces a **CycloneDX CBOM 1.6** document that inventories the discovered cryptographic assets.
+- Produces a **CycloneDX CBOM** that inventories the discovered cryptographic assets.
 
 ## Use cases
 
@@ -30,7 +30,7 @@ The supervisor process and the internal `_scan` command cooperate to support the
 
 ## Output format
 
-The output of CBOM-Lens is a **CycloneDX 1.6 CBOM** enriched for cryptographic inventory:
+CBOM-Lens emits a **CycloneDX 1.7 CBOM** by default. Set `cbom.version: "1.6"` for consumers that read only 1.6 field names. The CBOM describes the discovered assets as follows.
 
 - Each cryptographic asset has a stable `bom-ref` derived from its content.
 - Classical private keys use a hash of the corresponding public key, so no secret material is hashed into the reference.

@@ -208,6 +208,7 @@ func (b *Builder) appendDetection(ctx context.Context, detection model.Detection
 			// first does not has to be merged here explicitly, exactly as
 			// evidence.occurrences already is.
 			mergeRelatedCryptoMaterialFormat(ctx, stored, &compo)
+			mergeCertificateFileExtension(stored, &compo)
 			mergeCertificateSourceFormat(ctx, stored, &compo)
 			b.mergeTLS16(detection.Type, stored, &compo)
 			addEvidenceLocation(stored, detection.Location)
@@ -245,6 +246,7 @@ func (b *Builder) appendDetection(ctx context.Context, detection model.Detection
 // cdx.BOMReference it can reach in place, on every stored component, on every
 // render. That is the walk's entire reach within one component; the ikev2 ones
 // had nothing watching them, since no producer here emits ikev2TransformTypes.
+// mergeCertificateFileExtension also writes into CertificateProperties.
 //
 // The last two are here because the walk grew (#205). It used to substitute
 // BOMReference-typed FIELDS OF A STRUCT and never elements of a slice of them,
@@ -867,6 +869,22 @@ func mergeRelatedCryptoMaterialFormat(ctx context.Context, stored, incoming *cdx
 		"kept", kept,
 		"discarded", discarded)
 	props.Format = kept
+}
+
+// mergeCertificateFileExtension keeps the smallest observed nonempty extension.
+// CycloneDX has one extension field even when a certificate occurs in several files.
+func mergeCertificateFileExtension(stored, incoming *cdx.Component) {
+	if stored.CryptoProperties == nil || incoming.CryptoProperties == nil {
+		return
+	}
+	current := stored.CryptoProperties.CertificateProperties
+	observed := incoming.CryptoProperties.CertificateProperties
+	if current == nil || observed == nil || observed.CertificateExtension == "" {
+		return
+	}
+	if current.CertificateExtension == "" || observed.CertificateExtension < current.CertificateExtension {
+		current.CertificateExtension = observed.CertificateExtension
+	}
 }
 
 // certificateSourceFormats returns, in document order, the value of every

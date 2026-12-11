@@ -95,9 +95,11 @@ service:
 
 The CBOM generation process can be configured to include ILM-specific properties, such as `ilm:component:certificate:base64_content`. The complete list of supported properties can be found in [ilm.go](../internal/cdxprops/ilm/ilm.go).
 
+CycloneDX 1.7 is the default for a discovery job that supplies a scan configuration and omits `cbom.version`. Set `cbom.version: "1.6"` in that job's configuration for consumers that read only 1.6 field names. Jobs without their own scan configuration use the Lens startup configuration.
+
 ```yaml
 cbom:
-  version: "1.6"
+  version: "1.7"
   extensions:
     - ilm
 ```

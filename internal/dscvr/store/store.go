@@ -55,6 +55,9 @@ func InitDB(ctx context.Context, dbPath string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Serialize access to this local state database so a status read cannot
+	// hold a SQLite lock while an upload callback tries to commit.
+	db.SetMaxOpenConns(1)
 
 	_, err = db.ExecContext(ctx,
 		`CREATE TABLE IF NOT EXISTS discoveries (

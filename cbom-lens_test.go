@@ -102,7 +102,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
-	validator, err = bom.NewValidator(cdx.SpecVersion1_6)
+	validator, err = bom.NewValidator(cdx.SpecVersion1_7)
 	if err != nil {
 		slog.Error("can't initialize BOM validator", "error", err)
 		os.Exit(1)
@@ -112,6 +112,15 @@ func TestMain(m *testing.M) {
 }
 
 func TestManual(t *testing.T) {
+	testManualScan(t, "", cdx.SpecVersion1_7)
+}
+
+func TestManualCycloneDX16(t *testing.T) {
+	testManualScan(t, "cbom:\n  version: \"1.6\"\n", cdx.SpecVersion1_6)
+}
+
+func testManualScan(t *testing.T, cbomConfig string, wantVersion cdx.SpecVersion) {
+	t.Helper()
 	_ = chDir(t)
 
 	const config = `
@@ -124,7 +133,7 @@ service:
     mode: "manual"
     verbose: false
 `
-	creat(t, "cbom-lens.yaml", []byte(config))
+	creat(t, "cbom-lens.yaml", []byte(config+cbomConfig))
 	fixture(t, "testing/leaks/aws_token.py")
 	creat(t, "priv.key", privKeyPEM)
 	creat(t, "pem.cert", certPEM)
@@ -145,15 +154,16 @@ service:
 	// store the $TEST_NAME json
 	creat(t, t.Name()+".json", stdout.Bytes())
 
-	// validate result against JSON schema
-	require.NoError(t, validator.ValidateBytes(stdout.Bytes()))
+	dec := cdx.NewBOMDecoder(bytes.NewReader(stdout.Bytes()), cdx.BOMFileFormatJSON)
+	var document cdx.BOM
+	require.NoError(t, dec.Decode(&document))
+	require.Equal(t, wantVersion, document.SpecVersion)
 
-	dec := cdx.NewBOMDecoder(&stdout, cdx.BOMFileFormatJSON)
-	bom := cdx.BOM{}
-	err = dec.Decode(&bom)
+	schema, err := bom.NewValidator(wantVersion)
 	require.NoError(t, err)
+	require.NoError(t, schema.ValidateBytes(stdout.Bytes()))
 
-	require.True(t, len(*bom.Components) >= 7)
+	require.GreaterOrEqual(t, len(*document.Components), 7)
 }
 
 func TestTimer(t *testing.T) {

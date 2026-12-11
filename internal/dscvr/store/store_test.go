@@ -3,7 +3,9 @@ package store_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/dscvr/store"
 
@@ -159,6 +161,43 @@ func TestGet(t *testing.T) {
 		require.Error(t, err)
 		require.True(t, errors.Is(err, context.Canceled))
 	})
+}
+
+func TestFinishOKDuringStatusRead(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	db, err := store.InitDB(ctx, filepath.Join(t.TempDir(), "state.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoError(t, store.Start(ctx, db, "uuid-1"))
+
+	poll, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = poll.Rollback() }()
+	var inProgress bool
+	require.NoError(t, poll.QueryRowContext(ctx,
+		`SELECT in_progress FROM discoveries WHERE uuid = ?`, "uuid-1").Scan(&inProgress))
+	require.True(t, inProgress)
+
+	waits := db.Stats().WaitCount
+	finished := make(chan error, 1)
+	go func() {
+		finished <- store.FinishOK(ctx, db, "uuid-1", "upload-key-1")
+	}()
+	// Hold the polling read open until the writer attempts to use the database.
+	require.Eventually(t, func() bool {
+		return len(finished) != 0 || db.Stats().WaitCount > waits
+	}, 5*time.Second, time.Millisecond)
+	require.NoError(t, poll.Commit())
+	require.NoError(t, <-finished)
+
+	row, err := store.Get(ctx, db, "uuid-1")
+	require.NoError(t, err)
+	require.False(t, row.InProgress)
+	require.NotNil(t, row.Success)
+	require.True(t, *row.Success)
+	require.NotNil(t, row.UploadKey)
+	require.Equal(t, "upload-key-1", *row.UploadKey)
 }
 
 func TestFinish(t *testing.T) {

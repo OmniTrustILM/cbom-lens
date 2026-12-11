@@ -117,7 +117,7 @@ CBOM-Lens is configured via a single YAML file. The top-level structure is:
 - `filesystem`: filesystem scan settings.
 - `containers`: container scan settings.
 - `ports`: port scan settings.
-- `cbom`: CBOM output settings, including `version` (`"1.6"` default, or `"1.7"`).
+- `cbom`: CBOM output settings, including `version` (`"1.7"` by default, or `"1.6"`).
 
 Typical patterns:
 
@@ -215,13 +215,14 @@ How it is kept honest:
   from an unversioned URL, so the schema snapshot is committed and every table
   value is checked against it by test. Validation runs fully offline.
 
-Set `cbom.version: "1.7"` in the config file to select 1.7 output; `"1.6"`
-remains the default and stays the compatibility format. In 1.7 output the
-superseded reference fields (`signatureAlgorithmRef`, `subjectPublicKeyRef`,
-`algorithmRef`, `cryptoRefArray`) are **cleared** in favour of
-`relatedCryptographicAssets`, which cannot carry a dangling reference. The one
-field emitted twice is `curve`, kept alongside `ellipticCurve` because 1.7
-deprecates it by annotation only and most consumers still read it.
+CBOM-Lens emits CycloneDX 1.7 by default. Set `cbom.version: "1.6"` for
+consumers that read only the 1.6 field names. In 1.7 output the superseded
+reference fields (`signatureAlgorithmRef`, `subjectPublicKeyRef`, `algorithmRef`,
+`cryptoRefArray`) are **cleared** in favour of `relatedCryptographicAssets`,
+which cannot carry a dangling reference. The certificate file extension uses
+`certificateFileExtension`. The one field emitted twice is `curve`, kept
+alongside `ellipticCurve` because 1.7 deprecates it by annotation only and most
+consumers still read it.
 
 ---
 
