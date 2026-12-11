@@ -218,10 +218,8 @@ func (cv Converter) parseTLSCiphers(ctx context.Context, row model.SSLEnumCipher
 
 func (cv Converter) tlsCipherAlgorithms(suite CipherSuite, authKeyLen string, observedOnly, directProbe bool) []cdx.Component {
 	compos := make([]cdx.Component, 0, 4)
-	exchange := suite.KeyExchange.Exchange
-	requireKexInfo := observedOnly || directProbe && exchange == KexDHE
-	info, ok := exchange.info(suite.KexInfo)
-	if ok && (!requireKexInfo || suite.KexInfo != "") {
+	info, ok := tlsExchangeInfo(suite, authKeyLen, observedOnly, directProbe)
+	if ok {
 		compo := info.componentWOBomRef(cv.ilm)
 		setAlgorithmPrimitive(&compo, cdx.CryptoPrimitiveKeyAgree)
 		cv.BOMRefHash(&compo, info.algorithmName)
@@ -252,6 +250,23 @@ func (cv Converter) tlsCipherAlgorithms(suite CipherSuite, authKeyLen string, ob
 		compos = append(compos, compo)
 	}
 	return compos
+}
+
+func tlsExchangeInfo(suite CipherSuite, authKeyLen string, observedOnly, directProbe bool) (algorithmInfo, bool) {
+	exchange := suite.KeyExchange.Exchange
+	if directProbe && exchange == KexRSA {
+		// The exact-version leaf supplies a bit count for RSA or a curve name for ECDSA.
+		for _, candidate := range []string{suite.KexInfo, authKeyLen} {
+			if size, err := strconv.Atoi(candidate); err == nil && size > 0 {
+				return exchange.info(strconv.Itoa(size))
+			}
+		}
+		return algorithmInfo{}, false
+	}
+	if suite.KexInfo == "" && (observedOnly || directProbe && exchange == KexDHE) {
+		return algorithmInfo{}, false
+	}
+	return exchange.info(suite.KexInfo)
 }
 
 func unparsedCipherIdentifiers(c model.SSLCipher, name string, useWireEvidence, hasTLSParameters bool) []string {

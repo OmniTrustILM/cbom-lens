@@ -1,10 +1,13 @@
 package cdxprops
 
 import (
+	"crypto/rand"
 	"crypto/x509"
+	"math/big"
 	"slices"
 	"testing"
 
+	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops/cdxtest"
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops/ilm"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 
@@ -169,6 +172,60 @@ func TestDirectProbeDHEUsesObservedSize(t *testing.T) {
 			require.NotNil(t, compos[0].CryptoProperties.ProtocolProperties.CipherSuites)
 			var names []string
 			for _, algorithm := range compos[1:] {
+				if algorithm.CryptoProperties.AlgorithmProperties.Primitive == cdx.CryptoPrimitiveKeyAgree {
+					names = append(names, algorithm.Name)
+				}
+			}
+			require.Equal(t, tc.want, names)
+		})
+	}
+}
+
+func TestDirectProbeRSAUsesObservedSize(t *testing.T) {
+	cv := NewConverter().WithTLSCapabilities(true)
+	key, err := cdxtest.GenRSAPrivateKey(3072)
+	require.NoError(t, err)
+	template := &x509.Certificate{SerialNumber: big.NewInt(1)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	certificate, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	rsaLeaf := model.CertHit{Cert: certificate}
+	ecdsaLeaf := model.CertHit{Cert: certSignedWith(t, x509.ECDSAWithSHA256)}
+	const suite = "TLS_RSA_WITH_AES_128_GCM_SHA256"
+	for _, tc := range []struct {
+		name   string
+		direct bool
+		leaf   *model.CertHit
+		kex    string
+		want   []string
+	}{
+		{name: "direct without an exact leaf", direct: true},
+		{name: "direct with an ECDSA leaf", direct: true, leaf: &ecdsaLeaf},
+		{name: "direct with an RSA leaf", direct: true, leaf: &rsaLeaf, want: []string{"RSA-3072"}},
+		{name: "direct with measured exchange size", direct: true, leaf: &rsaLeaf, kex: "4096", want: []string{"RSA-4096"}},
+		{name: "nmap default", want: []string{"RSA-2048"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			compos := cv.tlsToCompos(t.Context(), "127.0.0.1", model.NmapPort{
+				PortNumber: 443,
+				Protocol:   "tcp",
+				TLSCerts:   []model.CertHit{rsaLeaf},
+				Ciphers: []model.SSLEnumCiphers{{
+					Name: "TLSv1.2", DirectProbe: tc.direct, Certificate: tc.leaf,
+					Ciphers: []model.SSLCipher{{Name: suite, KexInfo: tc.kex}},
+				}},
+			})
+			index := slices.IndexFunc(compos, func(component cdx.Component) bool {
+				return component.CryptoProperties != nil && component.CryptoProperties.ProtocolProperties != nil
+			})
+			require.NotEqual(t, -1, index)
+			protocol := compos[index].CryptoProperties.ProtocolProperties
+			require.NotNil(t, protocol.CipherSuites)
+			require.Len(t, *protocol.CipherSuites, 1)
+			require.Equal(t, suite, (*protocol.CipherSuites)[0].Name)
+			var names []string
+			for _, algorithm := range compos[index+1:] {
 				if algorithm.CryptoProperties.AlgorithmProperties.Primitive == cdx.CryptoPrimitiveKeyAgree {
 					names = append(names, algorithm.Name)
 				}
