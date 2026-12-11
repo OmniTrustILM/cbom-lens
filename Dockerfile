@@ -1,4 +1,4 @@
-FROM alpine:3.24 AS openssl-builder
+FROM alpine:3.25 AS openssl-builder
 
 RUN apk add --no-cache build-base ca-certificates curl linux-headers perl python3
 WORKDIR /src
@@ -35,7 +35,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 ########################
 # Run Stage
 ########################
-FROM alpine:3.24
+FROM alpine:3.25
 
 LABEL org.opencontainers.image.authors="OmniTrust <ilm@omnitrust.com>"
 
