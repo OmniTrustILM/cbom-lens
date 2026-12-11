@@ -22,11 +22,15 @@ func TestWindowsExtractUsesProtectedDirectoryACL(t *testing.T) {
 		require.NoError(t, err)
 		owner, _, err := sd.Owner()
 		require.NoError(t, err)
-		require.True(t, owner.Equals(user), "unexpected owner for %s", filepath.Base(entry))
 		if entry == dir {
+			require.True(t, owner.Equals(user), "unexpected helper directory owner")
 			control, _, err := sd.Control()
 			require.NoError(t, err)
 			require.NotZero(t, control&windows.SE_DACL_PROTECTED, "helper directory DACL must be protected")
+		} else {
+			// Files inherit the DACL and use the token's default owner.
+			require.True(t, owner.Equals(user) || owner.IsWellKnown(windows.WinBuiltinAdministratorsSid),
+				"unexpected owner for %s", filepath.Base(entry))
 		}
 		acl, _, err := sd.DACL()
 		require.NoError(t, err)
