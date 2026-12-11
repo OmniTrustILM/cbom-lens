@@ -22,6 +22,7 @@ func TestBundledOpenSSL(t *testing.T) {
 		want string
 	}{
 		{[]string{"version"}, "OpenSSL 4.1.1"},
+		{[]string{"list", "-tls1_2", "-tls-groups"}, "secp224r1"},
 		{[]string{"list", "-tls1_3", "-tls-groups"}, "X25519MLKEM768"},
 		{[]string{"list", "-tls1_3", "-tls-signature-algorithms"}, "mldsa65"},
 	} {

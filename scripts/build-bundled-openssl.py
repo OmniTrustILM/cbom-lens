@@ -80,7 +80,8 @@ def windows_build_environment(environment, arch):
 def build(source, system, arch):
     environment = dict(os.environ)
     environment.pop("LDFLAGS", None)
-    flags = ["no-shared", "no-module", "no-engine", "no-tests"]
+    # Keep deprecated TLS groups available for probing legacy endpoints.
+    flags = ["no-shared", "no-module", "no-engine", "no-tests", "enable-tls-deprecated-ec"]
     if system == "Windows":
         environment = windows_build_environment(environment, arch)
         flags.append("no-asm")
