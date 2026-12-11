@@ -63,12 +63,15 @@ For a loopback scan, set `ipv4: true` to scan `127.0.0.1`, `ipv6: true` to scan 
 
 ### Select remote endpoints
 
-Current source builds support `ports.targets` with either backend. Set it to a list of unicast IP addresses or CIDR prefixes in your scan scope. Add the target list under the `ports` section.
+Current source builds support `ports.targets` with either backend. Set it to a list of unicast IP addresses or CIDR prefixes in your scan scope. This example selects ports 22 and 443 on the listed addresses.
 
 ```yaml
-targets:
-  - 192.0.2.10
-  - 192.0.2.16/30
+ports:
+  enabled: true
+  ports: "22,443"
+  targets:
+    - 192.0.2.10
+    - 192.0.2.16/30
 ```
 
 A nonempty `targets` list replaces the loopback addresses and enables both address families by default. Use `ipv4: false` or `ipv6: false` to filter out a family. At least one target must match an enabled family. To scan loopback, omit `targets` or use an empty list and enable each family you want to scan. Keep the port list and target ranges small enough for the inventory you need.
