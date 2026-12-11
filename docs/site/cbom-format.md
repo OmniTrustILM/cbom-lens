@@ -51,8 +51,10 @@ Look in `metadata.properties` for the following counters. CycloneDX represents t
 | --- | --- |
 | `cbom_lens_sources_total` | Top-level sources attempted, such as filesystem roots, container engines, Registry roots or views, and port scans. Port scans contribute one count per loopback address, or one for the set of explicit targets. |
 | `cbom_lens_sources_errors` | Source failures such as an unavailable root, unreachable engine, or failed port scan. |
-| `cbom_lens_files_total` | Files and file-like entries considered, including Registry values and ZIP members where applicable. |
+| `cbom_lens_files_total` | Files and file-like entries counted by the scanners, including Registry values passed to detectors and ZIP members considered for scanning. |
 | `cbom_lens_files_excluded` | Entries skipped, for example because of a size limit, an unsupported file type, or a ZIP member filter. |
 | `cbom_lens_files_errors` | File-level problems such as failures to read metadata or open or read an entry. |
+
+The Registry walker skips values excluded by its filters, above its size limit, or of an unsupported type. Those values leave both `cbom_lens_files_total` and `cbom_lens_files_excluded` unchanged.
 
 Check the counters and logs before interpreting a CBOM with few or no assets. See [Missing evidence](troubleshooting.md#missing-evidence).
