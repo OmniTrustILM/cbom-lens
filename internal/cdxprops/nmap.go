@@ -3,6 +3,7 @@ package cdxprops
 import (
 	"cmp"
 	"context"
+	"crypto/x509"
 	"fmt"
 	"log/slog"
 	"net"
@@ -210,15 +211,15 @@ func (cv Converter) parseTLSCiphers(ctx context.Context, row model.SSLEnumCipher
 		if useWireEvidence && len(c.Identifiers) != 0 {
 			s.identifiers = c.Identifiers
 		}
-		s.compos = cv.tlsCipherAlgorithms(suite, authKeyLen, observedOnly, row.DirectProbe)
+		s.compos = cv.tlsCipherAlgorithms(suite, authKeyLen, observedOnly, row)
 		ret = append(ret, s)
 	}
 	return ret
 }
 
-func (cv Converter) tlsCipherAlgorithms(suite CipherSuite, authKeyLen string, observedOnly, directProbe bool) []cdx.Component {
+func (cv Converter) tlsCipherAlgorithms(suite CipherSuite, authKeyLen string, observedOnly bool, row model.SSLEnumCiphers) []cdx.Component {
 	compos := make([]cdx.Component, 0, 4)
-	info, ok := tlsExchangeInfo(suite, authKeyLen, observedOnly, directProbe)
+	info, ok := tlsExchangeInfo(suite, authKeyLen, observedOnly, row.DirectProbe)
 	if ok {
 		compo := info.componentWOBomRef(cv.ilm)
 		setAlgorithmPrimitive(&compo, cdx.CryptoPrimitiveKeyAgree)
@@ -226,10 +227,11 @@ func (cv Converter) tlsCipherAlgorithms(suite CipherSuite, authKeyLen string, ob
 		compos = append(compos, compo)
 	}
 
-	info, ok = suite.KeyExchange.Auth.info(authKeyLen)
-	if ok && !observedOnly && (!directProbe || authKeyLen != "") {
+	auth := suite.KeyExchange.Auth
+	info, ok = auth.info(authKeyLen)
+	if ok && !observedOnly && (!row.DirectProbe || authKeyLen != "" && tlsAuthMatchesLeaf(auth, row.Certificate)) {
 		compo := info.componentWOBomRef(cv.ilm)
-		if suite.KeyExchange.Auth != "" {
+		if auth != "" {
 			setAlgorithmPrimitive(&compo, cdx.CryptoPrimitiveSignature)
 		}
 		cv.BOMRefHash(&compo, info.algorithmName)
@@ -250,6 +252,20 @@ func (cv Converter) tlsCipherAlgorithms(suite CipherSuite, authKeyLen string, ob
 		compos = append(compos, compo)
 	}
 	return compos
+}
+
+func tlsAuthMatchesLeaf(auth KeyAuthenticationAlgorithm, leaf *model.CertHit) bool {
+	if leaf == nil || leaf.Cert == nil {
+		return false
+	}
+	switch leaf.Cert.PublicKeyAlgorithm {
+	case x509.RSA:
+		return auth == KauthRSA
+	case x509.ECDSA:
+		return auth == KauthECDSA
+	default:
+		return false
+	}
 }
 
 func tlsExchangeInfo(suite CipherSuite, authKeyLen string, observedOnly, directProbe bool) (algorithmInfo, bool) {

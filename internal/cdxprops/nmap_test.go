@@ -152,6 +152,73 @@ func TestDirectProbeUsesOnlyItsOwnCertificate(t *testing.T) {
 	}
 }
 
+func TestDirectProbeAuthUsesMatchingLeafKeyFamily(t *testing.T) {
+	cv := NewConverter().WithTLSCapabilities(true)
+	const (
+		rsaSuite   = "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"
+		ecdsaSuite = "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+	)
+	for _, tc := range []struct {
+		name          string
+		leafSignature x509.SignatureAlgorithm
+		matchingSuite string
+		authSize      string
+	}{
+		{name: "RSA leaf", leafSignature: x509.SHA256WithRSA, matchingSuite: rsaSuite, authSize: "2048"},
+		{name: "ECDSA leaf", leafSignature: x509.ECDSAWithSHA256, matchingSuite: ecdsaSuite, authSize: "p-256"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			leaf := model.CertHit{Cert: certSignedWith(t, tc.leafSignature)}
+			leafRef, _ := tlsCertificateReference(cv.CertHit(t.Context(), leaf).Components)
+			compos := cv.tlsToCompos(t.Context(), "127.0.0.1", model.NmapPort{
+				PortNumber: 443,
+				Protocol:   "tcp",
+				Ciphers: []model.SSLEnumCiphers{{
+					Name: "TLSv1.2", DirectProbe: true, Certificate: &leaf,
+					Ciphers: []model.SSLCipher{
+						{Name: rsaSuite, KexInfo: "x25519"},
+						{Name: ecdsaSuite, KexInfo: "x25519"},
+					},
+				}},
+			})
+			index := slices.IndexFunc(compos, func(component cdx.Component) bool {
+				return component.CryptoProperties != nil && component.CryptoProperties.ProtocolProperties != nil
+			})
+			require.NotEqual(t, -1, index)
+			protocol := compos[index].CryptoProperties.ProtocolProperties
+			require.Equal(t, leafRef, protocol.CryptoRefArray)
+			require.NotNil(t, protocol.CipherSuites)
+			require.Len(t, *protocol.CipherSuites, 2)
+			require.Equal(t, rsaSuite, (*protocol.CipherSuites)[0].Name)
+			require.Equal(t, ecdsaSuite, (*protocol.CipherSuites)[1].Name)
+			algorithms := make(map[cdx.BOMReference]*cdx.CryptoAlgorithmProperties)
+			for _, algorithm := range compos[index+1:] {
+				algorithms[cdx.BOMReference(algorithm.BOMRef)] = algorithm.CryptoProperties.AlgorithmProperties
+			}
+			for _, suite := range *protocol.CipherSuites {
+				require.NotNil(t, suite.Algorithms)
+				var exchange, authentication []string
+				for _, ref := range *suite.Algorithms {
+					algorithm := algorithms[ref]
+					require.NotNil(t, algorithm)
+					switch algorithm.Primitive {
+					case cdx.CryptoPrimitiveKeyAgree:
+						exchange = append(exchange, algorithm.ParameterSetIdentifier)
+					case cdx.CryptoPrimitiveSignature:
+						authentication = append(authentication, algorithm.ParameterSetIdentifier)
+					}
+				}
+				require.Equal(t, []string{"x25519"}, exchange, suite.Name)
+				if suite.Name == tc.matchingSuite {
+					require.Equal(t, []string{tc.authSize}, authentication, suite.Name)
+				} else {
+					require.Empty(t, authentication, suite.Name)
+				}
+			}
+		})
+	}
+}
+
 func TestDirectProbeDHEUsesObservedSize(t *testing.T) {
 	cv := NewConverter().WithTLSCapabilities(true)
 	for _, tc := range []struct {
