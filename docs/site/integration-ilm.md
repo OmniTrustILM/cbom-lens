@@ -59,7 +59,7 @@ Lens processes one discovery at a time. Restrict access to the discovery API to 
 
 A job can use the Lens startup scan settings or supply YAML in the connector's **CBOM-Lens scan configuration** attribute. When present, the job settings replace the startup scan settings for that job. Include `version: 0`, the sources you want to scan, and the CBOM settings you need. The job-level `service` section is optional and accepts logging fields. Keep destinations, server, and Core settings in the startup configuration.
 
-Set `cbom.version` explicitly when you need consistent output across versions. A job that supplies scan configuration and omits this field uses the build's default format, which is 1.6 in release 1.1.1 and 1.7 in current source builds.
+In release 1.1.1, set `cbom.version` to `"1.6"` or `"1.7"` in every job-supplied configuration. That release forwards an omitted version as an empty string, which the scan rejects. Current source builds use `"1.7"` when a job omits the field. Set it explicitly when you need consistent output across builds.
 
 ## ILM extension
 
