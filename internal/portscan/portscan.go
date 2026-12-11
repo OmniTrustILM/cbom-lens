@@ -72,19 +72,9 @@ func ScanTargets(ctx context.Context, addresses iter.Seq[netip.Addr], selection 
 		scanCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		workers := parallel.NewMap(scanCtx, concurrentHosts, func(ctx context.Context, address netip.Addr) (model.Nmap, error) {
-			address = address.Unmap()
-			if !netendpoint.ValidAddress(address) {
-				return model.Nmap{}, fmt.Errorf("port discovery requires a unicast address")
-			}
-			return scanAddress(ctx, address, ports, probe)
+			return scanTarget(ctx, address, ports, probe)
 		})
-		for result, err := range workers.Iter(func(yield func(netip.Addr, error) bool) {
-			for address := range addresses {
-				if scanCtx.Err() != nil || !yield(address, nil) {
-					return
-				}
-			}
-		}) {
+		for result, err := range workers.Iter(targetScanInputs(scanCtx, addresses)) {
 			if !yield(result, err) {
 				return
 			}
@@ -93,6 +83,24 @@ func ScanTargets(ctx context.Context, addresses iter.Seq[netip.Addr], selection 
 			yield(model.Nmap{}, err)
 		}
 	}
+}
+
+func targetScanInputs(ctx context.Context, addresses iter.Seq[netip.Addr]) iter.Seq2[netip.Addr, error] {
+	return func(yield func(netip.Addr, error) bool) {
+		for address := range addresses {
+			if ctx.Err() != nil || !yield(address, nil) {
+				return
+			}
+		}
+	}
+}
+
+func scanTarget(ctx context.Context, address netip.Addr, ports []uint16, probe prober) (model.Nmap, error) {
+	address = address.Unmap()
+	if !netendpoint.ValidAddress(address) {
+		return model.Nmap{}, fmt.Errorf("port discovery requires a unicast address")
+	}
+	return scanAddress(ctx, address, ports, probe)
 }
 
 func scanAddress(ctx context.Context, address netip.Addr, ports []uint16, probe prober) (model.Nmap, error) {

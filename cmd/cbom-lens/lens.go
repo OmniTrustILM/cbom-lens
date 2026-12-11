@@ -251,26 +251,33 @@ func (s Lens) scanTargets(ctx context.Context, probe *tlsprobe.Prober, detection
 func targetAddresses(ctx context.Context, targets []netip.Prefix) iter.Seq[netip.Addr] {
 	return func(yield func(netip.Addr) bool) {
 		for _, prefix := range targets {
-			addr := prefix.Addr()
-			skipEdges := addr.Is4() && prefix.Bits() < 31
-			if skipEdges {
-				addr = addr.Next()
-			}
-			for prefix.Contains(addr) {
-				if ctx.Err() != nil {
-					return
-				}
-				next := addr.Next()
-				if skipEdges && !prefix.Contains(next) {
-					break
-				}
-				if netendpoint.ValidAddress(addr) && !yield(addr) {
-					return
-				}
-				addr = next
+			if !yieldPrefixAddresses(ctx, prefix, yield) {
+				return
 			}
 		}
 	}
+}
+
+func yieldPrefixAddresses(ctx context.Context, prefix netip.Prefix, yield func(netip.Addr) bool) bool {
+	addr := prefix.Addr()
+	skipEdges := addr.Is4() && prefix.Bits() < 31
+	if skipEdges {
+		addr = addr.Next()
+	}
+	for prefix.Contains(addr) {
+		if ctx.Err() != nil {
+			return false
+		}
+		next := addr.Next()
+		if skipEdges && !prefix.Contains(next) {
+			break
+		}
+		if netendpoint.ValidAddress(addr) && !yield(addr) {
+			return false
+		}
+		addr = next
+	}
+	return true
 }
 
 func goScan(ctx context.Context, scanner *service.Scan, seq iter.Seq2[model.Entry, error], detections chan<- model.Detection) {
