@@ -66,9 +66,11 @@ type SSLEnumCiphers struct {
 	Name        string
 	Ciphers     []SSLCipher
 	LegacyProbe bool
-	DirectProbe bool     // direct TLS capability verified at this protocol version
-	STARTTLS    string   // plaintext protocol used for the verified upgrade
-	Certificate *CertHit // leaf observed at this protocol version
+	DirectProbe bool   // direct TLS capability verified at this protocol version
+	STARTTLS    string // plaintext protocol used for the verified upgrade
+
+	Certificate            *CertHit // leaf observed at this protocol version
+	CertificateCipherSuite uint16   // TLS suite negotiated when collecting the leaf, or zero when unavailable
 }
 
 type SSLCipher struct {

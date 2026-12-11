@@ -207,7 +207,7 @@ func enrichPort(ctx context.Context, endpoint netip.AddrPort, port *model.NmapPo
 			config = verifiedCertificateConfig(protocol.version, suites)
 		}
 		if config != nil {
-			row.Certificate = collectCertificate(ctx, endpoint, config)
+			row.Certificate, row.CertificateCipherSuite = collectCertificate(ctx, endpoint, config)
 		}
 	}
 	scanLegacyTLS(ctx, endpoint, port, probe)
@@ -239,18 +239,18 @@ func verifiedCiphers(known []model.SSLCipher, verified []tlsprobe.Suite) ([]mode
 	return combined, true
 }
 
-func collectCertificate(ctx context.Context, endpoint netip.AddrPort, config *tls.Config) *model.CertHit {
+func collectCertificate(ctx context.Context, endpoint netip.AddrPort, config *tls.Config) (*model.CertHit, uint16) {
 	ctx, cancel := context.WithTimeout(ctx, certTimeout)
 	defer cancel()
 	dialer := tls.Dialer{Config: config}
 	conn, err := dialer.DialContext(ctx, "tcp", endpoint.String())
 	if err != nil {
-		return nil
+		return nil, 0
 	}
 	defer func() { _ = conn.Close() }()
-	certs := conn.(*tls.Conn).ConnectionState().PeerCertificates
-	if len(certs) != 0 {
-		return &model.CertHit{Cert: certs[0], Source: "TLS", Location: endpoint.String()}
+	state := conn.(*tls.Conn).ConnectionState()
+	if len(state.PeerCertificates) != 0 {
+		return &model.CertHit{Cert: state.PeerCertificates[0], Source: "TLS", Location: endpoint.String()}, state.CipherSuite
 	}
-	return nil
+	return nil, 0
 }

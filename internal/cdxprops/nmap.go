@@ -218,6 +218,10 @@ func (cv Converter) parseTLSCiphers(ctx context.Context, row model.SSLEnumCipher
 }
 
 func (cv Converter) tlsCipherAlgorithms(suite CipherSuite, authKeyLen string, observedOnly bool, row model.SSLEnumCiphers) []cdx.Component {
+	// Only the suite that negotiated the leaf can reuse its key parameters.
+	if row.DirectProbe && (row.CertificateCipherSuite == 0 || uint16(suite.Code) != row.CertificateCipherSuite) {
+		authKeyLen = ""
+	}
 	compos := make([]cdx.Component, 0, 4)
 	info, ok := tlsExchangeInfo(suite, authKeyLen, observedOnly, row.DirectProbe)
 	if ok {

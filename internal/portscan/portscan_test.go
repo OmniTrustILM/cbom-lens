@@ -70,6 +70,7 @@ func TestScanFindsDirectTLSWithoutNmap(t *testing.T) {
 	}}, row.Ciphers)
 	require.NotNil(t, row.Certificate)
 	require.NotNil(t, row.Certificate.Cert)
+	require.NotZero(t, row.CertificateCipherSuite)
 }
 
 func TestScanLinksDifferentLeavesByTLSVersion(t *testing.T) {
@@ -170,9 +171,11 @@ func TestEnrichRetainsNmapDataAndAddsNewSuites(t *testing.T) {
 	leaf := result.Ports[0].Ciphers[1].Certificate
 	require.NotNil(t, leaf)
 	require.Equal(t, server.Certificate().Raw, leaf.Cert.Raw)
+	leafSuite := result.Ports[0].Ciphers[1].CertificateCipherSuite
+	require.NotZero(t, leafSuite)
 	require.Equal(t, []model.SSLEnumCiphers{
 		{Name: "TLSv1.2", Ciphers: []model.SSLCipher{legacy}},
-		{Name: "TLSv1.3", DirectProbe: true, Certificate: leaf, Ciphers: []model.SSLCipher{
+		{Name: "TLSv1.3", DirectProbe: true, Certificate: leaf, CertificateCipherSuite: leafSuite, Ciphers: []model.SSLCipher{
 			{Name: "TLS_AKE_WITH_AES_128_GCM_SHA256", KexInfo: "x25519", TLSGroups: []string{"X25519MLKEM768", "x25519"}},
 			{Name: "TLS_AES_128_CCM_SHA256", TLSGroups: []string{"x25519"}},
 		}},

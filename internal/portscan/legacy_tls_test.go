@@ -114,6 +114,7 @@ func TestScanCollectsLeafFromTLS12RSASuite(t *testing.T) {
 	require.True(t, row.DirectProbe)
 	require.NotNil(t, row.Certificate)
 	require.Equal(t, server.Certificate().Raw, row.Certificate.Cert.Raw)
+	require.Equal(t, suite, row.CertificateCipherSuite)
 }
 
 func TestGoLegacyTLSHonorsShorterCallerDeadline(t *testing.T) {

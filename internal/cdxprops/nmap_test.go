@@ -114,14 +114,15 @@ func TestDirectProbeUsesOnlyItsOwnCertificate(t *testing.T) {
 	directRef, _ := tlsCertificateReference(cv.CertHit(t.Context(), directLeaf).Components)
 	require.NotEqual(t, portRef, directRef)
 	for _, tc := range []struct {
-		name       string
-		direct     bool
-		leaf       *model.CertHit
-		want       *[]cdx.BOMReference
-		wantRSAKey bool
+		name           string
+		direct         bool
+		leaf           *model.CertHit
+		leafCipherCode CipherSuiteCode
+		want           *[]cdx.BOMReference
+		wantRSAKey     bool
 	}{
 		{name: "direct without a leaf", direct: true},
-		{name: "direct with its own leaf", direct: true, leaf: &directLeaf, want: directRef, wantRSAKey: true},
+		{name: "direct with its own leaf", direct: true, leaf: &directLeaf, leafCipherCode: TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, want: directRef, wantRSAKey: true},
 		{name: "nmap port-wide leaf", want: portRef},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -131,7 +132,8 @@ func TestDirectProbeUsesOnlyItsOwnCertificate(t *testing.T) {
 				TLSCerts:   []model.CertHit{portLeaf},
 				Ciphers: []model.SSLEnumCiphers{{
 					Name: "TLSv1.2", DirectProbe: tc.direct, Certificate: tc.leaf,
-					Ciphers: []model.SSLCipher{{Name: "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", KexInfo: "x25519"}},
+					CertificateCipherSuite: uint16(tc.leafCipherCode),
+					Ciphers:                []model.SSLCipher{{Name: "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", KexInfo: "x25519"}},
 				}},
 			})
 			index := slices.IndexFunc(compos, func(component cdx.Component) bool {
@@ -159,13 +161,16 @@ func TestDirectProbeAuthUsesMatchingLeafKeyFamily(t *testing.T) {
 		ecdsaSuite = "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
 	)
 	for _, tc := range []struct {
-		name          string
-		leafSignature x509.SignatureAlgorithm
-		matchingSuite string
-		authSize      string
+		name           string
+		leafSignature  x509.SignatureAlgorithm
+		leafCipherCode CipherSuiteCode
+		matchingSuite  string
+		authSize       string
 	}{
-		{name: "RSA leaf", leafSignature: x509.SHA256WithRSA, matchingSuite: rsaSuite, authSize: "2048"},
-		{name: "ECDSA leaf", leafSignature: x509.ECDSAWithSHA256, matchingSuite: ecdsaSuite, authSize: "p-256"},
+		{name: "RSA leaf negotiated RSA", leafSignature: x509.SHA256WithRSA, leafCipherCode: TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, matchingSuite: rsaSuite, authSize: "2048"},
+		{name: "ECDSA leaf negotiated ECDSA", leafSignature: x509.ECDSAWithSHA256, leafCipherCode: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, matchingSuite: ecdsaSuite, authSize: "p-256"},
+		{name: "RSA leaf mismatches negotiated ECDSA", leafSignature: x509.SHA256WithRSA, leafCipherCode: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
+		{name: "ECDSA leaf mismatches negotiated RSA", leafSignature: x509.ECDSAWithSHA256, leafCipherCode: TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			leaf := model.CertHit{Cert: certSignedWith(t, tc.leafSignature)}
@@ -175,6 +180,7 @@ func TestDirectProbeAuthUsesMatchingLeafKeyFamily(t *testing.T) {
 				Protocol:   "tcp",
 				Ciphers: []model.SSLEnumCiphers{{
 					Name: "TLSv1.2", DirectProbe: true, Certificate: &leaf,
+					CertificateCipherSuite: uint16(tc.leafCipherCode),
 					Ciphers: []model.SSLCipher{
 						{Name: rsaSuite, KexInfo: "x25519"},
 						{Name: ecdsaSuite, KexInfo: "x25519"},
@@ -259,19 +265,24 @@ func TestDirectProbeRSAUsesObservedSize(t *testing.T) {
 	require.NoError(t, err)
 	rsaLeaf := model.CertHit{Cert: certificate}
 	ecdsaLeaf := model.CertHit{Cert: certSignedWith(t, x509.ECDSAWithSHA256)}
-	const suite = "TLS_RSA_WITH_AES_128_GCM_SHA256"
+	const (
+		aes128 = "TLS_RSA_WITH_AES_128_GCM_SHA256"
+		aes256 = "TLS_RSA_WITH_AES_256_GCM_SHA384"
+	)
 	for _, tc := range []struct {
-		name   string
-		direct bool
-		leaf   *model.CertHit
-		kex    string
-		want   []string
+		name           string
+		direct         bool
+		leaf           *model.CertHit
+		leafCipherCode CipherSuiteCode
+		kex            [2]string
+		want           [2]string
 	}{
 		{name: "direct without an exact leaf", direct: true},
-		{name: "direct with an ECDSA leaf", direct: true, leaf: &ecdsaLeaf},
-		{name: "direct with an RSA leaf", direct: true, leaf: &rsaLeaf, want: []string{"RSA-3072"}},
-		{name: "direct with measured exchange size", direct: true, leaf: &rsaLeaf, kex: "4096", want: []string{"RSA-4096"}},
-		{name: "nmap default", want: []string{"RSA-2048"}},
+		{name: "direct with an ECDSA leaf", direct: true, leaf: &ecdsaLeaf, leafCipherCode: TLS_RSA_WITH_AES_128_GCM_SHA256},
+		{name: "direct with an unscoped RSA leaf", direct: true, leaf: &rsaLeaf},
+		{name: "direct leaf applies to its negotiated suite", direct: true, leaf: &rsaLeaf, leafCipherCode: TLS_RSA_WITH_AES_128_GCM_SHA256, want: [2]string{"RSA-3072", ""}},
+		{name: "direct with measured exchange sizes", direct: true, leaf: &rsaLeaf, leafCipherCode: TLS_RSA_WITH_AES_128_GCM_SHA256, kex: [2]string{"4096", "2048"}, want: [2]string{"RSA-4096", "RSA-2048"}},
+		{name: "nmap default", want: [2]string{"RSA-2048", "RSA-2048"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			compos := cv.tlsToCompos(t.Context(), "127.0.0.1", model.NmapPort{
@@ -280,7 +291,11 @@ func TestDirectProbeRSAUsesObservedSize(t *testing.T) {
 				TLSCerts:   []model.CertHit{rsaLeaf},
 				Ciphers: []model.SSLEnumCiphers{{
 					Name: "TLSv1.2", DirectProbe: tc.direct, Certificate: tc.leaf,
-					Ciphers: []model.SSLCipher{{Name: suite, KexInfo: tc.kex}},
+					CertificateCipherSuite: uint16(tc.leafCipherCode),
+					Ciphers: []model.SSLCipher{
+						{Name: aes128, KexInfo: tc.kex[0]},
+						{Name: aes256, KexInfo: tc.kex[1]},
+					},
 				}},
 			})
 			index := slices.IndexFunc(compos, func(component cdx.Component) bool {
@@ -288,16 +303,34 @@ func TestDirectProbeRSAUsesObservedSize(t *testing.T) {
 			})
 			require.NotEqual(t, -1, index)
 			protocol := compos[index].CryptoProperties.ProtocolProperties
+			if tc.leaf != nil {
+				leafRef, _ := tlsCertificateReference(cv.CertHit(t.Context(), *tc.leaf).Components)
+				require.Equal(t, leafRef, protocol.CryptoRefArray)
+			}
 			require.NotNil(t, protocol.CipherSuites)
-			require.Len(t, *protocol.CipherSuites, 1)
-			require.Equal(t, suite, (*protocol.CipherSuites)[0].Name)
-			var names []string
+			require.Len(t, *protocol.CipherSuites, 2)
+			require.Equal(t, aes128, (*protocol.CipherSuites)[0].Name)
+			require.Equal(t, aes256, (*protocol.CipherSuites)[1].Name)
+			exchanges := make(map[cdx.BOMReference]string)
 			for _, algorithm := range compos[index+1:] {
 				if algorithm.CryptoProperties.AlgorithmProperties.Primitive == cdx.CryptoPrimitiveKeyAgree {
-					names = append(names, algorithm.Name)
+					exchanges[cdx.BOMReference(algorithm.BOMRef)] = algorithm.Name
 				}
 			}
-			require.Equal(t, tc.want, names)
+			for i, suite := range *protocol.CipherSuites {
+				require.NotNil(t, suite.Algorithms)
+				var names []string
+				for _, ref := range *suite.Algorithms {
+					if name := exchanges[ref]; name != "" {
+						names = append(names, name)
+					}
+				}
+				if tc.want[i] == "" {
+					require.Empty(t, names, suite.Name)
+				} else {
+					require.Equal(t, []string{tc.want[i]}, names, suite.Name)
+				}
+			}
 		})
 	}
 }

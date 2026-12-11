@@ -36,7 +36,7 @@ func scanLegacyTLS(ctx context.Context, endpoint netip.AddrPort, port *model.Nma
 			mergeObservedCipher(row, model.SSLCipher{Name: suite.Name})
 		}
 		if config := verifiedCertificateConfig(protocol.version, suites); config != nil {
-			row.Certificate = collectCertificate(ctx, endpoint, config)
+			row.Certificate, _ = collectCertificate(ctx, endpoint, config)
 		}
 	}
 }
