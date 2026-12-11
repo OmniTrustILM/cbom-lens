@@ -20,13 +20,17 @@ import (
 )
 
 func TestPortTargetAddresses(t *testing.T) {
-	prefixes := []netip.Prefix{
-		netip.MustParsePrefix("192.0.2.0/30"),
-		netip.MustParsePrefix("192.0.2.4/31"),
-		netip.MustParsePrefix("2001:db8::8/127"),
+	ports := model.Ports{
+		Enabled: true,
+		IPv4:    true,
+		IPv6:    true,
+		Targets: []string{"192.0.2.0", "192.0.2.0/30", "192.0.2.3", "192.0.2.4/31", "2001:db8::8/127"},
 	}
+	prefixes, err := ports.TargetPrefixes()
+	require.NoError(t, err)
 	require.Equal(t, []netip.Addr{
-		netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2"),
+		netip.MustParseAddr("192.0.2.0"), netip.MustParseAddr("192.0.2.1"),
+		netip.MustParseAddr("192.0.2.2"), netip.MustParseAddr("192.0.2.3"),
 		netip.MustParseAddr("192.0.2.4"), netip.MustParseAddr("192.0.2.5"),
 		netip.MustParseAddr("2001:db8::8"), netip.MustParseAddr("2001:db8::9"),
 	}, slices.Collect(targetAddresses(t.Context(), prefixes)))

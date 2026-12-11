@@ -259,23 +259,13 @@ func targetAddresses(ctx context.Context, targets []netip.Prefix) iter.Seq[netip
 }
 
 func yieldPrefixAddresses(ctx context.Context, prefix netip.Prefix, yield func(netip.Addr) bool) bool {
-	addr := prefix.Addr()
-	skipEdges := addr.Is4() && prefix.Bits() < 31
-	if skipEdges {
-		addr = addr.Next()
-	}
-	for prefix.Contains(addr) {
+	for addr := prefix.Addr(); prefix.Contains(addr); addr = addr.Next() {
 		if ctx.Err() != nil {
 			return false
-		}
-		next := addr.Next()
-		if skipEdges && !prefix.Contains(next) {
-			break
 		}
 		if netendpoint.ValidAddress(addr) && !yield(addr) {
 			return false
 		}
-		addr = next
 	}
 	return true
 }
