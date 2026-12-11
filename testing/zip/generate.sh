@@ -82,10 +82,10 @@ cp signed-attached.pem build-signed/META-INF/SIGNED-ATTACHED.RSA
 cp signed-detached.pem build-signed/META-INF/SIGNED-DETACHED.RSA
 zip_dir_as build-signed zip-meta-signedcms.zip
 
-# 7) Non-META-INF (ignored by detector)
+# 7) Included .RSA entry outside META-INF
 mkdir -p build-nonmeta/OTHER
 cp bundle1.pem build-nonmeta/OTHER/CERT.RSA
-(cd build-nonmeta && zip -q -r ../zip-nonmeta-ignored.zip OTHER)
+(cd build-nonmeta && zip -q -r ../zip-nonmeta-certificate.zip OTHER)
 
 # 8) Bad/garbage
 mkdir -p build-bad/META-INF

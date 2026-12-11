@@ -26,15 +26,14 @@ func Roots(ctx context.Context, counter *stats.Stats, roots ...*os.Root) iter.Se
 	}
 }
 
-// FS recursively walks the filesystem rooted at root and return a handle for every regular file found.
-// Or an error if file information retrieval fails.
-// Each model.Entry's Path() is prefixed with name of a filesystem. In most cases it'll be an absolute
-// path to the file. It does not follow symlinks.
-func FS(ctx context.Context, counter *stats.Stats, root fs.FS, name string) iter.Seq2[model.Entry, error] {
+// FS walks regular files and supported ZIP members in the filesystem rooted at root.
+// Locations are prefixed with the filesystem name. The walk does not follow symlinks.
+func FS(ctx context.Context, counter *stats.Stats, root fs.FS, name string, opts ...Option) iter.Seq2[model.Entry, error] {
 	if root == nil {
 		slog.WarnContext(ctx, "root is nil: not iterating")
 		return nil
 	}
+	globs := resolveZIPGlobs(opts)
 
 	return func(yield func(model.Entry, error) bool) {
 		fn := func(path string, d fs.DirEntry, err error) error {
@@ -70,7 +69,7 @@ func FS(ctx context.Context, counter *stats.Stats, root fs.FS, name string) iter
 				}
 			}
 
-			if !yield(entry, yieldErr) {
+			if !yieldWithZIP(ctx, counter, globs, entry, yieldErr, yield) {
 				return fs.SkipAll
 			}
 			return nil
