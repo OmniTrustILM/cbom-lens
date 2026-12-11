@@ -146,20 +146,16 @@ func TestLeakDetectionType_MatchesDeclaredConstants(t *testing.T) {
 		cryptoType cdx.RelatedCryptoMaterialType
 		want       model.DetectionType
 	}{
-		// Every material type leakToComponents' switch can assign, each
-		// checked against the constant model declares for it.
+		// Material types with declared detection constants.
 		{cdx.RelatedCryptoMaterialTypePrivateKey, model.DetectionTypeLeakPrivateKey},
 		{cdx.RelatedCryptoMaterialTypeToken, model.DetectionTypeLeakTOKEN},
 		{cdx.RelatedCryptoMaterialTypeKey, model.DetectionTypeLeakKEY},
 		{cdx.RelatedCryptoMaterialTypePassword, model.DetectionTypeLeakPASSWORD},
 		{cdx.RelatedCryptoMaterialTypeUnknown, model.DetectionTypeUNKNOWN},
 
-		// Not reachable from the switch today. These stand in for the material
-		// type someone adds a rule for tomorrow -- gitleaks has rules for both
-		// -- and each must derive its own name rather than collapse to
-		// UNKNOWN. secret-key also covers the hyphenated shape, so the
-		// derivation cannot quietly become a single-word transform.
 		{cdx.RelatedCryptoMaterialTypeCredential, model.DetectionType("CREDENTIAL")},
+		{cdx.RelatedCryptoMaterialTypeSharedSecret, model.DetectionType("SHARED-SECRET")},
+		// An unused material type also derives its own detection label.
 		{cdx.RelatedCryptoMaterialTypeSecretKey, model.DetectionType("SECRET-KEY")},
 	}
 

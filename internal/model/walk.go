@@ -5,6 +5,9 @@ import (
 	"io/fs"
 )
 
+// MaxScanFileSize is the largest file the scan pipeline reads.
+const MaxScanFileSize = 10 * 1024 * 1024
+
 // Entry abstracts the filesystem entry - it does not matter if a file is from
 // filesystem or OCI image. It allows to get the location, Open the file and perform a stat
 type Entry interface {

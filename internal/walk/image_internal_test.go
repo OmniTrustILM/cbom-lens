@@ -2,15 +2,58 @@ package walk
 
 import (
 	"archive/tar"
+	"bytes"
+	"io"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/OmniTrustILM/cbom-lens/internal/model"
+	"github.com/OmniTrustILM/cbom-lens/internal/stats"
 	"github.com/anchore/stereoscope/pkg/file"
 	"github.com/anchore/stereoscope/pkg/filetree/filenode"
 	"github.com/anchore/stereoscope/pkg/image"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/stretchr/testify/require"
 )
+
+func TestImageZIPMembers(t *testing.T) {
+	t.Parallel()
+	archive := zipFixture(t,
+		zipFixtureMember{name: "META-INF/CERT.PEM", data: "certificate"},
+		zipFixtureMember{name: "META-INF/LEGACY.RSA", data: "ignored"},
+		zipFixtureMember{name: "META-INF/readme.txt", data: "ignored"},
+	)
+	var layerData bytes.Buffer
+	tw := tar.NewWriter(&layerData)
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "app.apk", Mode: 0o644, Size: int64(len(archive))}))
+	_, err := tw.Write(archive)
+	require.NoError(t, err)
+	require.NoError(t, tw.Close())
+	layer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(layerData.Bytes())), nil
+	})
+	require.NoError(t, err)
+	container, err := mutate.AppendLayers(empty.Image, layer)
+	require.NoError(t, err)
+	cacheDir := t.TempDir()
+	img := image.New(container, file.NewTempDirGenerator("zip-test"), cacheDir, image.WithTags("fixture:v1"))
+	t.Cleanup(func() { require.NoError(t, img.Cleanup()) })
+	require.NoError(t, img.Read(t.Context()))
+
+	var entries []model.Entry
+	globs := resolveZIPGlobs([]Option{WithZIPGlobs(nil, []string{"*.RSA", "*.txt"})})
+	for entry, err := range image1(t.Context(), stats.New(t.Name()), "podman", img, globs) {
+		require.NoError(t, err)
+		entries = append(entries, entry)
+	}
+	require.Len(t, entries, 1)
+	require.NoDirExists(t, cacheDir)
+	require.Equal(t, "container://podman/v1/app.apk!/META-INF/CERT.PEM", entries[0].Location())
+	require.Equal(t, "certificate", entryText(t, entries[0]))
+}
 
 func TestIsHardLink(t *testing.T) {
 	t.Parallel()

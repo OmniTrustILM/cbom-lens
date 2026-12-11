@@ -3,6 +3,7 @@ package walk_test
 import (
 	"context"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,6 +24,19 @@ func TestFS_NilRoot(t *testing.T) {
 	for _, value := range counter.Stats() {
 		require.Equal(t, "0", value)
 	}
+}
+
+func TestFS_MissingRoot(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "missing")
+	root := os.DirFS(path)
+	counter := stats.New(t.Name())
+	var walkErrors []error
+	for _, err := range walk.FS(t.Context(), counter, root, path) {
+		walkErrors = append(walkErrors, err)
+	}
+	require.Len(t, walkErrors, 1)
+	require.ErrorIs(t, walkErrors[0], fs.ErrNotExist)
 }
 
 func TestFS_CanceledContext(t *testing.T) {
