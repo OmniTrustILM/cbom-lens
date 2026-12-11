@@ -68,7 +68,7 @@ func readSSH1Packet(reader io.Reader) (cryptobyte.String, error) {
 	}
 	data, checksum := packet[:len(packet)-4], packet[len(packet)-4:]
 	// SSH version 1 starts the CRC with zero and does not complement the result.
-	if got := ^crc32.Update(^uint32(0), crc32.IEEETable, data); got != binary.BigEndian.Uint32(checksum) {
+	if ^crc32.Update(^uint32(0), crc32.IEEETable, data) != binary.BigEndian.Uint32(checksum) {
 		return nil, errSSH1PublicKey
 	}
 	return cryptobyte.String(data[padding:]), nil
