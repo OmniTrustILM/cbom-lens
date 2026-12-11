@@ -97,4 +97,4 @@ Adjust steps based on available resources and desired feedback speed.
 
 - For development workflow: see the [Development guide](development.md).
 - For detector-specific tests: see [Extending detectors](extending-detectors.md).
-- For more on configuration and operational behavior: see the [Configuration guide](configuration.md) and [Operations](operations.md).
+- For more on configuration and operational behavior: see the [Configuration reference](site/configuration.md) and [Troubleshooting](site/troubleshooting.md).

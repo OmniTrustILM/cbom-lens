@@ -194,6 +194,5 @@ registry:
 
 ## See also
 
-- [Configuration guide](configuration.md) — narrative overview of all config sections.
-- [Configuration reference](config.md) — field-by-field reference.
+- [Configuration reference](site/configuration.md) — runtime settings for each scan source.
 - [CUE schema](config.cue) — machine-readable schema with defaults and validation.

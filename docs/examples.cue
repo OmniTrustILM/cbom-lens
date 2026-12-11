@@ -1,45 +1,38 @@
 package config
 
-// Example: config with a manual mode
-// cue export -e ManualConfig --out yaml > manual-config.yaml
-ManualConfig: #Config & {
-  version: 0
-  filesystem: {
-    enabled: true
-    paths: [
-      "path1",
-      "path2",
-    ]
-  }
-  containers: {
-    enabled: true,
-    config: [
-  {
-    type: "docker"
-    host: "${DOCKER_HOST}"
-    images: [
-      "gcr.io/distroless/base-debian12:latest",
-      "docker.io/library/alpine:3.22.1",
-    ]
-  }]}
-  ports: {
-    enabled: true
-    binary: "/usr/bin/nmap"
-    ports: "80,443,22,222,1024-65535"
-    ipv4: true
-    ipv6: false
-  }
-  service: {
-    mode: "manual"
-    verbose: true
-    log: "stderr"
-    dir: "."
-    repository: {
-      enabled: false
-      url: "https://localhost:12345"
-      auth: {
-        type: ""
-      }
-    }
-  }
+// CUE equivalent of docs/manual-config.yaml.
+// Export with: cue export docs/examples.cue -e ManualConfig --out yaml
+ManualConfig: {
+	version: 0
+	service: {
+		mode: "manual"
+		dir:  "."
+	}
+	filesystem: {
+		enabled: true
+		paths:   []
+	}
+	containers: {
+		enabled: false
+		config: [{
+			name: "local-docker"
+			type: "docker"
+			host: "${DOCKER_HOST}"
+			images: ["docker.io/library/alpine:3.22.1"]
+		}]
+	}
+	ports: {
+		enabled: false
+		ports:   "22,443,8443"
+		ipv4:    true
+		ipv6:    false
+	}
+	registry: {
+		enabled: false
+		paths: [{
+			hive: "HKLM"
+			key:  "SOFTWARE\\Microsoft\\SystemCertificates"
+		}]
+	}
+	cbom: version: "1.7"
 }

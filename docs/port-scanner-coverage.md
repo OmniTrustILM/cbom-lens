@@ -2,8 +2,11 @@
 
 ## Scan scope
 
+This reference covers the native scanner in newer builds with bundled OpenSSL.
+Release 1.1.1 uses Nmap for local scans.
+
 CBOM-Lens checks TCP listeners on enabled loopback addresses, `127.0.0.1`
-and `::1`, by default. Use [`ports.targets`](configuration.md#5-port-scans)
+and `::1`, by default. Use [`ports.targets`](site/scanning-sources.md#select-remote-endpoints)
 to select IP addresses and CIDR prefixes for either backend. The built-in
 scanner accepts comma-separated port numbers and
 inclusive numeric ranges, such as `22,443,8000-8100`. An omitted range endpoint
@@ -76,4 +79,4 @@ expressions the built-in scanner cannot parse, including service names,
 wildcards and protocol qualifiers. Review existing
 expressions before switching to the built-in scanner.
 [Nmap port specification](https://nmap.org/book/man-port-specification.html)
-and [CBOM-Lens configuration migration](configuration.md#migrate-a-configuration-with-portsbinary).
+and [CBOM-Lens configuration migration](site/scanning-sources.md#migrate-a-configuration-with-portsbinary).
