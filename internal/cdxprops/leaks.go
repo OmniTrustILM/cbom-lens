@@ -24,7 +24,7 @@ import (
 //
 // Deriving it by uppercasing, rather than looking it up in a table, is what
 // makes it stay correct. A table covers the material types whoever wrote it
-// remembered; add a case to the switch in leakToComponents -- say a
+// remembered; add a case to leakMaterialType -- say a
 // certificate rule resolving to RelatedCryptoMaterialTypeCertificate -- and
 // the table's miss branch turns it into UNKNOWN with no log and no failing
 // test. Uppercasing is right for every material type CycloneDX has or will
@@ -41,23 +41,37 @@ func leakDetectionType(cryptoType cdx.RelatedCryptoMaterialType) model.Detection
 	return model.DetectionType(strings.ToUpper(string(cryptoType)))
 }
 
-func (c Converter) leakToComponents(ctx context.Context, location string, finding model.Finding) (model.DetectionType, []cdx.Component, []cdx.Dependency, []cbom.Relationship) {
-	var cryptoType cdx.RelatedCryptoMaterialType
-	switch {
-	case finding.RuleID == "private-key":
-		cryptoType = cdx.RelatedCryptoMaterialTypePrivateKey
-	case strings.Contains(finding.RuleID, "jwt"):
-		cryptoType = cdx.RelatedCryptoMaterialTypeToken
-	case strings.Contains(finding.RuleID, "token"):
-		cryptoType = cdx.RelatedCryptoMaterialTypeToken
-	case strings.Contains(finding.RuleID, "key"):
-		cryptoType = cdx.RelatedCryptoMaterialTypeKey
-	case strings.Contains(finding.RuleID, "password"):
-		cryptoType = cdx.RelatedCryptoMaterialTypePassword
-	default:
-		cryptoType = cdx.RelatedCryptoMaterialTypeUnknown
+func leakMaterialType(ruleID string) cdx.RelatedCryptoMaterialType {
+	switch ruleID {
+	case "private-key":
+		return cdx.RelatedCryptoMaterialTypePrivateKey
+	case "digitalocean-pat", "github-fine-grained-pat", "github-oauth", "github-pat",
+		"gitlab-pat", "gitlab-pat-routable", "gitlab-ptt", "gitlab-rrt", "gitlab-session-cookie":
+		return cdx.RelatedCryptoMaterialTypeToken
+	case "adobe-client-secret", "asana-client-secret", "azure-ad-client-secret", "bitbucket-client-secret",
+		"curl-auth-header", "curl-auth-user", "discord-client-secret", "facebook-secret",
+		"finicity-client-secret", "gitlab-oauth-app-secret", "intra42-client-secret", "linear-client-secret",
+		"linkedin-client-secret", "looker-client-secret", "microsoft-teams-webhook", "sidekiq-secret",
+		"sidekiq-sensitive-url", "slack-webhook-url", "twitter-access-secret", "twitter-api-secret":
+		return cdx.RelatedCryptoMaterialTypeCredential
+	case "shopify-shared-secret":
+		return cdx.RelatedCryptoMaterialTypeSharedSecret
 	}
 
+	switch {
+	case strings.Contains(ruleID, "jwt"), strings.Contains(ruleID, "token"):
+		return cdx.RelatedCryptoMaterialTypeToken
+	case strings.Contains(ruleID, "key"):
+		return cdx.RelatedCryptoMaterialTypeKey
+	case strings.Contains(ruleID, "password"):
+		return cdx.RelatedCryptoMaterialTypePassword
+	default:
+		return cdx.RelatedCryptoMaterialTypeUnknown
+	}
+}
+
+func (c Converter) leakToComponents(ctx context.Context, location string, finding model.Finding) (model.DetectionType, []cdx.Component, []cdx.Dependency, []cbom.Relationship) {
+	cryptoType := leakMaterialType(finding.RuleID)
 	detectionType := leakDetectionType(cryptoType)
 
 	// Only the private-key branch sets this cryptoType, so delegating here is
