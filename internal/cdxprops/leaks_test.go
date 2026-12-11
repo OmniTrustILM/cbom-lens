@@ -11,11 +11,60 @@ import (
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops"
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops/cdxtest"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
+	"github.com/OmniTrustILM/cbom-lens/internal/scanner/gitleaks"
 	pemscan "github.com/OmniTrustILM/cbom-lens/internal/scanner/pem"
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLeakClassifiesGitleaksFindings(t *testing.T) {
+	scanner, err := gitleaks.NewScanner()
+	require.NoError(t, err)
+
+	tests := []struct {
+		ruleID   string
+		content  string
+		material cdx.RelatedCryptoMaterialType
+		typ      model.DetectionType
+	}{
+		{
+			ruleID:   "github-pat",
+			content:  "ghp_" + "J0R7Gm4wDu5hD2kV8nyX3YpT1bZAe6iN9Sof",
+			material: cdx.RelatedCryptoMaterialTypeToken,
+			typ:      model.DetectionTypeLeakTOKEN,
+		},
+		{
+			ruleID:   "curl-auth-user",
+			content:  `curl --user 'mock-user:A0b1c2D3e4' https://example.invalid`,
+			material: cdx.RelatedCryptoMaterialTypeCredential,
+			typ:      "CREDENTIAL",
+		},
+		{
+			ruleID:   "shopify-shared-secret",
+			content:  "shpss_" + "0123456789ABCDEFfedcba9876543210",
+			material: cdx.RelatedCryptoMaterialTypeSharedSecret,
+			typ:      "SHARED-SECRET",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.ruleID, func(t *testing.T) {
+			leaks, err := scanner.Scan(t.Context(), []byte(tt.content), "example.txt")
+			require.NoError(t, err)
+			require.Len(t, leaks.Findings, 1)
+			require.Equal(t, tt.ruleID, leaks.Findings[0].RuleID)
+
+			detection := cdxprops.NewConverter().Leak(t.Context(), leaks)
+			require.NotNil(t, detection)
+			require.Len(t, detection.Components, 1)
+			component := detection.Components[0]
+			require.Equal(t, tt.ruleID, component.Name)
+			require.Equal(t, tt.material, component.CryptoProperties.RelatedCryptoMaterialProperties.Type)
+			require.Equal(t, tt.typ, detection.Type)
+		})
+	}
+}
 
 func TestLeakToComponent(t *testing.T) {
 	key, err := cdxtest.GenECPrivateKey(elliptic.P224())
