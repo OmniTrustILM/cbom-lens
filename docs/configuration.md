@@ -149,7 +149,7 @@ Use this to scan images in registries or local engines for cryptographic materia
 
 ## 5. Port scans
 
-The `ports` section controls TCP scans on the enabled loopback addresses.
+The `ports` section controls TCP scans. It defaults to the enabled loopback addresses.
 Release binaries use the built-in scanner by default. See
 [Port scanner coverage](port-scanner-coverage.md) for supported protocols,
 CBOM evidence in both CycloneDX versions, and differences from Nmap.
@@ -163,6 +163,23 @@ ports:
   ipv6: false
 ```
 
+Set `ports.targets` to scan specific IP addresses and CIDR prefixes from one CBOM-Lens instance.
+
+```yaml
+ports:
+  enabled: true
+  targets:
+    - 192.0.2.0/28
+    - 2001:db8::10
+  ports: "22,443"
+```
+
+Both backends use these targets. Set `ports.binary` to select Nmap for this scan.
+Each discovered asset records its observed IP and port in the CBOM, such as
+`tcp://192.0.2.4:443` or `tcp://[2001:db8::10]:22`. Choose the ports you need
+for larger subnets. Scan time depends on the number of addresses and ports
+and on how quickly the targets respond.
+
 See the [Configuration reference](config.md#ports) for all port settings.
 
 ### Migrate a configuration with `ports.binary`
@@ -173,10 +190,11 @@ when it uses comma-separated port numbers or numeric ranges. Translate
 Nmap-specific expressions before removing the pin. Set `ports.enabled: true`
 when you want to enable port scanning. See [the built-in port syntax](port-scanner-coverage.md#scan-scope).
 
-An explicit path to an available nmap executable selects nmap. If that path is
-missing, a bundled build warns and uses the built-in scanner. An error from an
-available executable is reported as a scan error. Builds without the bundled
-helper use nmap and look on `PATH` when `ports.binary` is omitted.
+An explicit path to an available nmap executable selects nmap. A bundled build
+can fall back to the built-in scanner for loopback scans when that path is
+missing. With explicit targets, a missing configured binary is reported as a
+scan error. Builds without the bundled helper use nmap and look on `PATH`
+when `ports.binary` is omitted.
 
 ---
 

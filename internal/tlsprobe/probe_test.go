@@ -30,6 +30,7 @@ const (
 )
 
 func TestScanTLS13Capabilities(t *testing.T) {
+	const endpoint = "[2001:db8::1]:4433"
 	for _, tc := range []struct {
 		name   string
 		groups []string
@@ -41,7 +42,7 @@ func TestScanTLS13Capabilities(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := testRunner(t, func(args []string) ([]byte, int, error) {
-				require.Equal(t, "127.0.0.1:4433", argValue(args, "-connect"))
+				require.Equal(t, endpoint, argValue(args, "-connect"))
 				require.Contains(t, args, "-tls1_3")
 				if !slices.Contains(strings.Split(argValue(args, "-ciphersuites"), ":"), aes128) {
 					return rejectedHandshake()
@@ -57,7 +58,7 @@ func TestScanTLS13Capabilities(t *testing.T) {
 			})
 			probe, err := newProber(t.Context(), run)
 			require.NoError(t, err)
-			got, err := probe.Scan(t.Context(), netip.MustParseAddrPort("127.0.0.1:4433"), tls.VersionTLS13, nil)
+			got, err := probe.Scan(t.Context(), netip.MustParseAddrPort(endpoint), tls.VersionTLS13, nil)
 			require.NoError(t, err)
 			require.Equal(t, []Suite{{Name: aes128, TLSGroups: tc.groups, TLSSignatureSchemes: []string{tc.scheme}}}, got)
 		})

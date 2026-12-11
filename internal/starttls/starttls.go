@@ -1,4 +1,4 @@
-// Package starttls opens unauthenticated STARTTLS connections on loopback.
+// Package starttls opens unauthenticated STARTTLS connections.
 package starttls
 
 import (
@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/OmniTrustILM/cbom-lens/internal/netendpoint"
 )
 
 // Protocol is a supported plaintext protocol that can upgrade to TLS.
@@ -34,14 +36,14 @@ const (
 // ErrUnavailable indicates that a supported upgrade was not confirmed.
 var ErrUnavailable = errors.New("STARTTLS upgrade unavailable")
 
-// Dial opens a loopback connection and confirms the plaintext upgrade. An empty
+// Dial opens a TCP connection and confirms the plaintext upgrade. An empty
 // expected protocol allows detection from the server greeting. On success the
 // caller owns the connection and should begin the TLS handshake immediately.
 func Dial(ctx context.Context, endpoint netip.AddrPort, expected Protocol) (Protocol, net.Conn, error) {
-	address := endpoint.Addr().Unmap()
-	if !address.IsLoopback() || endpoint.Port() == 0 || !validProtocol(expected) {
+	if !netendpoint.Valid(endpoint) || !validProtocol(expected) {
 		return "", nil, ErrUnavailable
 	}
+	address := endpoint.Addr().Unmap()
 	timeout := upgradeTimeout
 	if runtime.GOOS == "windows" {
 		timeout = windowsUpgradeTimeout

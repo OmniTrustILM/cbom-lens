@@ -137,8 +137,8 @@ func (c Converter) CertHit(ctx context.Context, hit model.CertHit) *model.Detect
 
 // Nmap converts nmap port scanning results into detections with CycloneDX components, dependencies and services.
 //
-// Native TCP detections and endpoints with directly verified TLS use
-// the listener address. Other detections use the system hostname.
+// Explicit targets, native TCP detections, and directly verified TLS endpoints
+// use the listener address. Other detections use the system hostname.
 //
 // Returns nil if an error is encountered during processing.
 // For empty nmap port scanning results, empty slice (not nil) is returned.
@@ -161,7 +161,7 @@ func (c Converter) Nmap(ctx context.Context, nmap model.Nmap) []model.Detection 
 
 		portNumber := strconv.Itoa(port.PortNumber)
 		endpoint := hostname + ":" + portNumber
-		if (port.HasTLSProbeEvidence() || nmap.Source == model.NativeTCPScanSource) && address.IsValid() {
+		if address.IsValid() && (nmap.ExplicitTarget || nmap.Source == model.NativeTCPScanSource || port.HasTLSProbeEvidence()) {
 			endpoint = net.JoinHostPort(address.String(), portNumber)
 		}
 		detections[i] = model.Detection{

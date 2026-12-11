@@ -60,17 +60,23 @@ cbom?: #CBOM
   images?: [...string]
 }
 
-// Local port scanning module configuration.
+// TCP port scanning configuration.
 // enabled: when false this entry is ignored.
 // binary: optional nmap executable. Bundled builds use native scanning when left empty.
 // ports: comma/range expression (e.g. "22,80,443,8000-8100") default full range.
 // ipv4 / ipv6: protocol selection flags. Both default to true.
+// targets: opt-in IP addresses and CIDR prefixes. Empty uses loopback.
 #Ports: {
   enabled?: bool | *false
   binary?: string
   ports?: string | *"1-65535"
   ipv4?: bool | *true
   ipv6?: bool | *true
+  targets?: [...string]
+  if targets != _|_ if len(targets) > 0 {
+    ipv4: bool | *true
+    ipv6: bool | *true
+  }
 }
 
 #Registry: {

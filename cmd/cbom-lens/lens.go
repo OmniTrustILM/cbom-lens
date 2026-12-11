@@ -17,6 +17,7 @@ import (
 	"github.com/OmniTrustILM/cbom-lens/internal/bundledopenssl"
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
+	"github.com/OmniTrustILM/cbom-lens/internal/netendpoint"
 	"github.com/OmniTrustILM/cbom-lens/internal/nmap"
 	"github.com/OmniTrustILM/cbom-lens/internal/portscan"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/gitleaks"
@@ -39,6 +40,7 @@ type Lens struct {
 	containers  iter.Seq2[model.Entry, error]
 	nmaps       []nmap.Scanner
 	ips         []netip.Addr
+	targets     []netip.Prefix
 	converter   cdxprops.Converter
 	counter     *stats.Stats
 }
@@ -46,6 +48,10 @@ type Lens struct {
 func NewLens(ctx context.Context, counter *stats.Stats, config model.Scan) (Lens, error) {
 	if config.Version != 0 {
 		return Lens{}, fmt.Errorf("config version %d is not supported, expected 0", config.Version)
+	}
+	targets, err := config.Ports.TargetPrefixes()
+	if err != nil {
+		return Lens{}, err
 	}
 
 	// initialize inputs (filesystem, containers)
@@ -57,8 +63,11 @@ func NewLens(ctx context.Context, counter *stats.Stats, config model.Scan) (Lens
 
 	containers := containers(ctx, counter, config.Containers)
 
-	// initialize nmap scanner
-	nmaps, ips := nmaps(ctx, config.Ports)
+	var scanners []nmap.Scanner
+	var ips []netip.Addr
+	if len(targets) == 0 {
+		scanners, ips = nmaps(ctx, config.Ports)
+	}
 
 	// initialize scanners
 	x509Scanner := x509.Scanner{}
@@ -103,8 +112,9 @@ func NewLens(ctx context.Context, counter *stats.Stats, config model.Scan) (Lens
 		detectors:   detectors,
 		filesystems: filesystems,
 		containers:  containers,
-		nmaps:       nmaps,
+		nmaps:       scanners,
 		ips:         ips,
+		targets:     targets,
 		converter:   converter,
 		counter:     counter,
 	}, nil
@@ -168,6 +178,12 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 			return nil
 		})
 	}
+	if len(s.targets) != 0 {
+		g.Go(func() error {
+			s.scanTargets(ctx, probe, detections)
+			return nil
+		})
+	}
 
 	_ = g.Wait()
 	close(detections)
@@ -182,7 +198,7 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 }
 
 func (s Lens) initPortProbe(ctx context.Context) (*tlsprobe.Prober, func()) {
-	if len(s.ips) == 0 {
+	if len(s.ips) == 0 && !s.nativeTargets() {
 		return nil, nil
 	}
 	if !bundledopenssl.Available() {
@@ -198,6 +214,63 @@ func (s Lens) initPortProbe(ctx context.Context) (*tlsprobe.Prober, func()) {
 		slog.WarnContext(ctx, "bundled TLS probe is unavailable", "error", err)
 	}
 	return probe, cleanup
+}
+
+func (s Lens) nativeTargets() bool {
+	return len(s.targets) != 0 && s.config.Ports.Binary == "" && bundledopenssl.Available()
+}
+
+func (s Lens) scanTargets(ctx context.Context, probe *tlsprobe.Prober, detections chan<- model.Detection) {
+	s.counter.IncSources()
+	var inventories iter.Seq2[model.Nmap, error]
+	if s.nativeTargets() {
+		if probe == nil {
+			s.counter.IncErrSources()
+			return
+		}
+		inventories = portscan.ScanTargets(ctx, targetAddresses(ctx, s.targets), s.config.Ports.Ports, probe)
+	} else {
+		scanner := newNmapScanner(s.config.Ports)
+		inventories = scanner.ScanTargets(ctx, s.targets)
+	}
+
+	failed := false
+	for inventory, err := range inventories {
+		if err != nil {
+			failed = true
+			slog.ErrorContext(ctx, "port scan failed", "error", err)
+			continue
+		}
+		s.emitPortInventory(ctx, inventory, detections)
+	}
+	if failed {
+		s.counter.IncErrSources()
+	}
+}
+
+func targetAddresses(ctx context.Context, targets []netip.Prefix) iter.Seq[netip.Addr] {
+	return func(yield func(netip.Addr) bool) {
+		for _, prefix := range targets {
+			addr := prefix.Addr()
+			skipEdges := addr.Is4() && prefix.Bits() < 31
+			if skipEdges {
+				addr = addr.Next()
+			}
+			for prefix.Contains(addr) {
+				if ctx.Err() != nil {
+					return
+				}
+				next := addr.Next()
+				if skipEdges && !prefix.Contains(next) {
+					break
+				}
+				if netendpoint.ValidAddress(addr) && !yield(addr) {
+					return
+				}
+				addr = next
+			}
+		}
+	}
 }
 
 func goScan(ctx context.Context, scanner *service.Scan, seq iter.Seq2[model.Entry, error], detections chan<- model.Detection) {
@@ -225,12 +298,11 @@ func (s Lens) portScan(ctx context.Context, scanner nmap.Scanner, ip netip.Addr,
 		slog.ErrorContext(ctx, "port scan failed", "error", err)
 		return
 	}
-	d := s.converter.Nmap(ctx, inventory)
-	if d == nil {
-		return
-	}
+	s.emitPortInventory(ctx, inventory, detections)
+}
 
-	for _, detection := range d {
+func (s Lens) emitPortInventory(ctx context.Context, inventory model.Nmap, detections chan<- model.Detection) {
+	for _, detection := range s.converter.Nmap(ctx, inventory) {
 		detections <- detection
 	}
 }
@@ -312,8 +384,11 @@ func nmaps(_ context.Context, cfg model.Ports) ([]nmap.Scanner, []netip.Addr) {
 		ips = append(ips, netip.IPv6Loopback())
 	}
 
-	var scanner = nmap.New()
+	return []nmap.Scanner{newNmapScanner(cfg)}, ips
+}
 
+func newNmapScanner(cfg model.Ports) nmap.Scanner {
+	scanner := nmap.New()
 	if cfg.Binary != "" {
 		scanner = scanner.WithNmapBinary(cfg.Binary)
 	}
@@ -321,7 +396,7 @@ func nmaps(_ context.Context, cfg model.Ports) ([]nmap.Scanner, []netip.Addr) {
 		scanner = scanner.WithPorts(cfg.Ports)
 	}
 
-	return []nmap.Scanner{scanner}, ips
+	return scanner
 }
 
 type scanner[T any] interface {

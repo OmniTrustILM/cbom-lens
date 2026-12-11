@@ -4,13 +4,17 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"iter"
 	"log/slog"
+	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/log"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
+	"github.com/OmniTrustILM/cbom-lens/internal/netendpoint"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/pem"
 
 	"github.com/Ullaakut/nmap/v4"
@@ -53,18 +57,101 @@ func (s Scanner) WithRawPath(path string) Scanner {
 }
 
 func (s Scanner) Scan(ctx context.Context, addr netip.Addr) (model.Nmap, error) {
-	options := s.options
-	if s.nmap != "" {
-		options = append(options, nmap.WithBinaryPath(s.nmap))
-	}
-
-	options = append(options, []nmap.Option{
-		nmap.WithTargets(addr.String()),
-	}...)
-
+	options := []nmap.Option{nmap.WithTargets(addr.String())}
 	if addr.Is6() {
 		options = append(options, nmap.WithIPv6Scanning())
 	}
+	ctx = log.ContextAttrs(ctx, slog.String("target", addr.String()))
+	run, err := s.run(ctx, options...)
+	if err != nil {
+		return model.Nmap{}, err
+	}
+	if run == nil {
+		slog.WarnContext(ctx, "nmap scan: no hosts results")
+		return model.Nmap{}, nil
+	}
+	return HostToModel(ctx, run.Hosts[0]), nil
+}
+
+// ScanTargets inventories explicitly configured numeric targets in one run per address family.
+func (s Scanner) ScanTargets(ctx context.Context, targets []netip.Prefix) iter.Seq2[model.Nmap, error] {
+	return func(yield func(model.Nmap, error) bool) {
+		for _, ipv6 := range []bool{false, true} {
+			var family []netip.Prefix
+			for _, target := range targets {
+				if target.Addr().Is6() == ipv6 {
+					family = append(family, target)
+				}
+			}
+			if len(family) != 0 && !s.scanFamily(ctx, family, ipv6, yield) {
+				return
+			}
+		}
+	}
+}
+
+func (s Scanner) scanFamily(ctx context.Context, targets []netip.Prefix, ipv6 bool, yield func(model.Nmap, error) bool) bool {
+	if err := ctx.Err(); err != nil {
+		yield(model.Nmap{}, err)
+		return false
+	}
+	family := "IPv4"
+	options := []nmap.Option{nmap.WithSkipHostDiscovery(), nmap.WithDisabledDNSResolution()}
+	if ipv6 {
+		family = "IPv6"
+		options = append(options, nmap.WithIPv6Scanning())
+	}
+	args := make([]string, 0, len(targets))
+	for _, target := range targets {
+		if target.IsSingleIP() {
+			args = append(args, target.Addr().String())
+		} else {
+			args = append(args, target.String())
+		}
+	}
+	options = append(options, nmap.WithTargets(args...))
+	run, err := s.run(log.ContextAttrs(ctx, slog.String("family", family)), options...)
+	if err != nil {
+		return yield(model.Nmap{}, fmt.Errorf("%s targets: %w", family, err)) && ctx.Err() == nil
+	}
+	if run == nil {
+		return true
+	}
+	for _, host := range run.Hosts {
+		if err := ctx.Err(); err != nil {
+			yield(model.Nmap{}, err)
+			return false
+		}
+		address := scannedAddress(host, targets)
+		if !address.IsValid() {
+			continue
+		}
+		if !yield(hostInventory(ctx, host, address.String(), true), nil) {
+			return false
+		}
+	}
+	return true
+}
+
+func scannedAddress(host nmap.Host, targets []netip.Prefix) netip.Addr {
+	for _, candidate := range host.Addresses {
+		address, _ := netip.ParseAddr(candidate.Addr)
+		address = address.Unmap()
+		if netendpoint.ValidAddress(address) && slices.ContainsFunc(targets, func(target netip.Prefix) bool {
+			return target.Contains(address)
+		}) {
+			return address
+		}
+	}
+	return netip.Addr{}
+}
+
+func (s Scanner) run(ctx context.Context, targetOptions ...nmap.Option) (*nmap.Run, error) {
+	options := slices.Clone(s.options)
+	if s.nmap != "" {
+		options = append(options, nmap.WithBinaryPath(s.nmap))
+	}
+	options = append(options, targetOptions...)
 
 	ports := s.ports
 	if ports == nil {
@@ -80,19 +167,12 @@ func (s Scanner) Scan(ctx context.Context, addr netip.Addr) (model.Nmap, error) 
 			slog.String("nmap", s.nmap),
 			slog.Any("ports", ports),
 		),
-		slog.String("target", addr.String()),
 	)
 	run, err := scan(logCtx, options)
 	if err != nil {
-		return model.Nmap{}, fmt.Errorf("nmap scan services: %w", err)
+		return nil, fmt.Errorf("nmap scan services: %w", err)
 	}
-
-	if run == nil || len(run.Hosts) == 0 {
-		slog.WarnContext(ctx, "nmap scan: no hosts results")
-		return model.Nmap{}, nil
-	}
-
-	return HostToModel(ctx, run.Hosts[0]), nil
+	return run, nil
 }
 
 func scan(ctx context.Context, options []nmap.Option) (*nmap.Run, error) {
@@ -140,22 +220,30 @@ func HostToModel(ctx context.Context, host nmap.Host) model.Nmap {
 	if len(host.Addresses) > 0 {
 		address = host.Addresses[0].Addr
 	}
-	var status = host.Status.State
+	return hostInventory(ctx, host, address, false)
+}
 
+func hostInventory(ctx context.Context, host nmap.Host, address string, explicitTarget bool) model.Nmap {
 	ports := make([]model.NmapPort, len(host.Ports))
 	for i, port := range host.Ports {
 		m := portToModel(ctx, port)
 		for ii := range m.TLSCerts {
-			m.TLSCerts[ii].Location = address + ":" + strconv.Itoa(int(port.ID))
+			portNumber := strconv.Itoa(m.PortNumber)
+			location := address + ":" + portNumber
+			if explicitTarget {
+				location = net.JoinHostPort(address, portNumber)
+			}
+			m.TLSCerts[ii].Location = location
 			m.TLSCerts[ii].Source = "NMAP"
 		}
 		ports[i] = m
 	}
 
 	return model.Nmap{
-		Address: address,
-		Status:  status,
-		Ports:   ports,
+		Address:        address,
+		Status:         host.Status.State,
+		Ports:          ports,
+		ExplicitTarget: explicitTarget,
 	}
 }
 

@@ -1,4 +1,4 @@
-// Package tlsprobe verifies the TLS capabilities of local listeners.
+// Package tlsprobe verifies the TLS capabilities of TCP endpoints.
 package tlsprobe
 
 import (
@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OmniTrustILM/cbom-lens/internal/netendpoint"
 	"github.com/OmniTrustILM/cbom-lens/internal/starttls"
 	"golang.org/x/sync/errgroup"
 )
@@ -61,14 +62,14 @@ func New(ctx context.Context, opensslPath string) (*Prober, error) {
 	return newProber(ctx, opensslRunner(opensslPath, runtime.GOOS))
 }
 
-// Scan measures a fixed TLS version on a loopback listener. An empty suites list
+// Scan measures a fixed TLS version on a TCP endpoint. An empty suites list
 // discovers suites from the OpenSSL catalog. An inconclusive response discards
 // the whole protocol result, including results for earlier suites.
 func (p *Prober) Scan(ctx context.Context, address netip.AddrPort, version uint16, suites []string) ([]Suite, error) {
 	return p.scan(ctx, address, "", version, suites)
 }
 
-// ScanSTARTTLS measures cipher suites on a loopback listener after the caller
+// ScanSTARTTLS measures cipher suites on a TCP endpoint after the caller
 // has confirmed that it offers the specified upgrade.
 func (p *Prober) ScanSTARTTLS(ctx context.Context, address netip.AddrPort, mode starttls.Protocol, version uint16, suites []string) ([]Suite, error) {
 	switch mode {
@@ -80,9 +81,10 @@ func (p *Prober) ScanSTARTTLS(ctx context.Context, address netip.AddrPort, mode 
 }
 
 func (p *Prober) scan(ctx context.Context, address netip.AddrPort, upgrade starttls.Protocol, version uint16, suites []string) ([]Suite, error) {
-	if address.Port() == 0 || !address.Addr().Unmap().IsLoopback() {
-		return nil, fmt.Errorf("TLS probe requires a loopback address and port")
+	if !netendpoint.Valid(address) {
+		return nil, fmt.Errorf("TLS probe requires a unicast address and nonzero port")
 	}
+	address = netip.AddrPortFrom(address.Addr().Unmap(), address.Port())
 	protocol, ok := p.protocols[version]
 	if !ok {
 		return nil, fmt.Errorf("TLS version 0x%04x is unsupported by the probe", version)

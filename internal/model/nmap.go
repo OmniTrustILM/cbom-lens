@@ -2,15 +2,16 @@ package model
 
 import "slices"
 
-// NativeTCPScanSource identifies local inventory collected with direct TCP probes.
+// NativeTCPScanSource identifies inventory collected with direct TCP probes.
 const NativeTCPScanSource = "TCP"
 
 // Nmap is a result of nmap scan on a given host/ip address
 type Nmap struct {
-	Address string
-	Status  string
-	Ports   []NmapPort
-	Source  string // defaults to NMAP
+	Address        string
+	Status         string
+	Ports          []NmapPort
+	Source         string // defaults to NMAP
+	ExplicitTarget bool   // use the scanned address as the evidence location
 }
 
 // NmapPort contains nmap output for a given port

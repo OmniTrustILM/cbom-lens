@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/OmniTrustILM/cbom-lens/internal/netendpoint"
 	"golang.org/x/crypto/cryptobyte"
 )
 
@@ -38,13 +39,13 @@ type SSLVersion struct {
 	Certificate *x509.Certificate
 }
 
-// ScanSSL collects evidence from SSLv2 and SSLv3 server hellos on a loopback
-// listener. The probes end before establishing a session.
+// ScanSSL collects evidence from SSLv2 and SSLv3 server hellos on a TCP
+// endpoint. The probes end before establishing a session.
 func ScanSSL(ctx context.Context, address netip.AddrPort) []SSLVersion {
-	address = netip.AddrPortFrom(address.Addr().Unmap(), address.Port())
-	if address.Port() == 0 || !address.Addr().IsLoopback() {
+	if !netendpoint.Valid(address) {
 		return nil
 	}
+	address = netip.AddrPortFrom(address.Addr().Unmap(), address.Port())
 	ctx, cancel := context.WithTimeout(ctx, sslScanTimeout)
 	defer cancel()
 	var evidence []SSLVersion

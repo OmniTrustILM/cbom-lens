@@ -117,7 +117,7 @@ func TestScanSSLCancelsAnOpenProbe(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("scanner did not cancel its open probe")
 	}
-	require.Empty(t, ScanSSL(t.Context(), netip.MustParseAddrPort("192.0.2.1:443")))
+	require.Empty(t, ScanSSL(t.Context(), netip.MustParseAddrPort("[::]:443")))
 	require.Empty(t, ScanSSL(t.Context(), netip.MustParseAddrPort("127.0.0.1:0")))
 }
 

@@ -1,4 +1,4 @@
-// Package portscan inventories TLS and SSH on local TCP listeners.
+// Package portscan inventories TLS and SSH on TCP endpoints.
 package portscan
 
 import (
@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"iter"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
+	"github.com/OmniTrustILM/cbom-lens/internal/netendpoint"
 	"github.com/OmniTrustILM/cbom-lens/internal/parallel"
 	"github.com/OmniTrustILM/cbom-lens/internal/sshprobe"
 	"github.com/OmniTrustILM/cbom-lens/internal/starttls"
@@ -28,6 +30,7 @@ const (
 	endpointTimeout        = 45 * time.Second
 	windowsEndpointTimeout = 90 * time.Second
 	certTimeout            = 3 * time.Second
+	concurrentHosts        = 2
 	concurrentPorts        = 16
 )
 
@@ -46,6 +49,53 @@ func Scan(ctx context.Context, address netip.Addr, selection string, probe probe
 	if err != nil {
 		return model.Nmap{}, err
 	}
+	return scanAddress(ctx, address, ports, probe)
+}
+
+// ScanTargets inventories explicit addresses with bounded host and port work.
+// Results are returned in completion order.
+func ScanTargets(ctx context.Context, addresses iter.Seq[netip.Addr], selection string, probe prober) iter.Seq2[model.Nmap, error] {
+	return func(yield func(model.Nmap, error) bool) {
+		if err := ctx.Err(); err != nil {
+			yield(model.Nmap{}, err)
+			return
+		}
+		ports, err := configuredPorts(selection)
+		if err != nil {
+			yield(model.Nmap{}, err)
+			return
+		}
+		if probe == nil {
+			yield(model.Nmap{}, fmt.Errorf("port discovery requires a TLS probe"))
+			return
+		}
+		scanCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		workers := parallel.NewMap(scanCtx, concurrentHosts, func(ctx context.Context, address netip.Addr) (model.Nmap, error) {
+			address = address.Unmap()
+			if !netendpoint.ValidAddress(address) {
+				return model.Nmap{}, fmt.Errorf("port discovery requires a unicast address")
+			}
+			return scanAddress(ctx, address, ports, probe)
+		})
+		for result, err := range workers.Iter(func(yield func(netip.Addr, error) bool) {
+			for address := range addresses {
+				if scanCtx.Err() != nil || !yield(address, nil) {
+					return
+				}
+			}
+		}) {
+			if !yield(result, err) {
+				return
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			yield(model.Nmap{}, err)
+		}
+	}
+}
+
+func scanAddress(ctx context.Context, address netip.Addr, ports []uint16, probe prober) (model.Nmap, error) {
 	result := model.Nmap{Address: address.String(), Status: "up", Source: model.NativeTCPScanSource}
 	dialer := net.Dialer{Timeout: connectTimeout}
 	workers := parallel.NewMap(ctx, concurrentPorts, func(ctx context.Context, portNumber uint16) (model.NmapPort, error) {

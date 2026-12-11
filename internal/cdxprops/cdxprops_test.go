@@ -1,6 +1,7 @@
 package cdxprops_test
 
 import (
+	"os"
 	"testing"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops"
@@ -99,6 +100,36 @@ func TestConverter_Nmap(t *testing.T) {
 			require.Contains(t, detection.Location, expectedPorts[i], "detection #%d", i)
 		}
 	})
+}
+
+func TestConverterNmapExplicitTargetLocation(t *testing.T) {
+	hostname, err := os.Hostname()
+	if err != nil {
+		hostname = "N/A"
+	}
+	for _, test := range []struct {
+		address  string
+		explicit bool
+		location string
+	}{
+		{"192.0.2.1", true, "tcp://192.0.2.1:22"},
+		{"2001:db8::1", true, "tcp://[2001:db8::1]:22"},
+		{"127.0.0.1", false, "tcp://" + hostname + ":22"},
+	} {
+		t.Run(test.address, func(t *testing.T) {
+			port := model.NmapPort{
+				PortNumber:  22,
+				Protocol:    "tcp",
+				Service:     model.NmapService{Name: "ssh"},
+				SSHHostKeys: []model.SSHHostKey{{Type: "ssh-ed25519", Bits: "256"}},
+			}
+			inventory := model.Nmap{Address: test.address, ExplicitTarget: test.explicit, Ports: []model.NmapPort{port}}
+			detections := cdxprops.NewConverter().Nmap(t.Context(), inventory)
+			require.Len(t, detections, 1)
+			require.Len(t, detections[0].Components, 1)
+			require.Equal(t, test.location, detections[0].Location)
+		})
+	}
 }
 
 func TestConverter_WithImplementationPlatform(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -56,6 +57,58 @@ func TestLensBundledTLSWithoutPATH(t *testing.T) {
 	require.NotContains(t, legacy, `"tlsGroups"`)
 	require.NotContains(t, legacy, `"tlsSignatureSchemes"`)
 	require.NotContains(t, legacy, `"relatedCryptographicAssets"`)
+}
+
+func TestLensBundledTLSTargetWithoutNmap(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	addresses, err := net.InterfaceAddrs()
+	require.NoError(t, err)
+	var addr netip.Addr
+	for _, address := range addresses {
+		prefix, err := netip.ParsePrefix(address.String())
+		if err == nil && prefix.Addr().Is4() && prefix.Addr().IsPrivate() {
+			addr = prefix.Addr()
+			break
+		}
+	}
+	if !addr.IsValid() {
+		t.Skip("the remote TLS fixture needs a local private IPv4 interface")
+	}
+
+	listener, err := net.Listen("tcp4", net.JoinHostPort(addr.String(), "0"))
+	require.NoError(t, err)
+	server := &httptest.Server{
+		Listener: listener,
+		Config:   &http.Server{Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})},
+		TLS:      &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13},
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	endpoint := listener.Addr().(*net.TCPAddr).AddrPort()
+	ports := model.Ports{
+		Enabled: true, IPv4: true, Ports: strconv.Itoa(int(endpoint.Port())),
+		Targets: []string{netip.PrefixFrom(addr, addr.BitLen()).String()},
+	}
+	for _, version := range []string{"1.6", "1.7"} {
+		t.Run(version, func(t *testing.T) {
+			doc := targetScanBOM(t, ports, version, "0")
+			require.NotNil(t, doc.Components)
+			index := slices.IndexFunc(*doc.Components, func(component cdx.Component) bool {
+				return component.CryptoProperties != nil && component.CryptoProperties.AssetType == cdx.CryptoAssetTypeCertificate
+			})
+			require.NotEqual(t, -1, index)
+			requireTargetLocations(t, (*doc.Components)[index], "tcp://"+endpoint.String())
+		})
+	}
+}
+
+func TestLensBundledTLSTargetWithUnavailableProbe(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing")
+	t.Setenv("TMPDIR", dir)
+	t.Setenv("TEMP", dir)
+	t.Setenv("TMP", dir)
+	ports := model.Ports{Enabled: true, IPv4: true, Ports: "443", Targets: []string{"127.0.0.1"}}
+	targetScanBOM(t, ports, "1.7", "1")
 }
 
 func TestLensBundledTLSLegacyWithoutPATH(t *testing.T) {
