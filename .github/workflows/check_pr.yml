@@ -56,6 +56,15 @@ jobs:
         run: go test -v -race -vet=off -coverprofile=coverage.unit.out ./...
       - name: Convert cbom-lens-ci coverage
         run: go tool covdata textfmt -i=coverage/ -o coverage.integration.out
+      - name: Build bundled OpenSSL
+        run: docker build --target bundled-openssl --output type=local,dest=internal/bundledopenssl/payload .
+      - name: Test bundled port scanning with coverage
+        run: |
+          install -m 0700 internal/bundledopenssl/payload/openssl.bin "$RUNNER_TEMP/cbom-lens-test-openssl"
+          CBOM_LENS_TEST_OPENSSL="$RUNNER_TEMP/cbom-lens-test-openssl" go test -race -count=1 -tags bundledopenssl \
+            -covermode=atomic -coverpkg=./internal/... -coverprofile=coverage.bundled.out \
+            -run '^(TestLensBundled(TLS|SSH)|TestBundledOpenSSL|TestOpenSSLProbe)' \
+            ./cmd/cbom-lens ./internal/bundledopenssl ./internal/tlsprobe
 
       # Package up PR context for downstream workflow_run
       - name: Prepare PR context artifact
@@ -80,10 +89,10 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-      - name: Upload coverage report
+      - name: Upload Linux coverage reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-report
+          name: coverage-linux-report
           path: coverage.*.out
           if-no-files-found: error
 
@@ -112,6 +121,16 @@ jobs:
 
       - name: Verify dependencies
         run: go mod verify
+
+      - name: Test Windows helper permissions with coverage
+        run: go test -covermode=atomic '-coverprofile=coverage.windows.out' ./internal/bundledopenssl
+
+      - name: Upload Windows helper coverage report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-windows-report
+          path: coverage.windows.out
+          if-no-files-found: error
 
       - name: Build with coverage
         run: go build -cover -covermode=atomic -o cbom-lens-ci.exe ./cmd/cbom-lens
@@ -172,3 +191,19 @@ jobs:
         with:
           name: coverage-windows
           path: coverage/
+
+  coverage-report:
+    needs: [check, check-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Collect coverage reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*-report
+          merge-multiple: true
+      - name: Upload coverage report for Sonar
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report
+          path: coverage.*.out
+          if-no-files-found: error
