@@ -1,6 +1,8 @@
 package cdxprops
 
 import (
+	"crypto/x509"
+	"slices"
 	"testing"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops/ilm"
@@ -10,6 +12,127 @@ import (
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestNmapMailTLSUsesExistingCycloneDX16Fields(t *testing.T) {
+	converter := NewConverter()
+	leaf := model.CertHit{Cert: certSignedWith(t, x509.SHA256WithRSA)}
+	for _, service := range []string{"smtp", "submission", "imap", "pop3"} {
+		t.Run(service, func(t *testing.T) {
+			port := model.NmapPort{
+				PortNumber: 2993,
+				State:      "open",
+				Protocol:   "tcp",
+				Service:    model.NmapService{Name: service},
+				Ciphers: []model.SSLEnumCiphers{{Name: "TLSv1.2", Ciphers: []model.SSLCipher{{
+					Name: "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", KexInfo: "x25519", TLSGroups: []string{"x25519"},
+				}}}},
+				TLSCerts: []model.CertHit{leaf},
+			}
+			result := converter.Nmap(t.Context(), model.Nmap{Address: "127.0.0.1", Ports: []model.NmapPort{port}})
+			require.Len(t, result, 1)
+			index := slices.IndexFunc(result[0].Components, func(component cdx.Component) bool {
+				return component.CryptoProperties != nil && component.CryptoProperties.ProtocolProperties != nil
+			})
+			require.NotEqual(t, -1, index)
+			component := result[0].Components[index]
+			require.Empty(t, component.Description)
+			require.Equal(t, "crypto/protocol/tls@1.2", component.BOMRef)
+			protocol := component.CryptoProperties.ProtocolProperties
+			require.Equal(t, cdx.CryptoProtocolTypeTLS, protocol.Type)
+			require.NotNil(t, protocol.CryptoRefArray)
+			require.NotNil(t, protocol.CipherSuites)
+			require.Len(t, *protocol.CipherSuites, 1)
+			require.Equal(t, "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", (*protocol.CipherSuites)[0].Name)
+			require.Nil(t, (*protocol.CipherSuites)[0].TLSGroups)
+		})
+	}
+}
+
+func TestNmapMailRequiresTLSEvidence(t *testing.T) {
+	converter := NewConverter()
+	mail := model.NmapPort{
+		PortNumber: 1025,
+		State:      "open",
+		Protocol:   "tcp",
+		Service:    model.NmapService{Name: "smtp"},
+		Ciphers:    []model.SSLEnumCiphers{{Name: "TLSv1.2"}},
+	}
+	plain, _, _, err := converter.parseNmap(t.Context(), "127.0.0.1", mail)
+	require.NoError(t, err)
+	require.Empty(t, plain)
+	mail.Ciphers = nil
+	mail.TLSCerts = []model.CertHit{{Cert: certSignedWith(t, x509.SHA256WithRSA)}}
+	withLeaf, _, _, err := converter.parseNmap(t.Context(), "127.0.0.1", mail)
+	require.NoError(t, err)
+	require.True(t, slices.ContainsFunc(withLeaf, func(component cdx.Component) bool {
+		return component.CryptoProperties != nil && component.CryptoProperties.AssetType == cdx.CryptoAssetTypeCertificate
+	}))
+}
+
+func TestLegacyProbeLinksOnlyItsOwnCertificate(t *testing.T) {
+	cv := NewConverter().WithTLSCapabilities(true)
+	modern := model.CertHit{Cert: certSignedWith(t, x509.SHA256WithRSA)}
+	legacy := model.CertHit{Cert: certSignedWith(t, x509.ECDSAWithSHA256)}
+	compos := cv.tlsToCompos(t.Context(), "127.0.0.1", model.NmapPort{
+		PortNumber: 4443,
+		Protocol:   "tcp",
+		TLSCerts:   []model.CertHit{modern},
+		Ciphers: []model.SSLEnumCiphers{
+			{Name: "TLSv1.3"},
+			{Name: "TLSv1.2", STARTTLS: "imap"}, // No exact-version leaf was available.
+			{Name: "TLSv1.1", LegacyProbe: true, Certificate: &legacy},
+			{Name: "TLSv1.0", LegacyProbe: true},
+			{Name: "SSLv3"}, // nmap-only result still uses the nmap port-wide leaf.
+		},
+	})
+	refs := make(map[string]*[]cdx.BOMReference)
+	for _, component := range compos {
+		if cp := component.CryptoProperties; cp != nil && cp.ProtocolProperties != nil {
+			refs[component.Name] = cp.ProtocolProperties.CryptoRefArray
+		}
+	}
+	modernRef, _ := tlsCertificateReference(cv.CertHit(t.Context(), modern).Components)
+	legacyRef, _ := tlsCertificateReference(cv.CertHit(t.Context(), legacy).Components)
+	require.NotEqual(t, modernRef, legacyRef)
+	require.Equal(t, map[string]*[]cdx.BOMReference{
+		"TLSv1.3": modernRef,
+		"TLSv1.2": nil,
+		"TLSv1.1": legacyRef,
+		"TLSv1.0": nil,
+		"SSLv3":   modernRef,
+	}, refs)
+}
+
+func TestLegacyWireCipherIdentifiers(t *testing.T) {
+	cv := NewConverter().WithTLSCapabilities(true)
+	for _, row := range []struct {
+		name        string
+		code        uint32
+		wantName    string
+		identifiers []string
+	}{
+		{"SSLv2", 0x010080, "SSL2_RC4_128_WITH_MD5", []string{"0x01", "0x00", "0x80"}},
+		{"SSLv2", 0x123456, "0x123456", []string{"0x12", "0x34", "0x56"}},
+		{"SSLv3", 0x0009, "TLS_RSA_WITH_DES_CBC_SHA", []string{"0x00", "0x09"}},
+		{"SSLv3", 0x002f, "TLS_RSA_WITH_AES_128_CBC_SHA", []string{"0x00", "0x2F"}},
+		{"SSLv3", 0xfeff, "0xFEFF", []string{"0xFE", "0xFF"}},
+	} {
+		t.Run(row.wantName, func(t *testing.T) {
+			compos := cv.tlsCipherToCompos(t.Context(), model.SSLEnumCiphers{
+				Name: row.name, LegacyProbe: true, Ciphers: []model.SSLCipher{SSLWireCipher(row.code)},
+			}, nil, "", "")
+			protocol := compos[0].CryptoProperties.ProtocolProperties
+			require.NotNil(t, protocol.CipherSuites)
+			require.Len(t, *protocol.CipherSuites, 1)
+			suite := (*protocol.CipherSuites)[0]
+			require.Equal(t, row.wantName, suite.Name)
+			require.Equal(t, &row.identifiers, suite.Identifiers)
+			if row.code != 0x002f {
+				require.Nil(t, suite.Algorithms)
+			}
+		})
+	}
+}
 
 func TestParseTLSVersion(t *testing.T) {
 	tests := []struct {
@@ -133,7 +256,7 @@ func TestParseTLSCiphers(t *testing.T) {
 		{Name: "TLS_AES_128_GCM_SHA256"},
 		{Name: "TLS_RSA_WITH_AES_128_CBC_SHA"},
 	}
-	suites := cv.parseTLSCiphers(t.Context(), ciphers, "")
+	suites := cv.parseTLSCiphers(t.Context(), ciphers, "", false)
 	require.Len(t, suites, 2)
 	require.Equal(t, "TLS_AES_128_GCM_SHA256", suites[0].name)
 	require.Equal(t, "TLS_RSA_WITH_AES_128_CBC_SHA", suites[1].name)
@@ -168,7 +291,7 @@ func TestTlsCipherToCompos(t *testing.T) {
 			{Name: "TLS_AES_256_GCM_SHA384"},
 		},
 	}
-	compos := cv.tlsCipherToCompos(t.Context(), cipherEnum, nil, "")
+	compos := cv.tlsCipherToCompos(t.Context(), cipherEnum, nil, "", "")
 	require.NotEmpty(t, compos)
 	require.Equal(t, "TLSv1.3", compos[0].Name)
 	require.Equal(t, cdx.ComponentTypeCryptographicAsset, compos[0].Type)

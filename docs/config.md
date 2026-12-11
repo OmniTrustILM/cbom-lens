@@ -78,7 +78,7 @@ This section configures a Docker and other compatible container engine scan.
 ## Ports
 
 - `enabled` (bool, optional, default false) Enable local port scanning.
-- `binary` (string, optional) Path to nmap binary; falls back to PATH lookup.
+- `binary` (string, optional) Path or command name for nmap. Omit it to use the built-in scanner in release builds. Builds without the OpenSSL helper look for nmap on `PATH` when this field is omitted.
 - `ports` (string, optional, default "1-65535") Comma/range expression (e.g. `22,80,443,8000-8100`).
 - `ipv4` (bool, optional, default true) Scan IPv4.
 - `ipv6` (bool, optional, default true) Scan IPv6.

@@ -18,6 +18,7 @@ CBOM-Lens is a CLI tool that scans filesystems, container images, and network po
 - [Overview](overview.md) – product overview and key concepts.
 - [Quick Start](quick-start.md) – minimal examples for filesystem, container, and port scans.
 - [Configuration guide](configuration.md) – narrative configuration guide with practical examples.
+- [Port scanner coverage](port-scanner-coverage.md) – supported protocols, CBOM evidence, and differences from Nmap.
 - [Scanning modes & scheduling](scanning-modes.md) – manual, timer, and discovery modes; cron and ISO-8601 schedules.
 - [Operations](operations.md) – running CBOM-Lens in practice (logs, outputs, uploads).
 - [ILM & CBOM-Repository integration](integration-ilm.md) – integrating with ILM Core and CBOM-Repository.

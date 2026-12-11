@@ -25,7 +25,10 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
@@ -33,21 +36,27 @@ jobs:
           - goos: linux   # x86_64
             goarch: amd64
             ext: ""
+            runner: ubuntu-24.04
           - goos: linux   # ARM64
             goarch: arm64
             ext: ""
+            runner: ubuntu-24.04-arm
           - goos: darwin  # macOS Intel
             goarch: amd64
             ext: ""
+            runner: macos-15-intel
           - goos: darwin  # macOS Apple Silicon
             goarch: arm64
             ext: ""
+            runner: macos-15
           - goos: windows # Windows x86_64
             goarch: amd64
             ext: .exe
+            runner: windows-2025
           - goos: windows # Windows ARM64
             goarch: arm64
             ext: .exe
+            runner: windows-11-arm
 
     steps:
       - name: Checkout
@@ -65,6 +74,26 @@ jobs:
           go version
           go tool dist list | grep -E '^(linux|darwin|windows)/(amd64|arm64)$' || true
 
+      - name: Build bundled OpenSSL on Linux
+        if: runner.os == 'Linux'
+        run: docker build --target bundled-openssl --output type=local,dest=internal/bundledopenssl/payload .
+
+      - name: Set up Python
+        if: runner.os != 'Linux'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.17'
+          architecture: ${{ matrix.goarch == 'amd64' && 'x64' || 'arm64' }}
+
+      - name: Build bundled OpenSSL on macOS and Windows
+        if: runner.os != 'Linux'
+        run: python scripts/build-bundled-openssl.py
+
+      - name: Verify bundled port scanning
+        run: |
+          go test -tags bundledopenssl ./internal/bundledopenssl
+          go test -tags bundledopenssl ./cmd/cbom-lens -run '^TestLensBundled(TLS|SSH)' -count=1
+
       - name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
         env:
           GOOS: ${{ matrix.goos }}
@@ -76,7 +105,8 @@ jobs:
           NAME="${APP_NAME}-${VERSION}-${GOOS}-${GOARCH}"
           BIN="dist/${NAME}${{ matrix.ext }}"
           echo "Building -> ${BIN}"
-          go build $GOFLAGS -ldflags "$LDFLAGS" -o "$BIN" ./cmd/cbom-lens
+          go build -tags bundledopenssl -ldflags "$LDFLAGS" -o "$BIN" ./cmd/cbom-lens
+          cp internal/bundledopenssl/payload/LICENSE.txt "dist/LICENSE-OpenSSL-${NAME}.txt"
           # Ensure executable bit on unix-like targets (Windows ignores it)
           chmod +x "$BIN" || true
           ls -lh "$BIN"
@@ -87,7 +117,7 @@ jobs:
           NAME="${APP_NAME}-${VERSION}-${{ matrix.goos }}-${{ matrix.goarch }}"
           cd dist
           # Only hash this job's outputs to keep checksums specific
-          FILES=("$NAME${{ matrix.ext }}")
+          FILES=("$NAME${{ matrix.ext }}" "LICENSE-OpenSSL-${NAME}.txt")
           TO_HASH=()
           for f in "${FILES[@]}"; do
             [ -f "$f" ] && TO_HASH+=("$f")
@@ -106,6 +136,7 @@ jobs:
           name: ${{ env.APP_NAME }}-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
             dist/${{ env.APP_NAME }}-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+            dist/LICENSE-OpenSSL-${{ env.APP_NAME }}-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}.txt
             dist/SHA256SUMS-${{ env.APP_NAME }}-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}*.txt
           if-no-files-found: warn
 
@@ -119,6 +150,7 @@ jobs:
           prerelease: false
           files: |
             dist/${{ env.APP_NAME }}-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+            dist/LICENSE-OpenSSL-${{ env.APP_NAME }}-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}.txt
             dist/SHA256SUMS-${{ env.APP_NAME }}-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}*.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

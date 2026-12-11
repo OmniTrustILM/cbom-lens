@@ -112,7 +112,7 @@ Listed explicitly, so that absence reads as a decision rather than an oversight.
 | **FN-DSA (FALCON)** | Not standardised; no assigned OID. |
 | **Classic McEliece** | No assigned OID. |
 | **Hybrid / composite keys** | Not modelled. The CycloneDX-idiomatic form is a `combiner`-primitive component plus the two constituents joined by `dependsOn`; nothing emits that yet. |
-| **PQ key exchange in TLS and SSH** | Not detected. For example `X25519MLKEM768` (TLS group `0x11EC`, OpenSSH 10.0's default `mlkem768x25519-sha256`) is not recognised as post-quantum. |
+| **PQ key exchange in SSH** | Not detected. SSH scanning inventories host keys. |
 
 A caution on `1.3.9999.6.1.1`, `.2` and `.3`: these are sometimes taken for
 HQC-128/192/256, but in `oqs-provider`'s `oqs-template/generate.yml` they belong
@@ -120,6 +120,20 @@ to SPHINCS+-Haraka-128f-robust (NIST Round 3) and its p256 and rsa3072 hybrids.
 CBOM-Lens does not match them, so such a key yields an `unsupported fallback
 oid` miss rather than a confidently wrong HQC component. A test keeps them out
 of the registry.
+
+## TLS endpoints
+
+CycloneDX 1.7 records verified named groups and server handshake signature
+schemes in each TLS 1.2 and TLS 1.3 cipher suite. The probe tests the configured
+local listener with the TLS parameters supported by the bundled OpenSSL client.
+For example, a listener that accepts both `X25519MLKEM768` and `x25519` can
+report both groups on the same suite. `tlsSignatureSchemes` describes the
+handshake signature. The certificate signature is reported on the certificate.
+
+Enumeration covers direct TLS on the listener's default configuration.
+Capabilities may be unavailable when the handshake needs client credentials,
+the client lacks a required algorithm, or the probe cannot finish. CycloneDX
+1.6 has no fields for these lists.
 
 ## Primitives on the certificate path
 

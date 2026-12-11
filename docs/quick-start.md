@@ -83,11 +83,10 @@ For more container configuration options, see the [Configuration guide](configur
 
 ---
 
-## 3. Port scan (nmap)
+## 3. Port scan
 
-### Prerequisites
-
-- `nmap` installed and available on `PATH`.
+Download the CBOM-Lens release for your platform. Its built-in port scanner
+reports TLS, STARTTLS, and SSHv2 evidence in CycloneDX 1.6 or 1.7.
 
 ### Example configuration
 
@@ -102,7 +101,9 @@ ports:
   enabled: true
   ipv4: true
   ipv6: false
-  # Additional options such as ports and nmap binary can be configured; see configuration docs.
+
+cbom:
+  version: "1.7"
 ```
 
 ### Run the scan
@@ -111,9 +112,7 @@ ports:
 ./cbom-lens run --config cbom-lens.yaml
 ```
 
-CBOM-Lens invokes nmap to discover TLS and SSH services, extracts cryptographic details, and emits a CBOM.
-
-For more port scan configuration options, see the [Configuration guide](configuration.md#5-port-scans-nmap).
+For more port scan configuration options, see the [Configuration guide](configuration.md#5-port-scans).
 
 ---
 

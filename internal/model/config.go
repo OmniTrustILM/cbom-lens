@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OmniTrustILM/cbom-lens/internal/bundledopenssl"
 	"github.com/OmniTrustILM/cbom-lens/internal/log"
 
 	"cuelang.org/go/cue"
@@ -90,8 +91,8 @@ type ContainerConfig struct {
 // Local ports scanning module configuration.
 type Ports struct {
 	Enabled bool   `json:"enabled"`
-	Binary  string `json:"binary,omitempty"` // path or name (e.g. nmap)
-	Ports   string `json:"ports,omitempty"`  // "1-65535", "22,80,8000-8100", etc.
+	Binary  string `json:"binary,omitempty" yaml:"binary,omitempty"` // optional nmap path or name
+	Ports   string `json:"ports,omitempty"`                          // "1-65535", "22,80,8000-8100", etc.
 	IPv4    bool   `json:"ipv4"`
 	IPv6    bool   `json:"ipv6"`
 }
@@ -480,11 +481,15 @@ func (e CueError) Details() []CueErrorDetail {
 // scans can be added to the list
 // NOT SAFE for multiple goroutines
 func DefaultConfig(ctx context.Context) Config {
-	var portsEnabled = true
-	nmap, err := exec.LookPath("nmap")
-	if err != nil {
-		portsEnabled = false
-		slog.WarnContext(ctx, "nmap binary not found")
+	portsEnabled := true
+	var nmap string
+	if !bundledopenssl.Available() {
+		var err error
+		nmap, err = exec.LookPath("nmap")
+		if err != nil {
+			portsEnabled = false
+			slog.WarnContext(ctx, "nmap binary not found")
+		}
 	}
 
 	var cfg = Config{
@@ -538,7 +543,7 @@ func DefaultConfig(ctx context.Context) Config {
 		cfg.Containers.Config = containers
 	}
 
-	if err = defaults.Set(&cfg); err != nil {
+	if err := defaults.Set(&cfg); err != nil {
 		slog.ErrorContext(ctx, "can't set default values in config: continuing with empty values", "error", err)
 	}
 

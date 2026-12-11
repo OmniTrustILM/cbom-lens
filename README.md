@@ -42,7 +42,7 @@ and [PQC support](docs/pqc-support.md).
 - **Multiple scan targets**
   - Local **filesystem** (certificates, keys, secrets).
   - **Container images** from Docker/Podman.
-  - **Network ports** using nmap (TLS and SSH detection).
+  - **Network ports** for TLS capabilities and SSH host-key inventory.
 - **CycloneDX CBOM 1.6 and 1.7 output**
   - Stable, content-based `bom-ref` identifiers to correlate the same cryptographic assets across sources.
   - Privacy-aware handling of private keys and algorithm components.
@@ -63,6 +63,8 @@ For a conceptual overview and background, see the [Overview](docs/overview.md).
 
 ### Install
 
+Download the binary for your OS and architecture from the [release assets](https://github.com/OmniTrustILM/cbom-lens/releases). Release binaries include the OpenSSL helper used by the built-in port scanner for both CycloneDX 1.6 and 1.7. The built-in scanner needs no separate OpenSSL or Nmap installation.
+
 Build from source (requires Go):
 
 ```sh
@@ -72,7 +74,7 @@ go build -o cbom-lens ./cmd/cbom-lens
 ./cbom-lens --help
 ```
 
-For a guided walkthrough including install and first scans, see the [Quick Start](docs/quick-start.md).
+For source builds with TLS capability detection, see the [Development Guide](docs/development.md#3-building). For first scans, see the [Quick Start](docs/quick-start.md).
 
 ### Minimal filesystem scan
 
@@ -152,8 +154,8 @@ CBOM-Lens can scan three primary sources. Each has dedicated documentation:
   - See the [Quick Start](docs/quick-start.md#1-filesystem-scan) and the [Configuration guide](docs/configuration.md#3-filesystem-scans).
 - **Container images** – configure `containers.enabled` and `containers.config` to scan images via Docker/Podman.
   - See the [Quick Start](docs/quick-start.md#2-container-image-scan-docker--podman) and the [Configuration guide](docs/configuration.md#4-container-scans).
-- **Network ports (nmap)** – configure `ports.enabled` and related fields to scan ports.
-  - See the [Quick Start](docs/quick-start.md#3-port-scan-nmap) and the [Configuration guide](docs/configuration.md#5-port-scans-nmap).
+- **Network ports** – configure `ports.enabled` and related fields to scan local listeners.
+  - See the [Quick Start](docs/quick-start.md#3-port-scan), the [Configuration guide](docs/configuration.md#5-port-scans), and the [Port scanner coverage](docs/port-scanner-coverage.md) reference.
 
 For broader strategies and best practices, see [Scanning use cases & best practices](docs/scanning-use-cases.md).
 
