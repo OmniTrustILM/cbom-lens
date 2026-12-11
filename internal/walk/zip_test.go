@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -85,6 +86,42 @@ func TestFS_ZIPStops(t *testing.T) {
 		}
 		require.Equal(t, want, location)
 	})
+}
+
+func TestFS_ZIPSelectedEntryLimit(t *testing.T) {
+	t.Parallel()
+	const limit = 256
+	members := []zipFixtureMember{{name: "META-INF/MANIFEST.MF", data: "skip"}}
+	for i := range limit + 1 {
+		members = append(members, zipFixtureMember{name: fmt.Sprintf("cert-%03d.RSA", i), data: "cert"})
+	}
+	root := fstest.MapFS{
+		"first.zip":  &fstest.MapFile{Data: zipFixture(t, members...)},
+		"second.zip": &fstest.MapFile{Data: zipFixture(t, zipFixtureMember{name: "next.RSA", data: "cert"})},
+	}
+	counter := stats.New(t.Name())
+	var locations []string
+	for entry, err := range FS(t.Context(), counter, root, "") {
+		require.NoError(t, err)
+		locations = append(locations, entry.Location())
+	}
+	require.Len(t, locations, limit+1)
+	require.Equal(t, "filesystem://first.zip!/cert-255.RSA", locations[limit-1])
+	require.Equal(t, "filesystem://second.zip!/next.RSA", locations[limit])
+	counts := maps.Collect(counter.Stats())
+	require.Equal(t, "261", counts[t.Name()+"_files_total"])
+	require.Equal(t, "2", counts[t.Name()+"_files_excluded"])
+}
+
+func TestZIPScanBudget_ByteLimit(t *testing.T) {
+	t.Parallel()
+	var budget zipScanBudget
+	require.False(t, budget.reserve(model.MaxScanFileSize+1))
+	require.True(t, budget.reserve(model.MaxScanFileSize-1))
+	require.False(t, budget.reserve(2))
+	require.True(t, budget.reserve(1))
+	require.False(t, budget.reserve(1))
+	require.True(t, budget.reserve(0))
 }
 
 func TestZIPGlobsExcludeIncludedMembers(t *testing.T) {

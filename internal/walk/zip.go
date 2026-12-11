@@ -15,6 +15,8 @@ import (
 	"github.com/OmniTrustILM/cbom-lens/internal/stats"
 )
 
+const maxZIPScanEntries = 256
+
 var zipSignatures = zipGlobs{include: []string{"*.RSA", "*.DSA", "*.EC", "*.PK7"}}
 
 type zipGlobs struct {
@@ -60,6 +62,20 @@ func matchesZIPGlob(name string, patterns []string) bool {
 	return false
 }
 
+type zipScanBudget struct {
+	selectedBytes   uint64
+	selectedEntries int
+}
+
+func (b *zipScanBudget) reserve(size uint64) bool {
+	if b.selectedEntries >= maxZIPScanEntries || size > model.MaxScanFileSize-b.selectedBytes {
+		return false
+	}
+	b.selectedBytes += size
+	b.selectedEntries++
+	return true
+}
+
 func yieldWithZIP(ctx context.Context, counter *stats.Stats, globs zipGlobs, entry model.Entry, err error, yield func(model.Entry, error) bool) bool {
 	if err != nil {
 		return yield(entry, err)
@@ -73,6 +89,7 @@ func yieldWithZIP(ctx context.Context, counter *stats.Stats, globs zipGlobs, ent
 	if r, ok := entry.(model.Releaser); ok {
 		r.Release()
 	}
+	var budget zipScanBudget
 	for _, member := range reader.File {
 		if ctx.Err() != nil {
 			return false
@@ -83,7 +100,7 @@ func yieldWithZIP(ctx context.Context, counter *stats.Stats, globs zipGlobs, ent
 		}
 		counter.IncFiles()
 		if !info.Mode().IsRegular() || !fs.ValidPath(member.Name) || strings.ContainsAny(member.Name, "\\\x00") ||
-			member.UncompressedSize64 > model.MaxScanFileSize || !globs.matches(member.Name) {
+			!globs.matches(member.Name) || !budget.reserve(member.UncompressedSize64) {
 			counter.IncExcludedFiles()
 			continue
 		}
