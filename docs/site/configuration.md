@@ -31,8 +31,8 @@ Lens validates YAML using its embedded CUE schema, decodes the fields, and expan
 
 | Field | Type and default |
 | --- | --- |
-| `version` | Required integer, fixed at `0`. |
-| `service` | Required service object. |
+| `version` | Configuration version, fixed at the integer `0`. Defaults to `0` when omitted. |
+| `service` | Optional service settings. Omit to use manual mode with default destinations and logging. |
 | `filesystem`, `containers`, `ports`, `registry` | Optional source objects. Each source's `enabled` flag defaults to `false`. |
 | `cbom` | Optional output-format object. |
 
@@ -75,7 +75,7 @@ The [integration guide](integration-ilm.md) shows a full discovery configuration
 
 | Field | Type and default |
 | --- | --- |
-| `config` | Required list of engine entries whenever the `containers` section is present. Use `[]` for no entries. Use one distinct daemon per invocation. [Container images](scanning-sources.md#container-images). |
+| `config` | Optional list of engine entries. Omit it or use `[]` for no entries. Use one distinct daemon per invocation. [Container images](scanning-sources.md#container-images). |
 | `config[].host` | Required socket or endpoint string. Use the same endpoint for the process environment variable `DOCKER_HOST`. On Unix, an absolute socket path gets a `unix://` prefix. |
 | `config[].type` | Optional string. Accepted values are `docker`, `podman`, or an empty string. Both use a Docker-compatible API. |
 | `config[].name` | Optional string used to identify the engine in logs and evidence. |

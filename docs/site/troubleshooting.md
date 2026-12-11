@@ -8,7 +8,7 @@ sidebar_position: 8
 
 - Run `cbom-lens version` and confirm that the selected build supports the configured fields. Release 1.1.1 does not accept `ports.targets`.
 - Check `CBOMLENSCONFIG` first when Lens appears to ignore `--config`. If both are unset, Lens checks the user configuration directory before the working directory.
-- Check that the top-level `version` is the integer `0`, `service` is present, and `cbom.version` is a quoted string. Use `service.repository.base_url` for uploads and set one schedule in timer mode.
+- Use the integer `0` if you set `version` explicitly, a mapping for `service`, and a quoted string for `cbom.version`. Use `service.repository.base_url` for uploads and set one schedule in timer mode.
 - For a path or URL built from an environment variable, check that the variable is set for the Lens process. To see which base directory applies to a relative path, refer to the [configuration reference](configuration.md#filesystem-paths).
 
 ## Logging
