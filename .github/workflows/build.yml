@@ -2,7 +2,9 @@ name: Build
 
 on:
   push:
-    branches: [ "fix/267-windows-openssl-perl" ]
+    branches: [ "main" ]
+    tags:
+      - '*'
 
 # Cancel in-progress runs of the same workflow on the same branch
 concurrency:
@@ -10,15 +12,16 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   # Change this to your binary name
   APP_NAME: cbom-lens
-  VERSION: ci-267
+  # Version string for binaries (tag name on tag builds, branch name otherwise)
+  VERSION: ${{ github.ref_name }}
   # Common build flags
   GOFLAGS: -trimpath
-  LDFLAGS: -s -w -X main.version=ci-267
+  LDFLAGS: -s -w -X main.version=${{ github.ref_name }}
 
 jobs:
   build:
@@ -30,6 +33,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - goos: linux   # x86_64
+            goarch: amd64
+            ext: ""
+            runner: ubuntu-24.04
+          - goos: linux   # ARM64
+            goarch: arm64
+            ext: ""
+            runner: ubuntu-24.04-arm
+          - goos: darwin  # macOS Intel
+            goarch: amd64
+            ext: ""
+            runner: macos-15-intel
+          - goos: darwin  # macOS Apple Silicon
+            goarch: arm64
+            ext: ""
+            runner: macos-15
           - goos: windows # Windows x86_64
             goarch: amd64
             ext: .exe
@@ -42,9 +61,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: 01464a2cd650e724de0bbfe7b4cd069088a13b06
-          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -128,3 +144,66 @@ jobs:
             dist/LICENSE-OpenSSL-${{ env.APP_NAME }}-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}.txt
             dist/SHA256SUMS-${{ env.APP_NAME }}-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}*.txt
           if-no-files-found: warn
+
+      - name: Release artifact (${{ matrix.goos }}/${{ matrix.goarch }})
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          draft: false
+          prerelease: false
+          files: |
+            dist/${{ env.APP_NAME }}-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+            dist/LICENSE-OpenSSL-${{ env.APP_NAME }}-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}.txt
+            dist/SHA256SUMS-${{ env.APP_NAME }}-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}*.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  sonarcloud:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install nmap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nmap
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: 'true'
+
+      # The coverage and lint reports sonar-project.properties points to; pull
+      # requests get them from the Check PR run instead.
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: latest
+      - name: Build cbom-lens-ci
+        run: go build -race -cover -covermode=atomic -o cbom-lens-ci ./cmd/cbom-lens
+      - name: Run tests
+        run: go test -v -race -vet=off -coverprofile=coverage.unit.out ./...
+      - name: Convert cbom-lens-ci coverage
+        run: go tool covdata textfmt -i=coverage/ -o coverage.integration.out
+
+      # The new code period is "previous version", so the version must change
+      # with each release for new code to start there.
+      - name: Read the latest release
+        id: release
+        run: |
+          version=$(git describe --tags --abbrev=0)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.projectVersion=${{ steps.release.outputs.version }}
