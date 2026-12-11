@@ -60,17 +60,16 @@ type Stats struct {
 }
 
 func New(limit int, counter *stats.Stats, detectors []Detector) *Scan {
-	const skipIfBigger = 10 * 1024 * 1024
 	s := &Scan{
 		counter:      counter,
 		limit:        limit,
-		skipIfBigger: skipIfBigger,
+		skipIfBigger: model.MaxScanFileSize,
 		detectors:    detectors,
 	}
 	s.pool = sync.Pool{
 		New: func() any {
 			s.poolNewCounter.Add(1)
-			b := make([]byte, skipIfBigger)
+			b := make([]byte, model.MaxScanFileSize)
 			return &b
 		},
 	}

@@ -1,18 +1,74 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"encoding/pem"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
+	cdx "github.com/CycloneDX/cyclonedx-go"
+	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops/cdxtest"
 	"github.com/OmniTrustILM/cbom-lens/internal/dockertest"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 	"github.com/OmniTrustILM/cbom-lens/internal/stats"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestLensDo_ZIPMetaINFCertificate(t *testing.T) {
+	t.Parallel()
+	cert, err := cdxtest.GenSelfSignedCert()
+	require.NoError(t, err)
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Der})
+
+	var archive bytes.Buffer
+	zw := zip.NewWriter(&archive)
+	for name, data := range map[string][]byte{
+		"META-INF/CERT.RSA":    certPEM,
+		"META-INF/DER.DSA":     cert.Der,
+		"META-INF/ignored.txt": certPEM,
+	} {
+		member, err := zw.Create(name)
+		require.NoError(t, err)
+		_, err = member.Write(data)
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	root := t.TempDir()
+	filename := filepath.Join(root, "signed.jar")
+	require.NoError(t, os.WriteFile(filename, archive.Bytes(), 0o600))
+
+	cfg := model.Scan{
+		Filesystem: model.Filesystem{Enabled: true, Paths: []string{root}},
+		CBOM:       model.CBOM{Version: "1.7"},
+	}
+	lens, err := NewLens(t.Context(), stats.New(t.Name()), cfg)
+	require.NoError(t, err)
+
+	var output bytes.Buffer
+	require.NoError(t, lens.Do(t.Context(), &output))
+	var document cdx.BOM
+	require.NoError(t, json.Unmarshal(output.Bytes(), &document))
+	require.NotNil(t, document.Components, "the archive should contribute a certificate")
+	components := *document.Components
+	index := slices.IndexFunc(components, func(component cdx.Component) bool {
+		return component.CryptoProperties != nil && component.CryptoProperties.CertificateProperties != nil
+	})
+	require.NotEqual(t, -1, index, "the archive should contribute a certificate")
+	certificate := components[index]
+	require.NotNil(t, certificate.Evidence)
+	require.NotNil(t, certificate.Evidence.Occurrences)
+	require.ElementsMatch(t, []cdx.EvidenceOccurrence{
+		{Location: "filesystem://" + filename + "!/META-INF/CERT.RSA"},
+		{Location: "filesystem://" + filename + "!/META-INF/DER.DSA"},
+	}, *certificate.Evidence.Occurrences)
+}
 
 // TestLensDo_BrokenContainerSourceIsReported drives a container host that
 // cannot be listed through the whole pipeline — walk.Images, parallel.Map and

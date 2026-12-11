@@ -26,51 +26,31 @@ func Roots(ctx context.Context, counter *stats.Stats, roots ...*os.Root) iter.Se
 	}
 }
 
-// FS recursively walks the filesystem rooted at root and return a handle for every regular file found.
-// Or an error if file information retrieval fails.
-// Each model.Entry's Path() is prefixed with name of a filesystem. In most cases it'll be an absolute
-// path to the file. It does not follow symlinks.
-func FS(ctx context.Context, counter *stats.Stats, root fs.FS, name string) iter.Seq2[model.Entry, error] {
+// FS walks regular files and supported ZIP members in the filesystem rooted at root.
+// Locations are prefixed with the filesystem name. The walk does not follow symlinks.
+func FS(ctx context.Context, counter *stats.Stats, root fs.FS, name string, opts ...Option) iter.Seq2[model.Entry, error] {
 	if root == nil {
 		slog.WarnContext(ctx, "root is nil: not iterating")
 		return nil
 	}
+	globs := resolveZIPGlobs(opts)
 
 	return func(yield func(model.Entry, error) bool) {
 		fn := func(path string, d fs.DirEntry, err error) error {
 			if ctx.Err() != nil {
 				return fs.SkipAll
 			}
-			if !d.IsDir() {
-				counter.IncFiles()
-			}
-			var entry = fsEntry{
+			entry := fsEntry{
 				root:    root,
 				abspath: filepath.Join(name, path),
 				path:    path,
 			}
-			var yieldErr error
-			if err != nil {
-				yieldErr = err
-			} else {
-				info, err := d.Info()
-				if err != nil {
-					counter.IncErrFiles()
-					entry.infoErr = err
-					yieldErr = err
-				} else {
-					if !info.Mode().IsRegular() {
-						if !info.IsDir() {
-							counter.IncExcludedFiles()
-						}
-						return nil
-					}
-					entry.info = info
-					yieldErr = nil
-				}
+			eligible, yieldErr := entry.inspect(d, err, counter)
+			if !eligible {
+				return nil
 			}
 
-			if !yield(entry, yieldErr) {
+			if !yieldWithZIP(ctx, counter, globs, entry, yieldErr, yield) {
 				return fs.SkipAll
 			}
 			return nil
@@ -87,6 +67,30 @@ type fsEntry struct {
 	path    string
 	info    fs.FileInfo
 	infoErr error
+}
+
+// inspect records file metadata and reports whether the walk should yield the entry or its error.
+func (e *fsEntry) inspect(d fs.DirEntry, walkErr error, counter *stats.Stats) (bool, error) {
+	if d != nil && !d.IsDir() {
+		counter.IncFiles()
+	}
+	if walkErr != nil {
+		return true, walkErr
+	}
+	info, err := d.Info()
+	if err != nil {
+		counter.IncErrFiles()
+		e.infoErr = err
+		return true, err
+	}
+	if info.Mode().IsRegular() {
+		e.info = info
+		return true, nil
+	}
+	if !info.IsDir() {
+		counter.IncExcludedFiles()
+	}
+	return false, nil
 }
 
 // returns the filesystem:///absolute/path/to/the/file

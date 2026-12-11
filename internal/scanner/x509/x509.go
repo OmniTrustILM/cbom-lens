@@ -52,7 +52,6 @@ func findAllCerts(ctx context.Context, b []byte) []model.CertHit {
 		jksScanner{},    // 2) JKS / JCEKS (Java keystores)
 		pkcs12Scanner{}, // 3) PKCS#12 (PFX)
 		derScanner{},    // 4) Raw DER (single/concatenated certs, or DER-encoded PKCS#7)
-		zipScanner{},    // 5) ZIP/JAR/APK META-INF
 	}
 
 	// Run all detectors
