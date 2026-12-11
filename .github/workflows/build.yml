@@ -85,8 +85,13 @@ jobs:
           python-version: '3.13.17'
           architecture: ${{ matrix.goarch == 'amd64' && 'x64' || 'arm64' }}
 
-      - name: Build bundled OpenSSL on macOS and Windows
-        if: runner.os != 'Linux'
+      - name: Build bundled OpenSSL on macOS
+        if: runner.os == 'macOS'
+        run: python scripts/build-bundled-openssl.py
+
+      - name: Build bundled OpenSSL on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: python scripts/build-bundled-openssl.py
 
       - name: Verify bundled port scanning
