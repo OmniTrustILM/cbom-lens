@@ -24,17 +24,15 @@ jobs:
   sonar:
     name: Sonar • PR #${{ inputs.pr_number }}
     runs-on: ubuntu-latest
+    env:
+      PR_NUMBER: ${{ inputs.pr_number }}
+      HEAD_SHA: ${{ inputs.head_sha }}
+      HEAD_REPO: ${{ inputs.head_repo }}
+      PR_BRANCH: ${{ inputs.head_branch }}
+      BASE_BRANCH: ${{ inputs.base_ref }}
+      BASE_REPO_URL: ${{ github.event.repository.clone_url }}
 
     steps:
-      - name: Export context
-        run: |
-          echo "PR_NUMBER=${{ inputs.pr_number }}"    >> $GITHUB_ENV
-          echo "HEAD_SHA=${{ inputs.head_sha }}"      >> $GITHUB_ENV
-          echo "HEAD_REPO=${{ inputs.head_repo }}"    >> $GITHUB_ENV
-          echo "PR_BRANCH=${{ inputs.head_branch }}"  >> $GITHUB_ENV
-          echo "BASE_BRANCH=${{ inputs.base_ref }}"   >> $GITHUB_ENV
-          echo "UPSTREAM_RUN_ID=${{ inputs.run_id }}" >> $GITHUB_ENV
-
       - name: Generate token
         id: app_token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -57,20 +55,19 @@ jobs:
             });
             core.setOutput("check_id", check.data.id);
 
-      # Checkout fork PR branch + fetch base to compute diff
+      # Analyze the same commit that produced the coverage reports.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ env.HEAD_REPO }}
-          ref: ${{ env.PR_BRANCH }}
+          ref: ${{ env.HEAD_SHA }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Fetch base branch
         run: |
-          git remote add upstream ${{ github.event.repository.clone_url }}
-          git fetch upstream $BASE_BRANCH
-          git checkout -B "$BASE_BRANCH" "upstream/$BASE_BRANCH"
-          git checkout "$PR_BRANCH"
-          git clean -ffdx && git reset --hard HEAD
+          git remote add upstream "$BASE_REPO_URL"
+          git fetch --no-tags upstream "refs/heads/${BASE_BRANCH}:refs/remotes/upstream/$BASE_BRANCH"
+          git branch -- "$BASE_BRANCH" "refs/remotes/upstream/$BASE_BRANCH"
 
       - name: Download coverage report artifact from upstream run
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -103,11 +100,14 @@ jobs:
       - name: Finalize GitHub Check
         if: always()
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          CHECK_ID: ${{ steps.create_check.outputs.check_id }}
+          JOB_STATUS: ${{ job.status }}
         with:
           github-token: ${{ steps.app_token.outputs.token }}
           script: |
-            const checkId = "${{ steps.create_check.outputs.check_id }}";
-            const status = "${{ job.status }}";
+            const checkId = Number(process.env.CHECK_ID);
+            const status = process.env.JOB_STATUS;
             const conclusions = { success: "success", failure: "failure", cancelled: "cancelled" };
             const conclusion = conclusions[status] || "failure";
             await github.rest.checks.update({

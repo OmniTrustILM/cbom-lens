@@ -14,8 +14,8 @@ import tarfile
 import tempfile
 
 
-VERSION = "3.5.10"
-SHA256 = "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
+VERSION = "4.1.1"
+SHA256 = "cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62"
 SOURCE_NAME = f"openssl-{VERSION}"
 SOURCE_URL = f"https://github.com/openssl/openssl/releases/download/{SOURCE_NAME}/{SOURCE_NAME}.tar.gz"
 SCRIPTS = Path(__file__).resolve().parent
@@ -80,7 +80,8 @@ def windows_build_environment(environment, arch):
 def build(source, system, arch):
     environment = dict(os.environ)
     environment.pop("LDFLAGS", None)
-    flags = ["no-shared", "no-module", "no-engine", "no-tests"]
+    # Keep deprecated TLS groups available for probing legacy endpoints.
+    flags = ["no-shared", "no-module", "no-engine", "no-tests", "enable-tls-deprecated-ec"]
     if system == "Windows":
         environment = windows_build_environment(environment, arch)
         flags.append("no-asm")

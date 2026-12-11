@@ -1,18 +1,23 @@
-FROM alpine:3.24 AS openssl-builder
+FROM alpine:3.25 AS openssl-builder
 
-RUN apk add --no-cache build-base ca-certificates curl linux-headers perl python3
+RUN apk add --no-cache build-base ca-certificates curl linux-headers perl py3-coverage python3
 WORKDIR /src
+COPY .coveragerc ./
 COPY scripts/build-bundled-openssl.py scripts/build-bundled-openssl.py
 COPY scripts/licenses/musl.txt scripts/licenses/musl.txt
-RUN python3 scripts/build-bundled-openssl.py
+RUN python3 -m coverage run scripts/build-bundled-openssl.py \
+    && python3 -m coverage xml -o coverage.python.xml
 
 FROM scratch AS bundled-openssl
 COPY --from=openssl-builder /src/internal/bundledopenssl/payload/ /
 
+FROM scratch AS openssl-coverage
+COPY --from=openssl-builder /src/coverage.python.xml /
+
 ########################
 # Build Stage
 ########################
-FROM golang:1.27.5-alpine3.24 AS builder
+FROM golang:1.27.5-alpine3.25 AS builder
 
 ARG VERSION=dev
 ENV CGO_ENABLED=0 \
@@ -35,7 +40,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 ########################
 # Run Stage
 ########################
-FROM alpine:3.24
+FROM alpine:3.25
 
 LABEL org.opencontainers.image.authors="OmniTrust <ilm@omnitrust.com>"
 

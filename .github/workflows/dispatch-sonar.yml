@@ -5,49 +5,48 @@ on:
     types: [ completed ]
 
 permissions:
-  actions: write # download artifact + create workflow dispatch
-  contents: read
+  actions: write
+  pull-requests: read
 
 jobs:
   dispatch:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Download PR context artifact from upstream run
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pr-context
-          path: pr_context
-          repository: ${{ github.repository }}
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract inputs
-        id: ctx
-        run: |
-          cat pr_context/pr-context.json
-          echo "pr_number=$(jq -r '.pr_number' pr_context/pr-context.json)" >> $GITHUB_OUTPUT
-          echo "head_sha=$(jq -r '.head_sha' pr_context/pr-context.json)" >> $GITHUB_OUTPUT
-          echo "head_repo=$(jq -r '.head_repo' pr_context/pr-context.json)" >> $GITHUB_OUTPUT
-          echo "head_branch=$(jq -r '.head_branch' pr_context/pr-context.json)" >> $GITHUB_OUTPUT
-          echo "base_ref=$(jq -r '.base_ref' pr_context/pr-context.json)" >> $GITHUB_OUTPUT
-          echo "run_id=$(jq -r '.run_id' pr_context/pr-context.json)" >> $GITHUB_OUTPUT
-
-      - name: Dispatch Sonar workflow with inputs
+      - name: Find the checked pull request and dispatch Sonar
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
+            const run = context.payload.workflow_run;
+            const base = context.payload.repository.default_branch;
+            if (!run.head_repository) {
+              core.info('The head repository no longer exists.');
+              return;
+            }
+
+            const pulls = await github.paginate(github.rest.pulls.list, {
+              ...context.repo,
+              state: 'open',
+              base,
+              head: `${run.head_repository.owner.login}:${run.head_branch}`
+            });
+            const pr = pulls.find(({ head }) =>
+              head.sha === run.head_sha && head.repo?.id === run.head_repository.id);
+            if (!pr) {
+              core.info('No open pull request matches the checked commit.');
+              return;
+            }
+
             await github.rest.actions.createWorkflowDispatch({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
+              ...context.repo,
               workflow_id: 'sonar.yml',
-              ref: '${{ steps.ctx.outputs.base_ref }}',
+              ref: base,
               inputs: {
-                pr_number:  '${{ steps.ctx.outputs.pr_number }}',
-                head_sha:   '${{ steps.ctx.outputs.head_sha }}',
-                head_repo:  '${{ steps.ctx.outputs.head_repo }}',
-                head_branch:'${{ steps.ctx.outputs.head_branch }}',
-                base_ref:   '${{ steps.ctx.outputs.base_ref }}',
-                run_id:     '${{ steps.ctx.outputs.run_id }}'
+                pr_number: String(pr.number),
+                head_sha: pr.head.sha,
+                head_repo: pr.head.repo.full_name,
+                head_branch: pr.head.ref,
+                base_ref: pr.base.ref,
+                run_id: String(run.id)
               }
             });

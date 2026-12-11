@@ -37,9 +37,10 @@ setenv.sh
 
 /internal/server/ilm/.openapi-generator/
 .mirrord/
-# Go coverage files
+# Coverage files
 *.out
 coverage.html
+/coverage.python.xml
 # GOCOVERDIR output from the cbom-lens-ci end-to-end test, consumed by
 # `go tool covdata textfmt -i=coverage/`. Untracked but previously unignored,
 # so `git add -A` would sweep the binary counter files into a commit.

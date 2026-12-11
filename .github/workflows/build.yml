@@ -82,7 +82,7 @@ jobs:
         if: runner.os != 'Linux'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.13.17'
+          python-version: '3.15.3'
           architecture: ${{ matrix.goarch == 'amd64' && 'x64' || 'arm64' }}
 
       - name: Build bundled OpenSSL on macOS
@@ -191,6 +191,8 @@ jobs:
         run: go test -v -race -vet=off -coverprofile=coverage.unit.out ./...
       - name: Convert cbom-lens-ci coverage
         run: go tool covdata textfmt -i=coverage/ -o coverage.integration.out
+      - name: Generate OpenSSL build coverage
+        run: docker build --target openssl-coverage --output type=local,dest=. .
 
       # The new code period is "previous version", so the version must change
       # with each release for new code to start there.
