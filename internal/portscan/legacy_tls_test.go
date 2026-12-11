@@ -94,6 +94,28 @@ func TestScanPreservesModernVersionLeafWithGoLegacyTLS(t *testing.T) {
 	require.Equal(t, model.SSLCipher{Name: "TLS_RSA_WITH_RC4_128_SHA", Identifiers: []string{"0x00", "0x05"}}, row.Ciphers[1])
 }
 
+func TestScanCollectsLeafFromTLS12RSASuite(t *testing.T) {
+	t.Setenv("GODEBUG", "tlsrsakex=0")
+	const suite = tls.TLS_RSA_WITH_AES_128_GCM_SHA256
+	server := startLegacyTLSTestServer(t, &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		MaxVersion:   tls.VersionTLS12,
+		CipherSuites: []uint16{suite},
+	})
+	probe := testProber(func(_ context.Context, _ netip.AddrPort, version uint16, _ []string) ([]tlsprobe.Suite, error) {
+		if version == tls.VersionTLS12 {
+			return []tlsprobe.Suite{{Name: tls.CipherSuiteName(suite)}}, nil
+		}
+		return nil, nil
+	})
+
+	row := scanLegacyTLSTestPort(t, server, probe)
+	require.Equal(t, "TLSv1.2", row.Name)
+	require.True(t, row.DirectProbe)
+	require.NotNil(t, row.Certificate)
+	require.Equal(t, server.Certificate().Raw, row.Certificate.Cert.Raw)
+}
+
 func TestGoLegacyTLSHonorsShorterCallerDeadline(t *testing.T) {
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	require.NoError(t, err)

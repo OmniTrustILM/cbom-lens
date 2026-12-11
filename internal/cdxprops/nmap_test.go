@@ -103,6 +103,92 @@ func TestLegacyProbeLinksOnlyItsOwnCertificate(t *testing.T) {
 	}, refs)
 }
 
+func TestDirectProbeUsesOnlyItsOwnCertificate(t *testing.T) {
+	cv := NewConverter().WithTLSCapabilities(true)
+	portLeaf := model.CertHit{Cert: certSignedWith(t, x509.ECDSAWithSHA256)}
+	directLeaf := model.CertHit{Cert: certSignedWith(t, x509.SHA256WithRSA)}
+	portRef, _ := tlsCertificateReference(cv.CertHit(t.Context(), portLeaf).Components)
+	directRef, _ := tlsCertificateReference(cv.CertHit(t.Context(), directLeaf).Components)
+	require.NotEqual(t, portRef, directRef)
+	for _, tc := range []struct {
+		name       string
+		direct     bool
+		leaf       *model.CertHit
+		want       *[]cdx.BOMReference
+		wantRSAKey bool
+	}{
+		{name: "direct without a leaf", direct: true},
+		{name: "direct with its own leaf", direct: true, leaf: &directLeaf, want: directRef, wantRSAKey: true},
+		{name: "nmap port-wide leaf", want: portRef},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			compos := cv.tlsToCompos(t.Context(), "127.0.0.1", model.NmapPort{
+				PortNumber: 443,
+				Protocol:   "tcp",
+				TLSCerts:   []model.CertHit{portLeaf},
+				Ciphers: []model.SSLEnumCiphers{{
+					Name: "TLSv1.2", DirectProbe: tc.direct, Certificate: tc.leaf,
+					Ciphers: []model.SSLCipher{{Name: "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", KexInfo: "x25519"}},
+				}},
+			})
+			index := slices.IndexFunc(compos, func(component cdx.Component) bool {
+				return component.CryptoProperties != nil && component.CryptoProperties.ProtocolProperties != nil
+			})
+			require.NotEqual(t, -1, index)
+			require.Equal(t, tc.want, compos[index].CryptoProperties.ProtocolProperties.CryptoRefArray)
+			if tc.direct {
+				algorithms := compos[index+1:]
+				require.True(t, slices.ContainsFunc(algorithms, func(component cdx.Component) bool {
+					return component.Name == "ECDHE-x25519"
+				}))
+				require.Equal(t, tc.wantRSAKey, slices.ContainsFunc(algorithms, func(component cdx.Component) bool {
+					return component.CryptoProperties.AlgorithmProperties.Primitive == cdx.CryptoPrimitiveSignature
+				}))
+			}
+		})
+	}
+}
+
+func TestDirectProbeDHEUsesObservedSize(t *testing.T) {
+	cv := NewConverter().WithTLSCapabilities(true)
+	for _, tc := range []struct {
+		name   string
+		direct bool
+		kex    string
+		want   []string
+	}{
+		{name: "direct without parameters", direct: true},
+		{name: "direct with parameters", direct: true, kex: "3072", want: []string{"DHE-3072"}},
+		{name: "nmap default", want: []string{"DHE-2048"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			compos := cv.tlsCipherToCompos(t.Context(), model.SSLEnumCiphers{
+				Name: "TLSv1.2", DirectProbe: tc.direct,
+				Ciphers: []model.SSLCipher{{Name: "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256", KexInfo: tc.kex}},
+			}, nil, "", "")
+			require.NotNil(t, compos[0].CryptoProperties.ProtocolProperties.CipherSuites)
+			var names []string
+			for _, algorithm := range compos[1:] {
+				if algorithm.CryptoProperties.AlgorithmProperties.Primitive == cdx.CryptoPrimitiveKeyAgree {
+					names = append(names, algorithm.Name)
+				}
+			}
+			require.Equal(t, tc.want, names)
+		})
+	}
+}
+
+func TestDirectProbeRetainsKnownCamelliaSuite(t *testing.T) {
+	cv := NewConverter().WithTLSCapabilities(true)
+	compos := cv.tlsCipherToCompos(t.Context(), model.SSLEnumCiphers{
+		Name: "TLSv1.2", DirectProbe: true,
+		Ciphers: []model.SSLCipher{{Name: "TLS_DHE_RSA_WITH_CAMELLIA_128_GCM_SHA256"}},
+	}, nil, "", "")
+	protocol := compos[0].CryptoProperties.ProtocolProperties
+	require.NotNil(t, protocol.CipherSuites)
+	require.Equal(t, []cdx.CipherSuite{{Name: "TLS_DHE_RSA_WITH_CAMELLIA_128_GCM_SHA256", Identifiers: &[]string{"0xC0", "0x7C"}}}, *protocol.CipherSuites)
+}
+
 func TestLegacyWireCipherIdentifiers(t *testing.T) {
 	cv := NewConverter().WithTLSCapabilities(true)
 	for _, row := range []struct {
@@ -256,7 +342,7 @@ func TestParseTLSCiphers(t *testing.T) {
 		{Name: "TLS_AES_128_GCM_SHA256"},
 		{Name: "TLS_RSA_WITH_AES_128_CBC_SHA"},
 	}
-	suites := cv.parseTLSCiphers(t.Context(), ciphers, "", false)
+	suites := cv.parseTLSCiphers(t.Context(), model.SSLEnumCiphers{Ciphers: ciphers}, "")
 	require.Len(t, suites, 2)
 	require.Equal(t, "TLS_AES_128_GCM_SHA256", suites[0].name)
 	require.Equal(t, "TLS_RSA_WITH_AES_128_CBC_SHA", suites[1].name)

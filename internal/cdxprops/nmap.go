@@ -98,7 +98,7 @@ func (c Converter) tlsToCompos(ctx context.Context, address string, port model.N
 	}
 	for _, cipher := range port.Ciphers {
 		refs, authSize := portRefs, portAuthSize
-		if cipher.LegacyProbe || cipher.STARTTLS != "" {
+		if cipher.DirectProbe || cipher.LegacyProbe || cipher.STARTTLS != "" {
 			refs, authSize = nil, ""
 		}
 		if cipher.Certificate != nil {
@@ -183,9 +183,11 @@ func ParseTLSInfo(input string) TLSInfo {
 	return TLSInfo{Name: "n/a", Version: "n/a", OID: "n/a"}
 }
 
-func (cv Converter) parseTLSCiphers(ctx context.Context, ciphers []model.SSLCipher, authKeyLen string, observedOnly bool) []cipherSuite {
-	ret := make([]cipherSuite, 0, len(ciphers))
-	for _, c := range ciphers {
+func (cv Converter) parseTLSCiphers(ctx context.Context, row model.SSLEnumCiphers, authKeyLen string) []cipherSuite {
+	observedOnly := row.LegacyProbe || row.STARTTLS != ""
+	useWireEvidence := observedOnly || row.DirectProbe
+	ret := make([]cipherSuite, 0, len(row.Ciphers))
+	for _, c := range row.Ciphers {
 		s := cipherSuite{name: c.Name}
 		if cv.tlsCapabilities {
 			s.tlsGroups = sortedTLSNames(c.TLSGroups)
@@ -194,7 +196,7 @@ func (cv Converter) parseTLSCiphers(ctx context.Context, ciphers []model.SSLCiph
 		suite, ok := ParseCipherSuite(c)
 		if !ok {
 			name := CanonicalCipherSuiteName(c.Name)
-			s.identifiers = unparsedCipherIdentifiers(c, name, observedOnly, len(c.TLSGroups) != 0 || len(c.TLSSignatureSchemes) != 0)
+			s.identifiers = unparsedCipherIdentifiers(c, name, useWireEvidence, len(c.TLSGroups) != 0 || len(c.TLSSignatureSchemes) != 0)
 			if len(s.identifiers) == 0 {
 				slog.WarnContext(ctx, "cipher suite not supported: ignoring", "name", c.Name)
 				continue
@@ -205,19 +207,21 @@ func (cv Converter) parseTLSCiphers(ctx context.Context, ciphers []model.SSLCiph
 		}
 
 		s.identifiers = cipherSuiteIdentifiers(suite.Code)
-		if observedOnly && len(c.Identifiers) != 0 {
+		if useWireEvidence && len(c.Identifiers) != 0 {
 			s.identifiers = c.Identifiers
 		}
-		s.compos = cv.tlsCipherAlgorithms(suite, authKeyLen, observedOnly)
+		s.compos = cv.tlsCipherAlgorithms(suite, authKeyLen, observedOnly, row.DirectProbe)
 		ret = append(ret, s)
 	}
 	return ret
 }
 
-func (cv Converter) tlsCipherAlgorithms(suite CipherSuite, authKeyLen string, observedOnly bool) []cdx.Component {
+func (cv Converter) tlsCipherAlgorithms(suite CipherSuite, authKeyLen string, observedOnly, directProbe bool) []cdx.Component {
 	compos := make([]cdx.Component, 0, 4)
-	info, ok := suite.KeyExchange.Exchange.info(suite.KexInfo)
-	if ok && (!observedOnly || suite.KexInfo != "") {
+	exchange := suite.KeyExchange.Exchange
+	requireKexInfo := observedOnly || directProbe && exchange == KexDHE
+	info, ok := exchange.info(suite.KexInfo)
+	if ok && (!requireKexInfo || suite.KexInfo != "") {
 		compo := info.componentWOBomRef(cv.ilm)
 		setAlgorithmPrimitive(&compo, cdx.CryptoPrimitiveKeyAgree)
 		cv.BOMRefHash(&compo, info.algorithmName)
@@ -225,7 +229,7 @@ func (cv Converter) tlsCipherAlgorithms(suite CipherSuite, authKeyLen string, ob
 	}
 
 	info, ok = suite.KeyExchange.Auth.info(authKeyLen)
-	if ok && !observedOnly {
+	if ok && !observedOnly && (!directProbe || authKeyLen != "") {
 		compo := info.componentWOBomRef(cv.ilm)
 		if suite.KeyExchange.Auth != "" {
 			setAlgorithmPrimitive(&compo, cdx.CryptoPrimitiveSignature)
@@ -250,11 +254,11 @@ func (cv Converter) tlsCipherAlgorithms(suite CipherSuite, authKeyLen string, ob
 	return compos
 }
 
-func unparsedCipherIdentifiers(c model.SSLCipher, name string, observedOnly, hasTLSParameters bool) []string {
-	if observedOnly && len(c.Identifiers) != 0 {
+func unparsedCipherIdentifiers(c model.SSLCipher, name string, useWireEvidence, hasTLSParameters bool) []string {
+	if useWireEvidence && len(c.Identifiers) != 0 {
 		return c.Identifiers
 	}
-	if code, known := Code(name); known && (observedOnly || hasTLSParameters) {
+	if code, known := Code(name); known && (useWireEvidence || hasTLSParameters) {
 		return cipherSuiteIdentifiers(code)
 	}
 	return nil
@@ -309,8 +313,7 @@ func (c Converter) tlsCipherToCompos(ctx context.Context, cipher model.SSLEnumCi
 	var compos []cdx.Component
 	var suites []cdx.CipherSuite
 
-	observedOnly := cipher.LegacyProbe || cipher.STARTTLS != ""
-	for _, cs := range c.parseTLSCiphers(ctx, cipher.Ciphers, authKeyLen, observedOnly) {
+	for _, cs := range c.parseTLSCiphers(ctx, cipher, authKeyLen) {
 		compos = append(compos, cs.compos...)
 		suites = append(suites, cs.cdx())
 	}

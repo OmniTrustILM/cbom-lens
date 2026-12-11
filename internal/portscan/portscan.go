@@ -189,16 +189,26 @@ func enrichPort(ctx context.Context, endpoint netip.AddrPort, port *model.NmapPo
 		}
 		port.DirectTLS = true
 		row := cipherRow(port, protocol.name)
+		row.DirectProbe = true
 		if combined, ok := verifiedCiphers(row.Ciphers, suites); ok {
 			row.Ciphers = combined
 		} else {
 			slog.DebugContext(ctx, "TLS capabilities omitted because a known cipher suite could not be verified", "endpoint", endpoint.String(), "version", protocol.name)
 		}
-		row.Certificate = collectCertificate(ctx, endpoint, &tls.Config{
-			MinVersion:         protocol.version,
-			MaxVersion:         protocol.version,
-			InsecureSkipVerify: true, // Inventory includes self-signed and untrusted certificates.
-		})
+		var config *tls.Config
+		if protocol.version == tls.VersionTLS13 {
+			// Go does not support configuring TLS 1.3 cipher suites.
+			config = &tls.Config{
+				MinVersion:         protocol.version,
+				MaxVersion:         protocol.version,
+				InsecureSkipVerify: true, // Inventory includes self-signed and untrusted certificates.
+			}
+		} else {
+			config = verifiedCertificateConfig(protocol.version, suites)
+		}
+		if config != nil {
+			row.Certificate = collectCertificate(ctx, endpoint, config)
+		}
 	}
 	scanLegacyTLS(ctx, endpoint, port, probe)
 	scanGoLegacyTLS(ctx, endpoint, port)

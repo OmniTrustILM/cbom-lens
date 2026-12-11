@@ -63,6 +63,7 @@ func TestScanFindsDirectTLSWithoutNmap(t *testing.T) {
 	require.Len(t, port.Ciphers, 1)
 	row := port.Ciphers[0]
 	require.Equal(t, "TLSv1.3", row.Name)
+	require.True(t, row.DirectProbe)
 	require.Equal(t, []model.SSLCipher{{
 		Name:      "TLS_AES_128_GCM_SHA256",
 		TLSGroups: []string{"X25519MLKEM768"},
@@ -171,7 +172,7 @@ func TestEnrichRetainsNmapDataAndAddsNewSuites(t *testing.T) {
 	require.Equal(t, server.Certificate().Raw, leaf.Cert.Raw)
 	require.Equal(t, []model.SSLEnumCiphers{
 		{Name: "TLSv1.2", Ciphers: []model.SSLCipher{legacy}},
-		{Name: "TLSv1.3", Certificate: leaf, Ciphers: []model.SSLCipher{
+		{Name: "TLSv1.3", DirectProbe: true, Certificate: leaf, Ciphers: []model.SSLCipher{
 			{Name: "TLS_AKE_WITH_AES_128_GCM_SHA256", KexInfo: "x25519", TLSGroups: []string{"X25519MLKEM768", "x25519"}},
 			{Name: "TLS_AES_128_CCM_SHA256", TLSGroups: []string{"x25519"}},
 		}},
@@ -205,7 +206,7 @@ func TestEnrichAllowsSlowWindowsEndpoint(t *testing.T) {
 		Enrich(parent, address, &result, probe)
 		if runtime.GOOS == "windows" {
 			require.True(t, result.Ports[0].DirectTLS)
-			require.Equal(t, []model.SSLEnumCiphers{{Name: "TLSv1.3", Ciphers: []model.SSLCipher{{Name: "TLS_AES_128_GCM_SHA256"}}}}, result.Ports[0].Ciphers)
+			require.Equal(t, []model.SSLEnumCiphers{{Name: "TLSv1.3", DirectProbe: true, Ciphers: []model.SSLCipher{{Name: "TLS_AES_128_GCM_SHA256"}}}}, result.Ports[0].Ciphers)
 		} else {
 			require.Empty(t, result.Ports[0].Ciphers)
 		}
