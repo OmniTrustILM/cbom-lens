@@ -40,33 +40,14 @@ func FS(ctx context.Context, counter *stats.Stats, root fs.FS, name string, opts
 			if ctx.Err() != nil {
 				return fs.SkipAll
 			}
-			if !d.IsDir() {
-				counter.IncFiles()
-			}
-			var entry = fsEntry{
+			entry := fsEntry{
 				root:    root,
 				abspath: filepath.Join(name, path),
 				path:    path,
 			}
-			var yieldErr error
-			if err != nil {
-				yieldErr = err
-			} else {
-				info, err := d.Info()
-				if err != nil {
-					counter.IncErrFiles()
-					entry.infoErr = err
-					yieldErr = err
-				} else {
-					if !info.Mode().IsRegular() {
-						if !info.IsDir() {
-							counter.IncExcludedFiles()
-						}
-						return nil
-					}
-					entry.info = info
-					yieldErr = nil
-				}
+			eligible, yieldErr := entry.inspect(d, err, counter)
+			if !eligible {
+				return nil
 			}
 
 			if !yieldWithZIP(ctx, counter, globs, entry, yieldErr, yield) {
@@ -86,6 +67,30 @@ type fsEntry struct {
 	path    string
 	info    fs.FileInfo
 	infoErr error
+}
+
+// inspect records file metadata and reports whether the walk should yield the entry or its error.
+func (e *fsEntry) inspect(d fs.DirEntry, walkErr error, counter *stats.Stats) (bool, error) {
+	if d != nil && !d.IsDir() {
+		counter.IncFiles()
+	}
+	if walkErr != nil {
+		return true, walkErr
+	}
+	info, err := d.Info()
+	if err != nil {
+		counter.IncErrFiles()
+		e.infoErr = err
+		return true, err
+	}
+	if info.Mode().IsRegular() {
+		e.info = info
+		return true, nil
+	}
+	if !info.IsDir() {
+		counter.IncExcludedFiles()
+	}
+	return false, nil
 }
 
 // returns the filesystem:///absolute/path/to/the/file
