@@ -236,11 +236,9 @@ require (
 
 tool go.uber.org/mock/mockgen
 
-// These modules reach the build list only as test-only requirements of our own
-// dependencies -- nothing cbom-lens imports resolves to them, so they are never
-// compiled or shipped (see the docker/docker link guard in check_pr.yml).  They
-// carry unfixable high-severity advisories, and the org SCA gate reads the
-// module graph rather than the import graph, so drop the edges outright:
+// These vulnerable modules appear in the module graph, but no package that
+// cbom-lens builds or tests imports them. Exclude the versions that have no fix
+// on their existing module paths:
 //
 //   github.com/docker/docker v25.0.5   CVE-2024-41110 (critical), CVE-2026-42306,
 //     CVE-2026-34040, CVE-2026-41567 -- required by Ullaakut/nmap; Moby stopped
@@ -248,7 +246,10 @@ tool go.uber.org/mock/mockgen
 //   github.com/containerd/containerd v1.7.33   CVE-2026-53492, CVE-2026-53489 --
 //     required by Ullaakut/nmap; fixed only in containerd/v2, which is already in
 //     the graph under its own path.
+//   github.com/eclipse-keypont/crypto11 v1.6.8   CVE-2026-115407, CVE-2026-115409 --
+//     required by Fulcio's unused PKCS#11 backend; fixes are on the /v2 module path.
 exclude (
 	github.com/containerd/containerd v1.7.33
 	github.com/docker/docker v25.0.5+incompatible
+	github.com/eclipse-keypont/crypto11 v1.6.8
 )
