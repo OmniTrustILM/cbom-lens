@@ -1,13 +1,18 @@
 FROM alpine:3.25 AS openssl-builder
 
-RUN apk add --no-cache build-base ca-certificates curl linux-headers perl python3
+RUN apk add --no-cache build-base ca-certificates curl linux-headers perl py3-coverage python3
 WORKDIR /src
+COPY .coveragerc ./
 COPY scripts/build-bundled-openssl.py scripts/build-bundled-openssl.py
 COPY scripts/licenses/musl.txt scripts/licenses/musl.txt
-RUN python3 scripts/build-bundled-openssl.py
+RUN python3 -m coverage run scripts/build-bundled-openssl.py \
+    && python3 -m coverage xml -o coverage.python.xml
 
 FROM scratch AS bundled-openssl
 COPY --from=openssl-builder /src/internal/bundledopenssl/payload/ /
+
+FROM scratch AS openssl-coverage
+COPY --from=openssl-builder /src/coverage.python.xml /
 
 ########################
 # Build Stage

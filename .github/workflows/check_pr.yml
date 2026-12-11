@@ -57,7 +57,9 @@ jobs:
       - name: Convert cbom-lens-ci coverage
         run: go tool covdata textfmt -i=coverage/ -o coverage.integration.out
       - name: Build bundled OpenSSL
-        run: docker build --target bundled-openssl --output type=local,dest=internal/bundledopenssl/payload .
+        run: |
+          docker build --target bundled-openssl --output type=local,dest=internal/bundledopenssl/payload .
+          docker build --target openssl-coverage --output type=local,dest=. .
       - name: Test bundled port scanning with coverage
         run: |
           install -m 0700 internal/bundledopenssl/payload/openssl.bin "$RUNNER_TEMP/cbom-lens-test-openssl"
@@ -96,7 +98,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-linux-report
-          path: coverage.*.out
+          path: |
+            coverage.*.out
+            coverage.python.xml
           if-no-files-found: error
 
       - name: Upload golangci-lint report
@@ -208,5 +212,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report
-          path: coverage.*.out
+          path: |
+            coverage.*.out
+            coverage.python.xml
           if-no-files-found: error
