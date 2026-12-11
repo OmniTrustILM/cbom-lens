@@ -183,12 +183,13 @@ func TestDialTimesOutOnSilentGreeting(t *testing.T) {
 	require.NoError(t, <-done)
 }
 
-func TestDialRequiresLocalEndpointAndKnownProtocol(t *testing.T) {
+func TestDialRequiresConcreteEndpointAndKnownProtocol(t *testing.T) {
 	for _, test := range []struct {
 		address  string
 		expected Protocol
 	}{
-		{"192.0.2.1:25", SMTP},
+		{"0.0.0.0:25", SMTP},
+		{"[ff02::1]:25", SMTP},
 		{"127.0.0.1:0", SMTP},
 		{"127.0.0.1:25", "ftp"},
 	} {

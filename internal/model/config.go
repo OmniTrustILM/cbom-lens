@@ -88,13 +88,14 @@ type ContainerConfig struct {
 	Images []string `json:"images,omitempty"` // explicit images (empty => discover)
 }
 
-// Local ports scanning module configuration.
+// TCP port scanning configuration.
 type Ports struct {
-	Enabled bool   `json:"enabled"`
-	Binary  string `json:"binary,omitempty" yaml:"binary,omitempty"` // optional nmap path or name
-	Ports   string `json:"ports,omitempty"`                          // "1-65535", "22,80,8000-8100", etc.
-	IPv4    bool   `json:"ipv4"`
-	IPv6    bool   `json:"ipv6"`
+	Enabled bool     `json:"enabled"`
+	Binary  string   `json:"binary,omitempty" yaml:"binary,omitempty"` // optional nmap path or name
+	Ports   string   `json:"ports,omitempty"`                          // "1-65535", "22,80,8000-8100", etc.
+	IPv4    bool     `json:"ipv4"`
+	IPv6    bool     `json:"ipv6"`
+	Targets []string `json:"targets,omitempty" yaml:"targets,omitempty"`
 }
 
 type Registry struct {
@@ -449,7 +450,19 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 	}
 
 	expandEnv(pt)
-	return defaults.Set(pt)
+	if err := defaults.Set(pt); err != nil {
+		return err
+	}
+
+	var ports Ports
+	switch cfg := any(pt).(type) {
+	case *Config:
+		ports = cfg.Ports
+	case *Scan:
+		ports = cfg.Ports
+	}
+	_, err = ports.TargetPrefixes()
+	return err
 }
 
 // CueError provides more user friendly validation errors on top of

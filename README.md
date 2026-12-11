@@ -154,7 +154,7 @@ CBOM-Lens can scan three primary sources. Each has dedicated documentation:
   - See the [Quick Start](docs/quick-start.md#1-filesystem-scan) and the [Configuration guide](docs/configuration.md#3-filesystem-scans).
 - **Container images** – configure `containers.enabled` and `containers.config` to scan images via Docker/Podman.
   - See the [Quick Start](docs/quick-start.md#2-container-image-scan-docker--podman) and the [Configuration guide](docs/configuration.md#4-container-scans).
-- **Network ports** – configure `ports.enabled` and related fields to scan local listeners.
+- **Network ports** – enable scans of local listeners or select remote IP addresses and subnets with `ports.targets`.
   - See the [Quick Start](docs/quick-start.md#3-port-scan), the [Configuration guide](docs/configuration.md#5-port-scans), and the [Port scanner coverage](docs/port-scanner-coverage.md) reference.
 
 For broader strategies and best practices, see [Scanning use cases & best practices](docs/scanning-use-cases.md).

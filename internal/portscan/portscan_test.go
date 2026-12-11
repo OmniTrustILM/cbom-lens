@@ -73,6 +73,89 @@ func TestScanFindsDirectTLSWithoutNmap(t *testing.T) {
 	require.NotZero(t, row.CertificateCipherSuite)
 }
 
+func TestScanTargetsBoundsActiveHostsDuringCancellation(t *testing.T) {
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	endpoint := listener.Addr().(*net.TCPAddr).AddrPort()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started := make(chan struct{}, 8)
+	addresses := func(yield func(netip.Addr) bool) {
+		for range cap(started) {
+			if !yield(endpoint.Addr()) {
+				return
+			}
+		}
+	}
+	probe := testProber(func(ctx context.Context, _ netip.AddrPort, version uint16, _ []string) ([]tlsprobe.Suite, error) {
+		if version == tls.VersionTLS13 {
+			started <- struct{}{}
+			<-ctx.Done()
+		}
+		return nil, ctx.Err()
+	})
+	done := make(chan error, 1)
+	go func() {
+		var scanErr error
+		for _, err := range ScanTargets(ctx, addresses, strconv.Itoa(int(endpoint.Port())), probe) {
+			scanErr = err
+		}
+		done <- scanErr
+	}()
+	for range 2 {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("two hosts did not reach TLS probing")
+		}
+	}
+	select {
+	case <-started:
+		t.Fatal("more than two hosts started")
+	case <-time.After(100 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(time.Second):
+		t.Fatal("target scan did not stop after cancellation")
+	}
+}
+
+func TestScanTargetsRejectsInvalidPortSelectionBeforeConsumingAddresses(t *testing.T) {
+	probe := testProber(func(context.Context, netip.AddrPort, uint16, []string) ([]tlsprobe.Suite, error) {
+		return nil, nil
+	})
+	addresses := func(func(netip.Addr) bool) {
+		t.Error("addresses were consumed before port selection was validated")
+	}
+	var scanErrors []error
+	for _, err := range ScanTargets(t.Context(), addresses, "0", probe) {
+		scanErrors = append(scanErrors, err)
+	}
+	require.Len(t, scanErrors, 1)
+	require.ErrorContains(t, scanErrors[0], "invalid TCP port or range")
+}
+
+func TestScanTargetsDoesNotConsumeAddressesAfterCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	probe := testProber(func(context.Context, netip.AddrPort, uint16, []string) ([]tlsprobe.Suite, error) {
+		return nil, nil
+	})
+	addresses := func(func(netip.Addr) bool) {
+		t.Error("addresses were consumed after cancellation")
+	}
+	var scanErrors []error
+	for _, err := range ScanTargets(ctx, addresses, "443", probe) {
+		scanErrors = append(scanErrors, err)
+	}
+	require.Len(t, scanErrors, 1)
+	require.ErrorIs(t, scanErrors[0], context.Canceled)
+}
+
 func TestScanLinksDifferentLeavesByTLSVersion(t *testing.T) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)

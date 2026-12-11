@@ -2,8 +2,10 @@
 
 ## Scan scope
 
-CBOM-Lens checks TCP listeners on the enabled loopback addresses, `127.0.0.1`
-and `::1`. The built-in scanner accepts comma-separated port numbers and
+CBOM-Lens checks TCP listeners on enabled loopback addresses, `127.0.0.1`
+and `::1`, by default. Use [`ports.targets`](configuration.md#5-port-scans)
+to select IP addresses and CIDR prefixes for either backend. The built-in
+scanner accepts comma-separated port numbers and
 inclusive numeric ranges, such as `22,443,8000-8100`. An omitted range endpoint
 defaults to 1 or 65535. For example, `-1024` starts at port 1, and `1024-` ends
 at port 65535. Use `-` or omit `ports.ports` to scan the full range. The scanner

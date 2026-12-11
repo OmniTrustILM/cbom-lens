@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,7 +29,17 @@ import (
 // optionally prints the NMAP_FAKE_STDERR line to stderr, and exits with
 // NMAP_FAKE_EXIT.
 func runFakeNmap() int {
-	if argsFile := os.Getenv("NMAP_FAKE_ARGS_FILE"); argsFile != "" {
+	argsFile := os.Getenv("NMAP_FAKE_ARGS_FILE")
+	exitCode := os.Getenv("NMAP_FAKE_EXIT")
+	if slices.Contains(os.Args[1:], "-6") {
+		if path := os.Getenv("NMAP_FAKE_IPV6_ARGS_FILE"); path != "" {
+			argsFile = path
+		}
+		if code := os.Getenv("NMAP_FAKE_IPV6_EXIT"); code != "" {
+			exitCode = code
+		}
+	}
+	if argsFile != "" {
 		var sb strings.Builder
 		for _, arg := range os.Args[1:] {
 			sb.WriteString(arg)
@@ -66,8 +77,8 @@ func runFakeNmap() int {
 	}
 
 	code := 0
-	if v := os.Getenv("NMAP_FAKE_EXIT"); v != "" {
-		n, err := strconv.Atoi(v)
+	if exitCode != "" {
+		n, err := strconv.Atoi(exitCode)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "fake nmap: invalid NMAP_FAKE_EXIT:", err)
 			return 111
@@ -205,6 +216,90 @@ func TestScan_NoHostsReturnsZeroModel(t *testing.T) {
 		Scan(t.Context(), netip.MustParseAddr("127.0.0.1"))
 	require.NoError(t, err)
 	require.Equal(t, model.Nmap{}, got)
+}
+
+func TestScanTargetsBatchesFamiliesAndReadsAllHosts(t *testing.T) {
+	fixture, err := os.ReadFile("testdata/nmaprun_tls.xml")
+	require.NoError(t, err)
+	_, afterHost, found := strings.Cut(string(fixture), "<host ")
+	require.True(t, found)
+	host, _, found := strings.Cut("<host "+afterHost, "</host>")
+	require.True(t, found)
+	const addr = `<address addr="127.0.0.1" addrtype="ipv4"/>`
+	require.Contains(t, host, addr)
+	var xml strings.Builder
+	xml.WriteString("<nmaprun>")
+	for _, replacement := range []string{
+		`<address addr="02:00:00:00:00:01" addrtype="mac"/><address addr="192.0.2.1" addrtype="ipv4"/>`,
+		`<address addr="192.0.2.4" addrtype="ipv4"/>`,
+		`<address addr="2001:db8::1" addrtype="ipv6"/>`,
+		`<address addr="02:00:00:00:00:02" addrtype="mac"/>`,
+		`<address addr="192.0.2.250" addrtype="ipv4"/>`,
+	} {
+		xml.WriteString(strings.Replace(host, addr, replacement, 1))
+		xml.WriteString("</host>")
+	}
+	xml.WriteString("</nmaprun>")
+	fixturePath := filepath.Join(t.TempDir(), "hosts.xml")
+	require.NoError(t, os.WriteFile(fixturePath, []byte(xml.String()), 0o600))
+	bin, argsPath := fakeNmap(t, fixturePath, "", 0)
+	ipv6ArgsPath := filepath.Join(t.TempDir(), "ipv6-args.txt")
+	t.Setenv("NMAP_FAKE_IPV6_ARGS_FILE", ipv6ArgsPath)
+	scanner := New().WithNmapBinary(bin).WithPorts("22,443")
+	var addresses, certLocations []string
+	for inventory, err := range scanner.ScanTargets(t.Context(), scanTargetPrefixes()) {
+		require.NoError(t, err)
+		require.True(t, inventory.ExplicitTarget)
+		require.Len(t, inventory.Ports, 1)
+		require.Len(t, inventory.Ports[0].TLSCerts, 1)
+		addresses = append(addresses, inventory.Address)
+		certLocations = append(certLocations, inventory.Ports[0].TLSCerts[0].Location)
+	}
+	require.Equal(t, []string{"192.0.2.1", "192.0.2.4", "2001:db8::1"}, addresses)
+	require.Equal(t, []string{"192.0.2.1:443", "192.0.2.4:443", "[2001:db8::1]:443"}, certLocations)
+	flags := []string{"-T4", "-sV", "--script=ssl-enum-ciphers,ssl-cert,ssh-hostkey", "-Pn", "-n"}
+	require.Equal(t, append(slices.Clone(flags), "192.0.2.0/30", "192.0.2.4", "-p", "22,443", "-oX", "-"),
+		recordedArgs(t, argsPath))
+	require.Equal(t, append(flags, "-6", "2001:db8::1", "-p", "22,443", "-oX", "-"), recordedArgs(t, ipv6ArgsPath))
+}
+
+func TestScanTargetsContinuesAfterFamilyError(t *testing.T) {
+	bin, _ := fakeNmap(t, "testdata/nmaprun_empty.xml", "", 23)
+	t.Setenv("NMAP_FAKE_IPV6_EXIT", "0")
+	ipv6ArgsPath := filepath.Join(t.TempDir(), "ipv6-args.txt")
+	t.Setenv("NMAP_FAKE_IPV6_ARGS_FILE", ipv6ArgsPath)
+	var errors []error
+	for inventory, err := range New().WithNmapBinary(bin).ScanTargets(t.Context(), scanTargetPrefixes()) {
+		require.Equal(t, model.Nmap{}, inventory)
+		errors = append(errors, err)
+	}
+	require.Len(t, errors, 1)
+	require.ErrorContains(t, errors[0], "IPv4 targets")
+	require.Contains(t, recordedArgs(t, ipv6ArgsPath), "-6")
+}
+
+func TestScanTargetsStopsOnCancellation(t *testing.T) {
+	bin, _ := fakeNmap(t, "testdata/nmaprun_empty.xml", "", 0)
+	t.Setenv("NMAP_FAKE_SLEEP_MS", "10000")
+	ipv6ArgsPath := filepath.Join(t.TempDir(), "ipv6-args.txt")
+	t.Setenv("NMAP_FAKE_IPV6_ARGS_FILE", ipv6ArgsPath)
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	var errors []error
+	for _, err := range New().WithNmapBinary(bin).ScanTargets(ctx, scanTargetPrefixes()) {
+		errors = append(errors, err)
+	}
+	require.Len(t, errors, 1)
+	require.ErrorIs(t, errors[0], nmapv4.ErrScanTimeout)
+	require.NoFileExists(t, ipv6ArgsPath)
+}
+
+func scanTargetPrefixes() []netip.Prefix {
+	return []netip.Prefix{
+		netip.MustParsePrefix("192.0.2.0/30"),
+		netip.MustParsePrefix("2001:db8::1/128"),
+		netip.MustParsePrefix("192.0.2.4/32"),
+	}
 }
 
 func TestScan_WarningsLoggedOnlyForNonEmptyRuns(t *testing.T) {

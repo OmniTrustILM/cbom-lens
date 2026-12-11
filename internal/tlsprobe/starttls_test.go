@@ -13,9 +13,11 @@ import (
 const startTLSSummary = "CONNECTION ESTABLISHED\nProtocol version: TLSv1.3\nCiphersuite: TLS_AES_128_GCM_SHA256\n"
 
 func TestScanSTARTTLSReportsOnlyTheOfferedCipher(t *testing.T) {
+	const endpoint = "192.0.2.1:1025"
 	for _, mode := range []starttls.Protocol{starttls.SMTP, starttls.IMAP, starttls.POP3} {
 		t.Run(string(mode), func(t *testing.T) {
 			probe, err := newProber(t.Context(), testRunner(t, func(args []string) ([]byte, int, error) {
+				require.Equal(t, endpoint, argValue(args, "-connect"))
 				require.Equal(t, string(mode), argValue(args, "-starttls"))
 				if mode == starttls.SMTP {
 					require.Equal(t, "localhost", argValue(args, "-name"))
@@ -31,7 +33,7 @@ func TestScanSTARTTLSReportsOnlyTheOfferedCipher(t *testing.T) {
 					"Protocol version: TLSv1.0\nCiphersuite: unoffered\n"), 0, nil
 			}))
 			require.NoError(t, err)
-			got, err := probe.ScanSTARTTLS(t.Context(), netip.MustParseAddrPort("127.0.0.1:1025"), mode, tls.VersionTLS13, []string{aes128, aes256})
+			got, err := probe.ScanSTARTTLS(t.Context(), netip.MustParseAddrPort(endpoint), mode, tls.VersionTLS13, []string{aes128, aes256})
 			require.NoError(t, err)
 			require.Equal(t, []Suite{{Name: aes128}, {Name: aes256}}, got)
 		})

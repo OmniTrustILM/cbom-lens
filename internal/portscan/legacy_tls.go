@@ -10,6 +10,7 @@ import (
 
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
+	"github.com/OmniTrustILM/cbom-lens/internal/netendpoint"
 	"github.com/OmniTrustILM/cbom-lens/internal/tlsprobe"
 )
 
@@ -64,7 +65,7 @@ func verifiedCertificateConfig(version uint16, verified []tlsprobe.Suite) *tls.C
 
 // scanGoLegacyTLS verifies suites available to Go and absent from the bundled catalog.
 func scanGoLegacyTLS(ctx context.Context, endpoint netip.AddrPort, port *model.NmapPort) {
-	if !endpoint.Addr().Unmap().IsLoopback() {
+	if !netendpoint.Valid(endpoint) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, goLegacyTLSBudget)

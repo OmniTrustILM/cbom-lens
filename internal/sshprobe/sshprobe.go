@@ -1,4 +1,4 @@
-// Package sshprobe inventories public host keys on local SSH listeners.
+// Package sshprobe inventories public SSH host keys on TCP endpoints.
 package sshprobe
 
 import (
@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
+	"github.com/OmniTrustILM/cbom-lens/internal/netendpoint"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -48,10 +49,10 @@ var (
 // Scan verifies SSH version 2 host keys and inventories advertised SSH version
 // 1 RSA keys. A later error preserves earlier evidence.
 func Scan(ctx context.Context, endpoint netip.AddrPort) ([]model.SSHHostKey, error) {
-	address := endpoint.Addr().Unmap()
-	if !address.IsLoopback() || endpoint.Port() == 0 {
-		return nil, errors.New("SSH probe requires a loopback address and port")
+	if !netendpoint.Valid(endpoint) {
+		return nil, errors.New("SSH probe requires a unicast address and nonzero port")
 	}
+	address := endpoint.Addr().Unmap()
 	ctx, cancel := context.WithTimeout(ctx, scanTimeout)
 	defer cancel()
 	target := netip.AddrPortFrom(address, endpoint.Port()).String()

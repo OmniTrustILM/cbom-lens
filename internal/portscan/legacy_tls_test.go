@@ -131,6 +131,59 @@ func TestGoLegacyTLSHonorsShorterCallerDeadline(t *testing.T) {
 	require.Empty(t, port.Ciphers)
 }
 
+func TestScanTargetsFindsGoLegacyTLSSuiteOnNonLoopbackListener(t *testing.T) {
+	listener := nonLoopbackIPv4Listener(t)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	require.NoError(t, server.Listener.Close())
+	server.Listener = listener
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	server.TLS = &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		MaxVersion:   tls.VersionTLS12,
+		CipherSuites: []uint16{tls.TLS_RSA_WITH_3DES_EDE_CBC_SHA},
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	endpoint := listener.Addr().(*net.TCPAddr).AddrPort()
+	probe := testProber(func(context.Context, netip.AddrPort, uint16, []string) ([]tlsprobe.Suite, error) {
+		return nil, nil
+	})
+	var inventories []model.Nmap
+	addresses := slices.Values([]netip.Addr{endpoint.Addr()})
+	for inventory, err := range ScanTargets(t.Context(), addresses, strconv.Itoa(int(endpoint.Port())), probe) {
+		require.NoError(t, err)
+		inventories = append(inventories, inventory)
+	}
+	require.Len(t, inventories, 1)
+	require.Equal(t, endpoint.Addr().String(), inventories[0].Address)
+	require.Len(t, inventories[0].Ports, 1)
+	port := inventories[0].Ports[0]
+	require.Equal(t, int(endpoint.Port()), port.PortNumber)
+	require.True(t, port.DirectTLS)
+	require.Len(t, port.Ciphers, 1)
+	require.Equal(t, "TLS_RSA_WITH_3DES_EDE_CBC_SHA", port.Ciphers[0].Ciphers[0].Name)
+	require.NotNil(t, port.Ciphers[0].Certificate)
+	require.Equal(t, endpoint.String(), port.Ciphers[0].Certificate.Location)
+}
+
+func nonLoopbackIPv4Listener(t *testing.T) net.Listener {
+	t.Helper()
+	addrs, err := net.InterfaceAddrs()
+	require.NoError(t, err)
+	for _, candidate := range addrs {
+		addr, ok := candidate.(*net.IPNet)
+		if !ok || addr.IP.To4() == nil || !addr.IP.IsGlobalUnicast() {
+			continue
+		}
+		listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: addr.IP})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = listener.Close() })
+		return listener
+	}
+	t.Skip("no non-loopback IPv4 address is available for a local listener")
+	return nil
+}
+
 func scanLegacyTLSTestPort(t *testing.T, server *httptest.Server, probe prober) model.SSLEnumCiphers {
 	t.Helper()
 	endpoint := server.Listener.Addr().(*net.TCPAddr).AddrPort()

@@ -166,10 +166,12 @@ func TestScanCancelsAnInProgressHandshake(t *testing.T) {
 	}
 }
 
-func TestScanRequiresLoopbackEndpoint(t *testing.T) {
-	keys, err := Scan(t.Context(), netip.MustParseAddrPort("192.0.2.1:22"))
-	require.Error(t, err)
-	require.Empty(t, keys)
+func TestScanRequiresConcreteEndpoint(t *testing.T) {
+	for _, endpoint := range []string{"0.0.0.0:22", "[ff02::1]:22", "127.0.0.1:0"} {
+		keys, err := Scan(t.Context(), netip.MustParseAddrPort(endpoint))
+		require.ErrorContains(t, err, "requires a unicast address and nonzero port")
+		require.Empty(t, keys)
+	}
 }
 
 type invalidSigner struct {
