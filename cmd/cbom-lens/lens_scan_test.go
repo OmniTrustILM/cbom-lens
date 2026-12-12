@@ -28,7 +28,6 @@ import (
 )
 
 func TestLensDo_ZIPMetaINFCertificate(t *testing.T) {
-	t.Parallel()
 	cert, err := cdxtest.GenSelfSignedCert()
 	require.NoError(t, err)
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Der})
@@ -99,7 +98,6 @@ func requireZIPCertificateOccurrences(t *testing.T, occurrences []cdx.EvidenceOc
 }
 
 func TestLensDo_KeepsKeystoreEntryAliases(t *testing.T) {
-	t.Parallel()
 	cert, err := cdxtest.GenSelfSignedCert()
 	require.NoError(t, err)
 	store := keystore.New()
