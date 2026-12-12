@@ -116,13 +116,13 @@ If your detector introduces new kinds of cryptographic assets or properties:
 - Ensure CBOM components follow CycloneDX 1.6 conventions.
 - Add properties or `cryptoProperties` fields where needed to describe new asset types.
 
-For examples, see how algorithms and PQC assets are modelled and described in `cbom-format.md`.
+For examples, see how algorithms and PQC assets are modelled and described in the [CBOM output format guide](site/cbom-format.md).
 
 ---
 
 ## 6. Next steps
 
 - Explore existing detectors in `internal/scanner/` for concrete examples.
-- Adjust configuration or schema if your detector requires new config fields (see the CUE schema [config.cue](../internal/model/config.cue) and the [Configuration reference](config.md)).
+- Adjust configuration or schema if your detector requires new config fields (see the CUE schema [config.cue](../internal/model/config.cue) and the [Configuration reference](site/configuration.md)).
 - Add or update documentation when new detector types or capabilities are introduced.
-- For how algorithms and PQC assets are modelled in CBOMs, see [CBOM output format](cbom-format.md).
+- For how algorithms and PQC assets are modelled in CBOMs, see [CBOM output format](site/cbom-format.md).

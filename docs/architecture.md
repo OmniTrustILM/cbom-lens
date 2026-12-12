@@ -156,4 +156,4 @@ See `extending-detectors.md` for how to add and register new detectors.
 
 - To modify or extend detectors: see [Extending detectors](extending-detectors.md).
 - To run and extend tests: see [Testing & CI](testing-ci.md).
-- To adjust configuration schema: see the CUE schema [config.cue](../internal/model/config.cue) and the [Configuration reference](config.md).
+- To adjust configuration schema: see the CUE schema [config.cue](../internal/model/config.cue) and the [Configuration reference](site/configuration.md).

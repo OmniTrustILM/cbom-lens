@@ -218,7 +218,7 @@ enough to guess offline, not merely to confirm. The document carries a digest
 and never the key, and it discloses nothing to anyone who does not already hold
 the key.
 But the derivation is reproducible, and the UUIDv5 rewrite described in
-[CBOM output format](cbom-format.md) hides the digest without breaking it, so
+[CBOM output format](site/cbom-format.md#asset-references-and-evidence) hides the digest without breaking it, so
 someone holding a candidate key can confirm from the document that it was
 scanned and read `evidence.occurrences` for where. Content addressing is what
 buys the other side: the same key found at two paths dedupes to one asset, where
