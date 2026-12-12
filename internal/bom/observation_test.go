@@ -433,6 +433,71 @@ func TestBuilderSanitizesTypedListenerURIs(t *testing.T) {
 	}
 }
 
+func TestBuilderSanitizesLegacyOccurrenceAndFallbackURIs(t *testing.T) {
+	const artifact = "https://example.invalid/keys/client.pem"
+	const rawArtifact = "https://fixture-user:fixture-password@example.invalid/keys/client.pem?token=fixture-query#fixture-fragment"
+	const malformed = "https://fixture-user:fixture-password@[bad?token=fixture-query#fixture-fragment"
+	const localURI = "file:///C:/Data/client.pem"
+	const driveRelative = `C:keys\client.pem`
+	const relative = "etc/keys?current#fragment.pem"
+
+	detections := []model.Detection{
+		{
+			Components: []cdx.Component{{
+				BOMRef: "mixed", Name: "mixed", Type: cdx.ComponentTypeFile,
+				Evidence: &cdx.Evidence{Occurrences: &[]cdx.EvidenceOccurrence{
+					{Location: rawArtifact, Line: new(2), Offset: new(0), Symbol: "certificate"},
+					{Location: malformed, Line: new(7)},
+					{Location: localURI + "?fixture-query#fixture-fragment", Line: new(3)},
+					{Location: driveRelative, Offset: new(3)},
+					{Location: relative, Line: new(8)},
+				}},
+			}},
+			Observations: []model.Observation{{Location: "typed.pem", Line: new(1)}},
+		},
+		{
+			Location:   rawArtifact,
+			Components: []cdx.Component{{BOMRef: "fallback", Name: "fallback", Type: cdx.ComponentTypeFile}},
+		},
+		{
+			Location:   malformed,
+			Components: []cdx.Component{{BOMRef: "discarded", Name: "discarded", Type: cdx.ComponentTypeFile}},
+		},
+	}
+	want := map[string][]cdx.EvidenceOccurrence{
+		"mixed": {
+			{Location: artifact, Line: new(2), Offset: new(0), Symbol: "certificate"},
+			{Location: localURI, Line: new(3)},
+			{Location: driveRelative, Offset: new(3)},
+			{Location: relative, Line: new(8)},
+			{Location: "typed.pem", Line: new(1)},
+		},
+		"fallback": {{Location: artifact}},
+	}
+	for _, version := range []string{"1.6", "1.7"} {
+		t.Run(version, func(t *testing.T) {
+			builder, err := NewBuilder(model.CBOM{Version: version})
+			require.NoError(t, err)
+			builder.AppendDetections(t.Context(), detections...)
+			raw := encodedObservationBOM(t, builder)
+			for _, secret := range []string{"fixture-user", "fixture-password", "fixture-query", "fixture-fragment"} {
+				require.NotContains(t, string(raw), secret)
+			}
+			var document cdx.BOM
+			require.NoError(t, json.Unmarshal(raw, &document))
+			require.Len(t, *document.Components, len(detections))
+			for _, component := range *document.Components {
+				expected := want[component.Name]
+				if expected == nil {
+					require.Nil(t, component.Evidence)
+					continue
+				}
+				require.ElementsMatch(t, expected, *component.Evidence.Occurrences)
+			}
+		})
+	}
+}
+
 func assertSanitizedListener(t *testing.T, raw []byte, endpoint, location, fallback string) {
 	t.Helper()
 	var document cdx.BOM

@@ -34,12 +34,9 @@ type componentEvidence struct {
 
 func newDetectionEvidence(detection model.Detection) detectionEvidence {
 	evidence := detectionEvidence{
-		location:     detection.Location,
+		location:     publicationLocation(detection.Location),
 		observations: make(map[string][]model.Observation),
 		components:   make(map[string]componentEvidence),
-	}
-	if len(detection.Observations) != 0 {
-		evidence.location = publicationLocation(evidence.location)
 	}
 	for _, observation := range detection.Observations {
 		evidence.observations[observation.AssetRef] = append(evidence.observations[observation.AssetRef], observation)
@@ -151,13 +148,14 @@ func legacyOccurrences(evidence *cdx.Evidence) []cdx.EvidenceOccurrence {
 	}
 	var observed []cdx.EvidenceOccurrence
 	for _, occurrence := range *occurrences {
-		if occurrence.Location == "" {
+		location := publicationLocation(occurrence.Location)
+		if location == "" {
 			continue
 		}
 		// Copy the collector's structured position. The legacy context
 		// field may contain arbitrary text such as source snippets.
 		observed = append(observed, cdx.EvidenceOccurrence{
-			Location: occurrence.Location,
+			Location: location,
 			Line:     copyPosition(occurrence.Line),
 			Offset:   copyPosition(occurrence.Offset),
 			Symbol:   occurrence.Symbol,
@@ -190,19 +188,20 @@ func publicationLocation(location string) string {
 	if !uri || strings.ContainsAny(scheme, "/\\?#") {
 		return location
 	}
-	return publicationURI(location, scheme == "filesystem")
+	localFile := strings.EqualFold(scheme, "filesystem") || strings.EqualFold(scheme, "file")
+	return publicationURI(location, localFile)
 }
 
 func publicationListenerURI(value string) string {
 	return publicationURI(value, false)
 }
 
-func publicationURI(value string, filesystem bool) string {
+func publicationURI(value string, localFile bool) string {
 	endpoint, err := url.Parse(value)
 	if err != nil || endpoint.Scheme == "" {
 		return ""
 	}
-	localPath := (endpoint.Scheme == "unix" || filesystem) && strings.HasPrefix(endpoint.Path, "/")
+	localPath := (endpoint.Scheme == "unix" || localFile) && strings.HasPrefix(endpoint.Path, "/")
 	if endpoint.Hostname() == "" && !localPath {
 		return ""
 	}
