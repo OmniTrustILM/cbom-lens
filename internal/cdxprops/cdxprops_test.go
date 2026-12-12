@@ -136,6 +136,5 @@ func TestConverter_WithImplementationPlatform(t *testing.T) {
 	c := cdxprops.NewConverter().WithImplementationPlatform(cdx.ImplementationPlatformARMv8A)
 	require.Equal(t, cdx.ImplementationPlatformARMv8A, c.ImplementationPlatform())
 
-	// Without the override the platform still derives from runtime.GOARCH.
-	require.NotEmpty(t, cdxprops.NewConverter().ImplementationPlatform())
+	require.Empty(t, cdxprops.NewConverter().ImplementationPlatform())
 }

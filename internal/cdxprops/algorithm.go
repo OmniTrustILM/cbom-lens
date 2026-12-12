@@ -786,7 +786,6 @@ func (i algorithmInfo) componentWOBomRef(withIlm bool) cdx.Component {
 	sortedFunctions := sortedCryptoFunctions(i.cryptoFunctions)
 
 	algoProps := &cdx.CryptoAlgorithmProperties{
-		ExecutionEnvironment:     cdx.CryptoExecutionEnvironmentSoftwarePlainRAM,
 		ClassicalSecurityLevel:   i.classicalSecurityLevel,
 		NistQuantumSecurityLevel: nqsl,
 	}

@@ -227,12 +227,9 @@ func (c Converter) getAlgorithmProperties(sigAlg x509.SignatureAlgorithm, oidFal
 		}
 	}
 
-	execEnv := cdx.CryptoExecutionEnvironmentSoftwarePlainRAM
-
 	cryptoProps := cdx.CryptoAlgorithmProperties{
 		Primitive:                primitive,
 		ParameterSetIdentifier:   paramSetID,
-		ExecutionEnvironment:     execEnv,
 		CryptoFunctions:          &cryptoFunctions,
 		ImplementationPlatform:   c.ImplementationPlatform(),
 		Padding:                  padding,
