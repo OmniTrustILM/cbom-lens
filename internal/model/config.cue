@@ -37,6 +37,7 @@ cbom?: #CBOM
 #Filesystem: {
   enabled?: *false | bool
   paths?: [...string]
+  tls_config?: *false | bool
 }
 
 // List of container daemon configurations to inspect (Docker/Podman).

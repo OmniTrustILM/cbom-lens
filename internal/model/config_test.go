@@ -390,6 +390,41 @@ func TestLoadScanConfig_DiscoveryJobVersion(t *testing.T) {
 	}
 }
 
+func TestLoadScanConfig_TLSConfig(t *testing.T) {
+	tests := []struct {
+		name    string
+		setting string
+		want    bool
+	}{
+		{name: "omitted"},
+		{name: "false", setting: "  tls_config: false\n"},
+		{name: "true", setting: "  tls_config: true\n", want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "scan.yaml")
+			input := "version: 0\nfilesystem:\n  enabled: true\n  paths: [relative]\n" + tt.setting
+			require.NoError(t, os.WriteFile(configPath, []byte(input), 0o600))
+
+			direct, err := model.LoadScanConfigFromPath(configPath)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, direct.Filesystem.TLSConfig)
+			require.Equal(t, []string{filepath.Join(filepath.Dir(configPath), "relative")}, direct.Filesystem.Paths)
+
+			supervisor, err := model.LoadConfigFromPath(configPath)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, supervisor.Filesystem.TLSConfig)
+			var stdin bytes.Buffer
+			encoder := yaml.NewEncoder(&stdin)
+			require.NoError(t, encoder.Encode(model.Scan{Filesystem: supervisor.Filesystem}))
+			require.NoError(t, encoder.Close())
+			child, err := model.LoadScanConfig(&stdin)
+			require.NoError(t, err)
+			require.Equal(t, direct.Filesystem, child.Filesystem)
+		})
+	}
+}
+
 func TestLoadScanConfig_WithFilesystem(t *testing.T) {
 	yml := `
 version: 0

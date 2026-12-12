@@ -22,6 +22,7 @@ import (
 	"github.com/OmniTrustILM/cbom-lens/internal/portscan"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/gitleaks"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/pem"
+	"github.com/OmniTrustILM/cbom-lens/internal/scanner/tlsconfig"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/x509"
 	"github.com/OmniTrustILM/cbom-lens/internal/service"
 	"github.com/OmniTrustILM/cbom-lens/internal/stats"
@@ -144,6 +145,9 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 	// filesystem scanners
 	if s.filesystems != nil {
 		scanner := service.New(4, s.counter, s.detectors)
+		if s.config.Filesystem.TLSConfig {
+			scanner.WithEntryDetector(tlsconfig.DetectEntry)
+		}
 		g.Go(func() error {
 			goScan(ctx, scanner, s.filesystems, detections)
 			return nil
@@ -279,7 +283,6 @@ func goScan(ctx context.Context, scanner *service.Scan, seq iter.Seq2[model.Entr
 			// plus cbom_lens_sources_errors. Debug here avoids reporting
 			// the same failure twice.
 			slog.DebugContext(ctx, "scan error", "error", err)
-			continue
 		}
 		for _, detection := range results {
 			detections <- detection

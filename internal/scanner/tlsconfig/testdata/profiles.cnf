@@ -1,0 +1,28 @@
+openssl_conf = settings.init
+[settings.init]
+ssl_conf = profiles.registry
+[profiles.registry]
+system_default = baseline
+application = wrong
+.include profiles-extra.cnf
+application = narrow.tls
+[baseline]
+MinProtocol = TLSv1.2
+early.MaxProtocol = TLSv1.1
+MaxProtocol = TLSv1.3
+dtls.MaxProtocol = DTLSv1.2
+CipherString = "ECDHE-RSA-AES128-GCM-SHA256"
+Ciphersuites = TLS_AES_128_GCM_SHA256:\
+TLS_CHACHA20_POLY1305_SHA256 # continuation
+Groups = x448
+.include = 'group-override.cnf'
+PrivateKey = synthetic-credential-marker
+[narrow.tls]
+maxprotocol = None
+Ciphersuites =
+[wrong]
+MinProtocol = SSLv3
+[unrelated]
+CipherString = AES128-SHA
+[separate_settings]
+Groups = ffdhe3072

@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
@@ -68,6 +70,40 @@ func TestLensDo_ZIPMetaINFCertificate(t *testing.T) {
 		{Location: "filesystem://" + filename + "!/META-INF/CERT.RSA"},
 		{Location: "filesystem://" + filename + "!/META-INF/DER.DSA"},
 	}, *certificate.Evidence.Occurrences)
+}
+
+func TestLensDo_TLSConfigDiscoveryOptIn(t *testing.T) {
+	dir := t.TempDir()
+	// This fits the general scanner's size limit but exceeds the TLS parser's limit.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "large.CNF"), bytes.Repeat([]byte{'x'}, 300<<10), 0o600))
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	tests := []struct {
+		name        string
+		setting     string
+		enabled     bool
+		wantAttempt bool
+	}{
+		{name: "omitted", enabled: true},
+		{name: "explicit false", enabled: true, setting: "  tls_config: false\n"},
+		{name: "explicit true", enabled: true, setting: "  tls_config: true\n", wantAttempt: true},
+		{name: "disabled filesystem", setting: "  tls_config: true\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := fmt.Sprintf("version: 0\nfilesystem:\n  enabled: %t\n  paths: [%q]\n%s", tt.enabled, dir, tt.setting)
+			cfg, err := model.LoadScanConfig(strings.NewReader(config))
+			require.NoError(t, err)
+			var logs bytes.Buffer
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			lens, err := NewLens(t.Context(), stats.New(t.Name()), cfg)
+			require.NoError(t, err)
+			var output bytes.Buffer
+			require.NoError(t, lens.Do(t.Context(), &output))
+			require.Equal(t, tt.wantAttempt, strings.Contains(logs.String(), "code=input-limit"))
+		})
+	}
 }
 
 // TestLensDo_BrokenContainerSourceIsReported drives a container host that

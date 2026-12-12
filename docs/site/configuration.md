@@ -71,6 +71,14 @@ The [integration guide](integration-ilm.md) shows a full discovery configuration
 | Omitted with stdin or supplied as `[]` | Process working directory. |
 | Relative path in a configuration received via stdin or supplied to a discovery job | Process working directory. |
 
+### TLS configuration files
+
+Set `filesystem.tls_config: true` together with `filesystem.enabled: true` to inventory section-based OpenSSL TLS settings. The option defaults to `false`. Lens looks for regular files with case-insensitive `.cnf` or `.conf` suffixes in the selected filesystem roots. A file qualifies when its default section's `openssl_conf` assignment leads to a section containing `ssl_conf`.
+
+Lens processes literal includes in place in the configured root, with slash-separated paths relative to that root. Include filenames can use any suffix. Absolute paths, parent traversal, and symlinks that escape the root are rejected. Cycles, missing includes, and parser limits can leave partial findings. Later assignments take precedence within the selected sections.
+
+The resulting CBOM records configured bounds, cipher suites and groups with their source positions. See [TLS configuration evidence](cbom-format.md#tls-configuration-evidence).
+
 ## Containers
 
 | Field | Type and default |

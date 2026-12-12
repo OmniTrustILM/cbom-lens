@@ -69,8 +69,9 @@ type Config struct {
 
 // Filesystem scanning settings.
 type Filesystem struct {
-	Enabled bool     `json:"enabled"`
-	Paths   []string `json:"paths,omitempty"` // nil/empty => use CWD
+	Enabled   bool     `json:"enabled"`
+	Paths     []string `json:"paths,omitempty"` // nil/empty => use CWD
+	TLSConfig bool     `json:"tls_config,omitempty" yaml:"tls_config,omitempty"`
 }
 
 type Containers struct {
