@@ -218,8 +218,8 @@ func (s *Server) discoverCertificate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := newConf.CBOM.ValidateSubject(); err != nil {
-		slog.DebugContext(ctx, "Invalid discovery subject", "error", err)
+	if err := newConf.CBOM.Validate(); err != nil {
+		slog.DebugContext(ctx, "Invalid discovery CBOM settings", "error", err)
 		toJsonErr(ctx, w, generalErrMsgResp{Message: err.Error()}, http.StatusBadRequest)
 		return
 	}

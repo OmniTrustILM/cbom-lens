@@ -32,6 +32,7 @@ const (
 
 // Detection is CycloneDX data converted from scanners
 type Detection struct {
+	Image ImageIdentity
 	// Source is the scanner or crypto type
 	// can be "PEM", "LEAKS", "DER", "NMAP", ...
 	Source string
@@ -73,12 +74,22 @@ const (
 
 // ObservationOrigin describes where the evidence came from. Scope is a portable
 // identifier for the host, filesystem root, image, registry view, or listener.
-// Member and Digest identify an entry and an artifact digest when available.
+// Source qualifies it with a host or engine identity. Member and Digest identify
+// an entry and an artifact digest when available.
 type ObservationOrigin struct {
-	Kind   OriginKind `json:"kind,omitempty"`
-	Scope  string     `json:"scope,omitempty"`
-	Member string     `json:"member,omitempty"`
-	Digest string     `json:"digest,omitempty"`
+	Kind        OriginKind    `json:"kind,omitempty"`
+	Scope       string        `json:"scope,omitempty"`
+	Source      string        `json:"source,omitempty"`
+	Member      string        `json:"member,omitempty"`
+	Digest      string        `json:"digest,omitempty"`
+	LayerDiffID string        `json:"layerDiffID,omitempty"`
+	Image       ImageIdentity `json:"-"`
+}
+
+// ImageIdentity pairs a repository with an immutable digest verified by the image source.
+type ImageIdentity struct {
+	Repository string
+	Digest     string
 }
 
 // EvidenceRole records the claim an observation supports.

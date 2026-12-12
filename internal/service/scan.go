@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -48,6 +49,7 @@ type Scan struct {
 	skipIfBigger      int64
 	detectors         []Detector
 	entryDetector     func(context.Context, model.Entry) []model.Detection
+	sourceID          string
 	counter           *stats.Stats
 	pool              sync.Pool
 	poolNewCounter    atomic.Int32
@@ -85,6 +87,12 @@ func (s *Scan) WithEntryDetector(detect func(context.Context, model.Entry) []mod
 	return s
 }
 
+// WithSourceID qualifies evidence collected from the configured namespace.
+func (s *Scan) WithSourceID(sourceID string) *Scan {
+	s.sourceID = sourceID
+	return s
+}
+
 // Do scans entries in parallel. It forwards input errors and skips entries
 // with stat errors. Byte detectors only read files within the scan size limit.
 // Entry detections can be returned with an error from content scanning.
@@ -111,7 +119,16 @@ func (s *Scan) scan(ctx context.Context, entry model.Entry) ([]model.Detection, 
 		entryDetections = s.entryDetector(ctx, entry)
 	}
 	detections, err := s.scanContents(ctx, entry, info)
-	return append(detections, entryDetections...), err
+	detections = append(detections, entryDetections...)
+	if s.sourceID != "" {
+		for i := range detections {
+			for j := range detections[i].Observations {
+				origin := &detections[i].Observations[j].Context.Origin
+				origin.Source = cmp.Or(origin.Source, s.sourceID)
+			}
+		}
+	}
+	return detections, err
 }
 
 func (s *Scan) scanContents(ctx context.Context, entry model.Entry, info fs.FileInfo) ([]model.Detection, error) {

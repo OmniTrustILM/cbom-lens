@@ -300,9 +300,20 @@ func TestServer_discoverCertificate_WithAttributes(t *testing.T) {
 	for _, tc := range []struct {
 		name, cbomConfig string
 		subject          *model.BOMSubject
+		sourceID         model.SourceID
 		wantError        string
 	}{
 		{name: "omitted subject"},
+		{
+			name:       "local source override",
+			cbomConfig: "cbom: {source_id: prod-server-a}\n",
+			sourceID:   "prod-server-a",
+		},
+		{
+			name:       "source override cannot reference environment",
+			cbomConfig: "cbom: {source_id: '${LENS_TEST_SUBJECT_NAME}'}\n",
+			wantError:  "cbom.source_id",
+		},
 		{
 			name:       "declared subject without version",
 			cbomConfig: "cbom:\n  subject: {type: library, name: discovery-library}\n",
@@ -347,7 +358,7 @@ func TestServer_discoverCertificate_WithAttributes(t *testing.T) {
 				gomock.InOrder(
 					mockSv.EXPECT().ConfigureJob(gomock.Any(), s.jobName, model.Scan{
 						Filesystem: model.Filesystem{Enabled: true},
-						CBOM:       model.CBOM{Subject: tc.subject},
+						CBOM:       model.CBOM{Subject: tc.subject, SourceID: tc.sourceID},
 					}),
 					mockSv.EXPECT().Start(s.jobName),
 				)

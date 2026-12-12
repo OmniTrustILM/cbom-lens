@@ -53,6 +53,46 @@ func TestBuilderPreservesOccurrencePositions(t *testing.T) {
 	}
 }
 
+func TestBuilderMergesDuplicateComponentEvidenceWithinDetection(t *testing.T) {
+	const file = "bundle.pem"
+	cert := certFromPEMFixture(t, "testdata/fixtures/ec-p256-cert.pem")
+	builder, err := NewBuilder(model.CBOM{Version: "1.7"})
+	require.NoError(t, err)
+	detection := cdxprops.NewConverter().CertHit(t.Context(), model.CertHit{Cert: cert, Source: "PEM"})
+	require.NotNil(t, detection)
+	index := slices.IndexFunc(detection.Components, func(component cdx.Component) bool {
+		return component.CryptoProperties.AssetType == cdx.CryptoAssetTypeCertificate
+	})
+	require.NotEqual(t, -1, index)
+	first, repeated := detection.Components[index], detection.Components[index]
+	first.Evidence = &cdx.Evidence{Occurrences: &[]cdx.EvidenceOccurrence{{Location: file, Line: new(2)}}}
+	repeated.Evidence = &cdx.Evidence{Occurrences: &[]cdx.EvidenceOccurrence{{Location: file, Line: new(3)}}}
+	detection.Location = "fallback.pem"
+	detection.Components = []cdx.Component{first, repeated}
+	detection.Observations = []model.Observation{
+		{AssetRef: first.BOMRef, Location: file, Line: new(4)},
+		{AssetRef: first.BOMRef, Location: file, Line: new(5)},
+		{Location: file, Line: new(6)},
+		{AssetRef: "unknown", Location: file, Line: new(7)},
+	}
+	builder.AppendDetections(t.Context(), *detection)
+	document := builder.BOM(t.Context())
+	require.Len(t, *document.Components, 1)
+	require.Equal(t, []cdx.EvidenceOccurrence{
+		{Location: file, Line: new(2)}, {Location: file, Line: new(3)},
+		{Location: file, Line: new(4)}, {Location: file, Line: new(5)}, {Location: file, Line: new(6)},
+	}, *(*document.Components)[0].Evidence.Occurrences)
+
+	fallback, err := NewBuilder(model.CBOM{Version: "1.7"})
+	require.NoError(t, err)
+	detection.Observations = nil
+	detection.Location = file
+	detection.Components[1].Evidence = nil
+	fallback.AppendDetections(t.Context(), *detection)
+	require.Equal(t, []cdx.EvidenceOccurrence{{Location: file}, {Location: file, Line: new(2)}},
+		*(*fallback.BOM(t.Context()).Components)[0].Evidence.Occurrences)
+}
+
 func TestBuilderSharesCertificateAcrossStoredAndListenerObservations(t *testing.T) {
 	const fingerprint = "51d8b8bddad33e1ea775b73e7461514b3b33cf215340481b919f03847bfe4994"
 	const front = "tcp://192.0.2.10:443"

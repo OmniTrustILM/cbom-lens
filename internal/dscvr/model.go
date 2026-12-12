@@ -227,7 +227,7 @@ func validateAttr(attrs []attrCodeblock) error {
 			if err != nil {
 				return fmt.Errorf("attribute uuid: %q, name: %q is not a valid yaml cbom-lens scan configuration", cpy.UUID, cpy.Name)
 			}
-			if err := m.CBOM.ValidateSubject(); err != nil {
+			if err := m.CBOM.Validate(); err != nil {
 				return err
 			}
 		case lensConfigurationInfoAttrUUID:

@@ -23,13 +23,15 @@ import (
 
 // Builder is a builder pattern for a CycloneDX BOM structure
 type Builder struct {
-	version          cdx.SpecVersion
-	validator        Validator
-	subject          *cdx.Component
-	generatorVersion string
-	components       map[string]*cdx.Component
-	services         map[string]cdx.Service
-	dependencies     map[string]*[]string
+	version           cdx.SpecVersion
+	validator         Validator
+	subject           *cdx.Component
+	inferImageSubject bool
+	images            map[model.ImageIdentity]cdx.Component
+	generatorVersion  string
+	components        map[string]*cdx.Component
+	services          map[string]cdx.Service
+	dependencies      map[string]*[]string
 	// rels are crypto relationships a converter stated outright, keyed by the
 	// whole edge so the same request seen at two paths contributes one. Held
 	// with the converter's raw refs; model() canonicalises them alongside the
@@ -77,6 +79,7 @@ func NewBuilder(config model.CBOM) (*Builder, error) {
 		version:      version,
 		validator:    validator,
 		subject:      subject,
+		images:       make(map[model.ImageIdentity]cdx.Component),
 		components:   make(map[string]*cdx.Component),
 		services:     make(map[string]cdx.Service),
 		dependencies: make(map[string]*[]string),
@@ -89,6 +92,12 @@ func NewBuilder(config model.CBOM) (*Builder, error) {
 // WithGeneratorVersion records the version of the executable producing the BOM.
 func (b *Builder) WithGeneratorVersion(version string) *Builder {
 	b.generatorVersion = version
+	return b
+}
+
+// WithImageSubject allows a sole verified image to become the document subject.
+func (b *Builder) WithImageSubject(enabled bool) *Builder {
+	b.inferImageSubject = enabled
 	return b
 }
 
@@ -152,6 +161,7 @@ func (b *Builder) AppendDetections(ctx context.Context, detections ...model.Dete
 }
 
 func (b *Builder) appendDetection(ctx context.Context, detection model.Detection) {
+	b.recordImage(detection.Image)
 	for _, dep := range detection.Dependencies {
 		if dep.Ref == "" {
 			continue
@@ -171,6 +181,7 @@ func (b *Builder) appendDetection(ctx context.Context, detection model.Detection
 		b.rels[rel] = struct{}{}
 	}
 
+	evidence := newDetectionEvidence(detection)
 	for _, compo := range detection.Components {
 		if reason, drop := missingIdentity(compo); drop {
 			// A component without a ref or a name cannot be stored: the map is
@@ -209,6 +220,7 @@ func (b *Builder) appendDetection(ctx context.Context, detection model.Detection
 				"detection.location", detection.Location)
 			continue
 		}
+		evidence.addComponent(compo)
 		stored, ok := b.components[compo.BOMRef]
 		if ok {
 			// First-wins keeps the stored component and discards the rest of
@@ -219,13 +231,12 @@ func (b *Builder) appendDetection(ctx context.Context, detection model.Detection
 			mergeCertificateFileExtension(stored, &compo)
 			mergeCertificateSourceFormat(ctx, stored, &compo)
 			b.mergeTLS16(detection.Type, stored, &compo)
-			b.mergeDetectionEvidence(stored, compo, detection)
 			continue
 		}
 		owned := cloneOnStore(compo, nil)
-		b.mergeDetectionEvidence(&owned, compo, detection)
 		b.components[owned.BOMRef] = &owned
 	}
+	b.mergeDetectionEvidence(evidence)
 }
 
 // cloneOnStore returns compo with the parts the Builder writes to detached from
@@ -454,7 +465,8 @@ func (b *Builder) model(ctx context.Context) cbom.BOMModel {
 		rels = append(rels, cbom.Relationship{From: from, To: to, Kind: rel.Kind})
 	}
 
-	assets := make([]cbom.Asset, 0, len(b.components))
+	subject := b.subject
+	assets := make([]cbom.Asset, 0, len(b.components)+len(b.images))
 	for _, compop := range b.components {
 		if compop == nil {
 			continue
@@ -464,6 +476,13 @@ func (b *Builder) model(ctx context.Context) cbom.BOMModel {
 			Ref:       cbom.AssetRef(comp.BOMRef),
 			Component: comp,
 		})
+	}
+	for _, image := range b.images {
+		if subject == nil && b.inferImageSubject && len(b.images) == 1 {
+			subject = new(image)
+			continue
+		}
+		assets = append(assets, cbom.Asset{Ref: cbom.AssetRef(image.BOMRef), Component: image})
 	}
 	slices.SortFunc(assets, func(a, b cbom.Asset) int {
 		return strings.Compare(string(a.Ref), string(b.Ref))
@@ -514,7 +533,7 @@ func (b *Builder) model(ctx context.Context) cbom.BOMModel {
 		}),
 		SerialNumber:     b.serial(),
 		Timestamp:        b.clock().Format(time.RFC3339),
-		Subject:          b.subject,
+		Subject:          subject,
 		GeneratorVersion: b.generatorVersion,
 		StatsProps:       statsProps,
 	}

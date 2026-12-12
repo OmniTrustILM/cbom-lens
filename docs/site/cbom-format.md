@@ -40,7 +40,9 @@ A subject declaration populates `metadata.component`. The two relevant fields fo
 }
 ```
 
-When a run has no subject declaration, including a mixed scan with no common declared subject, the output omits `metadata.component` and still identifies the generator.
+Lens can also identify the subject from the scan target. With only container scanning enabled, one configured engine, and one explicitly selected image, Lens sets `metadata.component` to a container when it resolves the image's repository and manifest digest. The repository becomes the name, and the digest becomes the version. An image without cryptographic findings can still be the subject. A declaration takes precedence over this inference.
+
+When Lens has neither a declaration nor a verified single subject, it omits `metadata.component` and still identifies the generator. Examples include daemon-wide image discovery, multiple explicitly selected images, and a scan of both a filesystem and a network listener. A declaration for a shared deployment establishes the scope of the report. Each occurrence still identifies the source that supplied the evidence.
 
 ```json
 {
@@ -67,12 +69,17 @@ CycloneDX provides the `location`, `line`, `offset` and `symbol` fields. Positio
 | Field | What it describes |
 | --- | --- |
 | `origin.kind`, `origin.scope` | Source and the scope needed to interpret it, such as a filesystem root, full image reference, Registry hive and view, or listener address. |
+| `origin.source` | Public identifier for the host, filesystem namespace, or container engine that supplied the evidence. Local filesystem, Registry, and loopback observations use `cbom.source_id` or the local hostname when available. Local image engines use the same namespace and an opaque socket ID. Remote engines use their hostname and port when available. An engine name can label either type. |
 | `origin.member`, `origin.digest` | A known archive member or keystore alias and an available image digest. For a keystore inside an archive, the archive member also appears in the location. |
+| `origin.layerDiffID` | Recorded OCI DiffID for the uncompressed layer that supplied the visible file or its enclosing archive, when available. `origin.digest` identifies the image. |
 | `method`, `detector`, `role` | How the evidence was found, the contributing detector, and the claim it supports. Stored inputs use `stored-artifact`. Network detections can report a `successful-probe` or `advertised-option` according to the observed behavior. |
+| `componentRef` | The `bom-ref` of the verified container associated with the occurrence. The container appears in `components`, or in `metadata.component` when it is the inferred subject. |
 | `target`, `protocol`, `serviceRef` | The observed endpoint and service, version-specific protocol evidence when available, and the `bom-ref` of the associated entry in `services`. |
 | `observedAt`, `observedUntil`, `side` | Observation time or collection interval and connection side when the collector knows them. The document timestamp records export time. |
 
 Missing fields are omitted. An exported probe records evidence from the scanner’s own interaction with a listener. A protocol or algorithm occurrence with a TLS version is scoped to that version.
+
+For example, one certificate found in a host file, two images, and a listener keeps one asset reference and four occurrences. Each verified image occurrence links to its own container component, the listener occurrence links to its service, and the file occurrence records its filesystem scope and position. Following these links shows where the certificate was found, even for an aggregate without a subject.
 
 A file occurrence can look like this.
 
@@ -81,9 +88,11 @@ A file occurrence can look like this.
   "location": "filesystem:///opt/app/cert.pem",
   "line": 1,
   "offset": 0,
-  "additionalContext": "{\"origin\":{\"kind\":\"file\",\"scope\":\"/opt/app\"},\"method\":\"file-parse\",\"detector\":\"pem\",\"role\":\"stored-artifact\"}"
+  "additionalContext": "{\"origin\":{\"kind\":\"file\",\"scope\":\"/opt/app\",\"source\":\"payments-east\"},\"method\":\"file-parse\",\"detector\":\"pem\",\"role\":\"stored-artifact\"}"
 }
 ```
+
+After decoding `additionalContext`, use `origin.source` with `location` when comparing observations across hosts or mounted filesystems. Two reports can both list `filesystem:///opt/app/cert.pem` and identify different sources, such as `payments-east` and `payments-west`. Two engines can both list the same image and file path. Their `origin.source` identifies which engine supplied each copy, and `componentRef` can point to the same image if the repository and digest match. For loopback, the source identifies which host the local address belongs to. Remote listener observations use the actual target address and port in `target.endpoint`.
 
 | Source | Location example |
 | --- | --- |

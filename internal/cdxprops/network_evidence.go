@@ -28,7 +28,11 @@ func newNetworkEvidence(inventory model.Nmap, port model.NmapPort) networkEviden
 		origin:    model.ObservationOrigin{Kind: model.OriginNetwork},
 	}
 	if address, err := netip.ParseAddr(inventory.Address); err == nil {
-		evidence.origin.Scope = address.Unmap().String()
+		address = address.Unmap()
+		evidence.origin.Scope = address.String()
+		if address.IsLoopback() {
+			evidence.origin.Source = inventory.LocalSourceID
+		}
 		if port.Protocol != "" && port.PortNumber > 0 && port.PortNumber <= 65535 {
 			uri := url.URL{Scheme: port.Protocol, Host: net.JoinHostPort(evidence.origin.Scope, strconv.Itoa(port.PortNumber))}
 			evidence.target.Endpoint = uri.String()

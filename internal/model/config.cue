@@ -30,6 +30,7 @@ cbom?: #CBOM
 #CBOM: {
   version?: ("1.6" | "1.7") | *"1.7"
   extensions?: [...string]
+  source_id?: string
   subject?: {
     type: string
     name: string

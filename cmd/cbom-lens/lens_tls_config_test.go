@@ -17,6 +17,7 @@ import (
 )
 
 const tlsConfigPrefix = "cbom-lens:tls-config:"
+const tlsConfigSourceID = "prod-server-a"
 
 type tlsConfigWirePosition struct {
 	File    string `json:"file"`
@@ -263,7 +264,7 @@ func expectedTLSConfigOccurrences(t *testing.T, root string, want tlsConfigWireW
 		target += "#" + want.key.profile
 	}
 	context := tlsConfigJSON(t, model.ObservationContext{
-		Origin: model.ObservationOrigin{Kind: model.OriginFile, Scope: filepath.ToSlash(root)},
+		Origin: model.ObservationOrigin{Kind: model.OriginFile, Scope: filepath.ToSlash(root), Source: tlsConfigSourceID},
 		Method: "file-parse", Detector: "tls-config", Role: model.EvidenceConfiguration,
 		Target: model.ObservationTarget{Ref: target},
 	})
@@ -301,7 +302,7 @@ func tlsConfigJSON(t *testing.T, value any) string {
 func scanTLSConfigYAML(t *testing.T, dir, version, setting string, enabled bool) []byte {
 	t.Helper()
 	path := filepath.Join(dir, "scan.yaml")
-	input := fmt.Sprintf("filesystem:\n  enabled: %t\n  paths: [scan]\n%scbom:\n  version: %q\n", enabled, setting, version)
+	input := fmt.Sprintf("filesystem:\n  enabled: %t\n  paths: [scan]\n%scbom:\n  version: %q\n  source_id: %q\n", enabled, setting, version, tlsConfigSourceID)
 	require.NoError(t, os.WriteFile(path, []byte(input), 0o600))
 	cfg, err := model.LoadScanConfigFromPath(path)
 	require.NoError(t, err)

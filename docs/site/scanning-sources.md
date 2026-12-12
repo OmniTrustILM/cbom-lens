@@ -26,22 +26,27 @@ Current source builds also inspect selected signature members of ZIP archives on
 
 Start a Docker daemon or Docker-compatible Podman API service, and run Lens as a user that can access its socket or endpoint. Make the images available through that engine before scanning.
 
-Scan one daemon per invocation. Lens uses the configured `host` to contact the daemon and the process-wide `DOCKER_HOST` to retrieve images. Set both to the same endpoint. For additional daemons, start a separate Lens process with the corresponding configuration and `DOCKER_HOST`.
+Each engine provides both its image listing and the files Lens scans. Give engines stable `name` values to make the sources easy to recognize in the output. Local sockets receive distinct opaque identifiers in the source evidence, and remote engines use their network authority. See [discovery provenance](cbom-format.md#discovery-provenance).
 
-For a local Unix Docker socket, set `DOCKER_HOST=unix:///var/run/docker.sock` and use the following configuration.
+This example scans two local engines.
 
 ```yaml
 containers:
   enabled: true
   config:
-    - name: local-docker
+    - name: build-docker
       type: docker
-      host: "${DOCKER_HOST}"
+      host: unix:///var/run/docker.sock
       images:
         - docker.io/library/alpine:3.22.1
+    - name: release-podman
+      type: podman
+      host: unix:///run/user/1000/podman/podman.sock
+      images:
+        - registry.example/team/app:1.0
 ```
 
-On Podman, use `type: podman` and the Docker-compatible socket for your installation, such as a rootless socket at `unix:///run/user/1000/podman/podman.sock`. Set `DOCKER_HOST` to that value too. Use exact image references that the engine recognizes. Omit `images` or use `images: []` to scan the images the daemon lists. The image scan reads the image filesystem and can find the same types of artifacts as a filesystem scan.
+For Podman, set `host` to its Docker-compatible socket for your installation. Use image references that the engine recognizes. Omit `images` or use `images: []` to scan the images the daemon lists. The scan reads the image filesystem and can find the same types of artifacts as a filesystem scan. With multiple engines, resolved image identities are listed as components and there is no inferred subject.
 
 ## TCP endpoints
 

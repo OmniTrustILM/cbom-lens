@@ -72,8 +72,19 @@ func TestStandaloneMixedCollectorProvenance(t *testing.T) {
 	firstDigest, secondDigest := first.Metadata.ManifestDigest, second.Metadata.ManifestDigest
 	require.NotEmpty(t, firstDigest)
 	require.NotEmpty(t, secondDigest)
-	imageA := scanProvenanceEntries(t, scanner, image1(ctx, counter, "fixture", firstImage, first, zipGlobs{}))
-	imageB := scanProvenanceEntries(t, scanner, image1(ctx, counter, "fixture", secondImage, second, zipGlobs{}))
+	require.Len(t, first.Layers, 1)
+	require.Len(t, second.Layers, 1)
+	firstLayer, secondLayer := first.Layers[0].Metadata.Digest, second.Layers[0].Metadata.Digest
+	require.NotEmpty(t, firstLayer)
+	require.NotEmpty(t, secondLayer)
+	firstIdentity := model.ImageIdentity{Repository: "registry.example/first/app", Digest: firstDigest}
+	secondIdentity := model.ImageIdentity{Repository: "registry.example/second/app", Digest: secondDigest}
+	firstOrigin := imageOrigin(first.Metadata, firstImage)
+	firstOrigin.Image = firstIdentity
+	secondOrigin := imageOrigin(second.Metadata, secondImage)
+	secondOrigin.Image = secondIdentity
+	imageA := scanProvenanceEntries(t, scanner, image1(ctx, counter, "fixture", first, firstOrigin, zipGlobs{}))
+	imageB := scanProvenanceEntries(t, scanner, image1(ctx, counter, "fixture", second, secondOrigin, zipGlobs{}))
 
 	observedAt := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
 	completed := observedAt.Add(time.Minute)
@@ -98,7 +109,7 @@ func TestStandaloneMixedCollectorProvenance(t *testing.T) {
 	for _, spec := range []cdx.SpecVersion{cdx.SpecVersion1_6, cdx.SpecVersion1_7} {
 		t.Run(spec.String(), func(t *testing.T) {
 			converter := cdxprops.NewConverter().WithTLSCapabilities(spec == cdx.SpecVersion1_7)
-			input := []model.Detection{file, imageA}
+			input := []model.Detection{{Image: firstIdentity}, file, imageA}
 			input = append(input, converter.Nmap(t.Context(), frontInventory)...)
 			input = append(input, converter.Nmap(t.Context(), backInventory)...)
 
@@ -126,14 +137,16 @@ func TestStandaloneMixedCollectorProvenance(t *testing.T) {
 				Method: "file-parse", Detector: "pem", Role: model.EvidenceStoredArtifact,
 			}, fileOccurrence.ObservationContext)
 			require.Empty(t, fileOccurrence.ServiceRef)
+			require.Empty(t, fileOccurrence.ComponentRef)
 
 			imageLocation := "container://fixture/" + firstImage + "/app/leaf.der"
 			imageOccurrence := details[imageLocation]
 			require.Equal(t, model.ObservationContext{
-				Origin: model.ObservationOrigin{Kind: model.OriginImage, Scope: firstImage, Digest: firstDigest},
+				Origin: model.ObservationOrigin{Kind: model.OriginImage, Scope: firstImage, Digest: firstDigest, LayerDiffID: firstLayer},
 				Method: "artifact-parse", Detector: "der", Role: model.EvidenceStoredArtifact,
 			}, imageOccurrence.ObservationContext)
 			require.Empty(t, imageOccurrence.ServiceRef)
+			requireProvenanceContainer(t, document, imageOccurrence.ComponentRef, firstIdentity)
 
 			require.NotNil(t, document.Services)
 			require.Len(t, *document.Services, 2)
@@ -148,6 +161,7 @@ func TestStandaloneMixedCollectorProvenance(t *testing.T) {
 					ObservedAt: observedAt, ObservedUntil: completed,
 				}, detail.ObservationContext)
 				require.NotEmpty(t, detail.ServiceRef)
+				require.Empty(t, detail.ComponentRef)
 				require.Contains(t, *document.Services, cdx.Service{
 					BOMRef: detail.ServiceRef, Name: "tls", Endpoints: &[]string{listener.endpoint},
 				})
@@ -157,18 +171,54 @@ func TestStandaloneMixedCollectorProvenance(t *testing.T) {
 
 			images, err := bom.NewBuilder(model.CBOM{Version: spec.String()})
 			require.NoError(t, err)
-			images.AppendDetections(t.Context(), imageA, imageB)
+			images.AppendDetections(t.Context(), model.Detection{Image: firstIdentity}, model.Detection{Image: secondIdentity}, imageA, imageB)
 			var imageDocument cdx.BOM
 			require.NoError(t, json.Unmarshal(encodeProvenanceFixture(t, images, spec), &imageDocument))
 			imageRef, details := certificateProvenance(t, imageDocument, fingerprint)
 			require.Equal(t, ref, imageRef, "certificate identity is stable across origins")
 			require.Len(t, details, 2, "same-tag images in different repositories are distinct origins")
 			require.Equal(t, firstImage, details[imageLocation].Origin.Scope)
+			require.Equal(t, imageOccurrence.ComponentRef, details[imageLocation].ComponentRef)
+			requireProvenanceContainer(t, imageDocument, details[imageLocation].ComponentRef, firstIdentity)
 			secondLocation := "container://fixture/" + secondImage + "/app/leaf.der"
 			require.Equal(t, secondImage, details[secondLocation].Origin.Scope)
 			require.Equal(t, secondDigest, details[secondLocation].Origin.Digest)
+			require.Equal(t, secondLayer, details[secondLocation].Origin.LayerDiffID)
+			require.NotEqual(t, details[imageLocation].ComponentRef, details[secondLocation].ComponentRef)
+			requireProvenanceContainer(t, imageDocument, details[secondLocation].ComponentRef, secondIdentity)
+			requireInferredSubjectProvenance(t, spec, firstIdentity, imageA, fingerprint, imageLocation, imageOccurrence.ComponentRef)
 		})
 	}
+}
+
+func requireProvenanceContainer(t *testing.T, document cdx.BOM, ref string, identity model.ImageIdentity) {
+	t.Helper()
+	require.NotEmpty(t, ref)
+	require.NotNil(t, document.Components)
+	var matches []cdx.Component
+	for _, component := range *document.Components {
+		if component.BOMRef == ref {
+			matches = append(matches, component)
+		}
+	}
+	require.Len(t, matches, 1)
+	require.Equal(t, cdx.ComponentTypeContainer, matches[0].Type)
+	require.Equal(t, identity.Repository, matches[0].Name)
+	require.Equal(t, identity.Digest, matches[0].Version)
+}
+
+func requireInferredSubjectProvenance(t *testing.T, spec cdx.SpecVersion, identity model.ImageIdentity, detection model.Detection, fingerprint, location, ref string) {
+	t.Helper()
+	builder, err := bom.NewBuilder(model.CBOM{Version: spec.String()})
+	require.NoError(t, err)
+	builder.WithImageSubject(true)
+	builder.AppendDetections(t.Context(), model.Detection{Image: identity}, detection)
+	var document cdx.BOM
+	require.NoError(t, json.Unmarshal(encodeProvenanceFixture(t, builder, spec), &document))
+	require.NotNil(t, document.Metadata.Component)
+	require.Equal(t, ref, document.Metadata.Component.BOMRef)
+	_, occurrences := certificateProvenance(t, document, fingerprint)
+	require.Equal(t, ref, occurrences[location].ComponentRef)
 }
 
 type provenanceDetector struct{}
@@ -212,7 +262,8 @@ func encodeProvenanceFixture(t *testing.T, builder *bom.Builder, spec cdx.SpecVe
 
 type occurrenceProvenance struct {
 	model.ObservationContext
-	ServiceRef string `json:"serviceRef"`
+	ServiceRef   string `json:"serviceRef"`
+	ComponentRef string `json:"componentRef"`
 }
 
 func certificateProvenance(t *testing.T, document cdx.BOM, fingerprint string) (string, map[string]occurrenceProvenance) {

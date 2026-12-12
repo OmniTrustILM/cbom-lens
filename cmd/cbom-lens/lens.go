@@ -38,12 +38,12 @@ type Lens struct {
 	config      model.Scan
 	detectors   []service.Detector
 	filesystems iter.Seq2[model.Entry, error]
-	containers  iter.Seq2[model.Entry, error]
 	nmaps       []nmap.Scanner
 	ips         []netip.Addr
 	targets     []netip.Prefix
 	converter   cdxprops.Converter
 	counter     *stats.Stats
+	sourceID    string
 }
 
 func NewLens(ctx context.Context, counter *stats.Stats, config model.Scan) (Lens, error) {
@@ -61,8 +61,6 @@ func NewLens(ctx context.Context, counter *stats.Stats, config model.Scan) (Lens
 		slog.WarnContext(ctx, "initializing filesytem scan failed", "error", err)
 		filesystems = nil
 	}
-
-	containers := containers(ctx, counter, config.Containers)
 
 	var scanners []nmap.Scanner
 	var ips []netip.Addr
@@ -112,7 +110,6 @@ func NewLens(ctx context.Context, counter *stats.Stats, config model.Scan) (Lens
 		config:      config,
 		detectors:   detectors,
 		filesystems: filesystems,
-		containers:  containers,
 		nmaps:       scanners,
 		ips:         ips,
 		targets:     targets,
@@ -123,11 +120,13 @@ func NewLens(ctx context.Context, counter *stats.Stats, config model.Scan) (Lens
 
 func (s Lens) Do(ctx context.Context, out io.Writer) error {
 	g, ctx := errgroup.WithContext(ctx)
+	s.sourceID = localSourceID(s.config.CBOM.SourceID)
 
 	b, err := bom.NewBuilder(s.config.CBOM)
 	if err != nil {
 		return fmt.Errorf("creating CBOM builder: %w", err)
 	}
+	b.WithImageSubject(s.config.CanInferImageSubject())
 	probe, cleanup := s.initPortProbe(ctx)
 	if cleanup != nil {
 		defer cleanup()
@@ -144,7 +143,7 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 	// TODO: configure a parallelism
 	// filesystem scanners
 	if s.filesystems != nil {
-		scanner := service.New(4, s.counter, s.detectors)
+		scanner := service.New(4, s.counter, s.detectors).WithSourceID(s.sourceID)
 		if s.config.Filesystem.TLSConfig {
 			scanner.WithEntryDetector(tlsconfig.DetectEntry)
 		}
@@ -155,17 +154,20 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 	}
 
 	// containers scanners
-	if s.containers != nil {
+	if s.config.Containers.Enabled {
 		scanner := service.New(2, s.counter, s.detectors)
+		containers := walk.ImagesWithObserver(ctx, s.counter, s.config.Containers.Config, s.sourceID, func(identity model.ImageIdentity) {
+			detections <- model.Detection{Image: identity}
+		})
 		g.Go(func() error {
-			goScan(ctx, scanner, s.containers, detections)
+			goScan(ctx, scanner, containers, detections)
 			return nil
 		})
 	}
 
 	// registry scanners
 	if s.config.Registry.Enabled {
-		scanner := service.New(2, s.counter, s.detectors)
+		scanner := service.New(2, s.counter, s.detectors).WithSourceID(s.sourceID)
 		registries := registry.Walk(ctx, s.counter, s.config.Registry)
 		g.Go(func() error {
 			goScan(ctx, scanner, registries, detections)
@@ -302,9 +304,21 @@ func (s Lens) portScan(ctx context.Context, scanner nmap.Scanner, ip netip.Addr,
 }
 
 func (s Lens) emitPortInventory(ctx context.Context, inventory model.Nmap, detections chan<- model.Detection) {
+	inventory.LocalSourceID = s.sourceID
 	for _, detection := range s.converter.Nmap(ctx, inventory) {
 		detections <- detection
 	}
+}
+
+func localSourceID(configured model.SourceID) string {
+	if configured == "" {
+		host, _ := os.Hostname()
+		configured = model.SourceID(host)
+	}
+	if configured.Valid() {
+		return string(configured)
+	}
+	return ""
 }
 
 func (s Lens) portInventory(ctx context.Context, scanner nmap.Scanner, ip netip.Addr, probe *tlsprobe.Prober) (model.Nmap, error) {
@@ -356,15 +370,6 @@ func filesystems(ctx context.Context, counter *stats.Stats, cfg model.Filesystem
 	}
 	ret := walk.Roots(ctx, counter, roots...)
 	return ret, nil
-}
-
-func containers(ctx context.Context, counter *stats.Stats, config model.Containers) iter.Seq2[model.Entry, error] {
-	if !config.Enabled {
-		return nil
-	}
-
-	ret := walk.Images(ctx, counter, config.Config)
-	return ret
 }
 
 func nmaps(_ context.Context, cfg model.Ports) ([]nmap.Scanner, []netip.Addr) {

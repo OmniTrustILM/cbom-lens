@@ -19,6 +19,7 @@ const (
 // Nmap is a result of nmap scan on a given host/ip address
 type Nmap struct {
 	Address        string
+	LocalSourceID  string
 	Status         string
 	Ports          []NmapPort
 	Source         string // defaults to NMAP

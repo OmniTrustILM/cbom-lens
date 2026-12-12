@@ -18,21 +18,59 @@ type observationContext struct {
 	ObservedAt    string `json:"observedAt,omitempty"`
 	ObservedUntil string `json:"observedUntil,omitempty"`
 	ServiceRef    string `json:"serviceRef,omitempty"`
+	ComponentRef  string `json:"componentRef,omitempty"`
 }
 
-func (b *Builder) mergeDetectionEvidence(stored *cdx.Component, incoming cdx.Component, detection model.Detection) {
-	location := detection.Location
+type detectionEvidence struct {
+	location     string
+	observations map[string][]model.Observation
+	components   map[string]componentEvidence
+}
+
+type componentEvidence struct {
+	legacy        []cdx.EvidenceOccurrence
+	needsLocation bool
+}
+
+func newDetectionEvidence(detection model.Detection) detectionEvidence {
+	evidence := detectionEvidence{
+		location:     detection.Location,
+		observations: make(map[string][]model.Observation),
+		components:   make(map[string]componentEvidence),
+	}
 	if len(detection.Observations) != 0 {
-		location = publicationLocation(location)
+		evidence.location = publicationLocation(evidence.location)
 	}
-	typed := b.typedOccurrences(detection.Observations, incoming.BOMRef, location)
+	for _, observation := range detection.Observations {
+		evidence.observations[observation.AssetRef] = append(evidence.observations[observation.AssetRef], observation)
+	}
+	return evidence
+}
+
+func (e *detectionEvidence) addComponent(incoming cdx.Component) {
 	observed := legacyOccurrences(incoming.Evidence)
-	if len(typed) == 0 && location != "" && !slices.ContainsFunc(observed, func(occurrence cdx.EvidenceOccurrence) bool {
-		return occurrence.Location == location
+	component := e.components[incoming.BOMRef]
+	if e.location != "" && !component.needsLocation && !slices.ContainsFunc(observed, func(occurrence cdx.EvidenceOccurrence) bool {
+		return occurrence.Location == e.location
 	}) {
-		observed = append(observed, cdx.EvidenceOccurrence{Location: location})
+		component.needsLocation = true
 	}
-	observed = append(observed, typed...)
+	component.legacy = append(component.legacy, observed...)
+	e.components[incoming.BOMRef] = component
+}
+
+func (b *Builder) mergeDetectionEvidence(evidence detectionEvidence) {
+	for ref, component := range evidence.components {
+		observed := b.appendTypedOccurrences(component.legacy, evidence.observations[""], evidence.location)
+		observed = b.appendTypedOccurrences(observed, evidence.observations[ref], evidence.location)
+		if len(observed) == len(component.legacy) && component.needsLocation {
+			observed = append(observed, cdx.EvidenceOccurrence{Location: evidence.location})
+		}
+		mergeOccurrences(b.components[ref], observed)
+	}
+}
+
+func mergeOccurrences(stored *cdx.Component, observed []cdx.EvidenceOccurrence) {
 	if len(observed) == 0 {
 		return
 	}
@@ -79,12 +117,8 @@ func legacyOccurrences(evidence *cdx.Evidence) []cdx.EvidenceOccurrence {
 	return observed
 }
 
-func (b *Builder) typedOccurrences(observations []model.Observation, componentRef, fallback string) []cdx.EvidenceOccurrence {
-	var observed []cdx.EvidenceOccurrence
+func (b *Builder) appendTypedOccurrences(observed []cdx.EvidenceOccurrence, observations []model.Observation, fallback string) []cdx.EvidenceOccurrence {
 	for _, observation := range observations {
-		if observation.AssetRef != "" && observation.AssetRef != componentRef {
-			continue
-		}
 		details := observation.Context
 		details.Target.Endpoint = publicationListenerURI(details.Target.Endpoint)
 		location := cmp.Or(publicationLocation(observation.Location), details.Target.Endpoint, fallback, details.Origin.Scope)
@@ -166,7 +200,8 @@ func (b *Builder) renderObservationContext(details model.ObservationContext) str
 		ObservationContext: details,
 		ObservedAt:         observationTime(details.ObservedAt),
 		ObservedUntil:      observationTime(details.ObservedUntil),
-		ServiceRef:         b.recordObservedService(details.Origin.Scope, details.Target),
+		ServiceRef:         b.recordObservedService(details.Origin.Source, details.Origin.Scope, details.Target),
+		ComponentRef:       b.images[details.Origin.Image].BOMRef,
 	})
 	if string(payload) == "{}" {
 		return ""
@@ -181,11 +216,15 @@ func observationTime(value time.Time) string {
 	return value.UTC().Format(time.RFC3339Nano)
 }
 
-func (b *Builder) recordObservedService(scope string, target model.ObservationTarget) string {
+func (b *Builder) recordObservedService(source, scope string, target model.ObservationTarget) string {
 	if target.Endpoint == "" || target.Service == "" {
 		return ""
 	}
-	identity, _ := json.Marshal([3]string{scope, target.Ref, target.Endpoint})
+	fields := []string{scope, target.Ref, target.Endpoint}
+	if source != "" {
+		fields = append(fields, source)
+	}
+	identity, _ := json.Marshal(fields)
 	ref := "service:" + uuid.NewSHA1(uuid.NameSpaceURL, identity).String()
 	service, exists := b.services[ref]
 	if !exists {

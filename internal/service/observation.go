@@ -83,9 +83,16 @@ func entryContext(details, source model.ObservationContext) model.ObservationCon
 	origin.Scope = cmp.Or(details.Origin.Scope, origin.Scope)
 	origin.Member = cmp.Or(details.Origin.Member, origin.Member)
 	origin.Digest = cmp.Or(details.Origin.Digest, origin.Digest)
+	origin.Source = cmp.Or(details.Origin.Source, origin.Source)
 	details.Origin = origin
 	details.Method = cmp.Or(details.Method, source.Method)
 	details.Detector = cmp.Or(details.Detector, source.Detector)
 	details.Role = cmp.Or(details.Role, source.Role)
+	if details.ObservedAt.IsZero() {
+		details.ObservedAt = source.ObservedAt
+	}
+	if details.ObservedUntil.IsZero() {
+		details.ObservedUntil = source.ObservedUntil
+	}
 	return details
 }

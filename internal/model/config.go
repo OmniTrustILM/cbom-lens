@@ -57,6 +57,13 @@ type Scan struct {
 	CBOM       CBOM          `json:"cbom"`
 }
 
+// CanInferImageSubject limits inference to one explicitly selected input image.
+func (s Scan) CanInferImageSubject() bool {
+	return s.CBOM.Subject == nil && s.Containers.Enabled &&
+		len(s.Containers.Config) == 1 && len(s.Containers.Config[0].Images) == 1 &&
+		!s.Filesystem.Enabled && !s.Ports.Enabled && !s.Registry.Enabled
+}
+
 // Config is a supervisor + scan related config
 type Config struct {
 	Version    int        `json:"version"` // fixed 0 for now
@@ -166,6 +173,7 @@ type CBOM struct {
 	Version    string      `json:"version" yaml:"version,omitempty" default:"1.7"`
 	Extensions []string    `json:"extensions"`
 	Subject    *BOMSubject `json:"subject,omitempty" yaml:"subject,omitempty"`
+	SourceID   SourceID    `json:"source_id,omitempty" yaml:"source_id,omitempty"`
 }
 
 // BOMSubject declares the component described by the scan.
@@ -175,8 +183,15 @@ type BOMSubject struct {
 	Version string `json:"version,omitempty" yaml:"version,omitempty"`
 }
 
-// ValidateSubject checks the declared subject for the selected CBOM version.
-func (c CBOM) ValidateSubject() error {
+// Validate checks the declared subject and public source identifier.
+func (c CBOM) Validate() error {
+	if c.SourceID != "" && !c.SourceID.Valid() {
+		return errors.New("cbom.source_id must start with an ASCII letter or digit and use at most 128 letters, digits, dots, underscores or hyphens")
+	}
+	return c.validateSubject()
+}
+
+func (c CBOM) validateSubject() error {
 	if c.Subject == nil {
 		return nil
 	}
@@ -236,8 +251,8 @@ func expandEnv[PT configPT](pt PT) {
 }
 
 func postProcessRecursive(v reflect.Value) {
-	// Subject values are published in BOM metadata and stay literal.
-	if !v.IsValid() || v.Type() == reflect.TypeFor[BOMSubject]() {
+	// Public BOM identifiers stay literal.
+	if !v.IsValid() || v.Type() == reflect.TypeFor[BOMSubject]() || v.Type() == reflect.TypeFor[SourceID]() {
 		return
 	}
 	switch v.Kind() {
@@ -477,13 +492,7 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 		cue.All(),          // all constraints
 		cue.Concrete(true), // no incomplete values
 	); err != nil {
-		for _, issue := range cueerrors.Errors(err) {
-			path := normalizePath(issue.Path())
-			if path == "cbom.subject" || strings.HasPrefix(path, "cbom.subject.") {
-				return errors.New("cbom.subject requires a string type and name, with an optional string version")
-			}
-		}
-		return CueError{cuerr: err, config: yamlValue, schema: schema}
+		return configValidationError(err, yamlValue, schema)
 	}
 
 	if err := unified.Decode(pt); err != nil {
@@ -498,7 +507,7 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 	case *Scan:
 		cbom, ports = cfg.CBOM, &cfg.Ports
 	}
-	if err := cbom.ValidateSubject(); err != nil {
+	if err := cbom.Validate(); err != nil {
 		return err
 	}
 	expandEnv(pt)
@@ -507,6 +516,18 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 	}
 	_, err = ports.TargetPrefixes()
 	return err
+}
+
+func configValidationError(err error, config, schema cue.Value) error {
+	for _, issue := range cueerrors.Errors(err) {
+		switch path := normalizePath(issue.Path()); {
+		case path == "cbom.source_id":
+			return errors.New("cbom.source_id must be a string")
+		case path == "cbom.subject" || strings.HasPrefix(path, "cbom.subject."):
+			return errors.New("cbom.subject requires a string type and name, with an optional string version")
+		}
+	}
+	return CueError{cuerr: err, config: config, schema: schema}
 }
 
 // CueError provides more user friendly validation errors on top of
