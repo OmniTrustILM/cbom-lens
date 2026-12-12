@@ -88,6 +88,15 @@ func entryContext(details, source model.ObservationContext) model.ObservationCon
 	details.Method = cmp.Or(details.Method, source.Method)
 	details.Detector = cmp.Or(details.Detector, source.Detector)
 	details.Role = cmp.Or(details.Role, source.Role)
+	// An unscoped source can describe general side and protocol context.
+	emptyTarget := model.ObservationTarget{}
+	if details.Target == emptyTarget || source.Target == emptyTarget || sameEntryTarget(details.Target, source.Target) {
+		details.Target.Ref = cmp.Or(details.Target.Ref, source.Target.Ref)
+		details.Target.Endpoint = cmp.Or(details.Target.Endpoint, source.Target.Endpoint)
+		details.Target.Service = cmp.Or(details.Target.Service, source.Target.Service)
+		details.Side = cmp.Or(details.Side, source.Side)
+		details.Protocol = cmp.Or(details.Protocol, source.Protocol)
+	}
 	if details.ObservedAt.IsZero() {
 		details.ObservedAt = source.ObservedAt
 	}
@@ -95,4 +104,13 @@ func entryContext(details, source model.ObservationContext) model.ObservationCon
 		details.ObservedUntil = source.ObservedUntil
 	}
 	return details
+}
+
+func sameEntryTarget(detector, source model.ObservationTarget) bool {
+	if detector.Ref != "" && source.Ref != "" && detector.Ref != source.Ref ||
+		detector.Endpoint != "" && source.Endpoint != "" && detector.Endpoint != source.Endpoint {
+		return false
+	}
+	return detector.Ref != "" && detector.Ref == source.Ref ||
+		detector.Endpoint != "" && detector.Endpoint == source.Endpoint
 }
