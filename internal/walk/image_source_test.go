@@ -16,6 +16,22 @@ func TestContainerSourceRetainsLabelsAndOmitsCredentials(t *testing.T) {
 	require.Empty(t, containerSource(model.ContainerConfig{Host: "invalid://unrelated.example:2376"}, "worker"))
 }
 
+func TestContainerSourceQualifiesLocalAuthorities(t *testing.T) {
+	for _, authority := range []string{"127.0.0.1:2375", "127.4.3.2:2375", "[::1]:2375", "[::ffff:127.0.0.1]:2375", "localhost:2375", "LOCALHOST.:2375", "169.254.10.20:2375"} {
+		endpoint := "tcp://" + authority
+		daemon, err := client.ParseHostURL(endpoint)
+		require.NoError(t, err)
+		require.Equal(t, authority, daemon.Host)
+		config := model.ContainerConfig{Host: endpoint}
+		require.Equal(t, "worker-a#"+authority, containerSource(config, "worker-a"))
+		require.Equal(t, "worker-b#"+authority, containerSource(config, "worker-b"))
+		require.Equal(t, authority, containerSource(config, ""))
+	}
+	for _, authority := range []string{"192.0.2.1:2375", "10.0.0.1:2375", "[2001:db8::1]:2375", "docker.example:2375"} {
+		require.Equal(t, authority, containerSource(model.ContainerConfig{Host: "tcp://" + authority}, "worker-a"))
+	}
+}
+
 func TestContainerSourceDistinguishesIPv6Zones(t *testing.T) {
 	for _, zone := range []string{"en0", "en1", "42"} {
 		endpoint := "tcp://synthetic-user:synthetic-pass@[fe80::1%25" + zone + "]:2375/path?key=synthetic-token#synthetic-fragment"

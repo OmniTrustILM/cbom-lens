@@ -54,11 +54,14 @@ func engineAuthority(endpoint *url.URL, localSourceID string) string {
 			address = address.WithZone("~" + hex.EncodeToString(digest[:12]))
 		}
 		host = address.String()
-		if address.Is6() && address.IsLinkLocalUnicast() {
+		scope := address.Unmap()
+		if scope.IsLoopback() || scope.IsLinkLocalUnicast() {
 			namespace = localSourceID
 		}
 	} else if !model.SourceID(host).Valid() {
 		return ""
+	} else if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
+		namespace = localSourceID
 	}
 	if port := endpoint.Port(); port != "" {
 		host = net.JoinHostPort(host, port)
