@@ -264,7 +264,11 @@ func (p *parser) statement(line string, at Position) {
 			p.report(UnsupportedSyntax, at)
 			return
 		}
-		if problem := p.read(path); problem != "" {
+		// Remove only dot directories so Localize can still reject parent traversal.
+		parts := strings.Split(path, "/")
+		file := parts[len(parts)-1]
+		dirs := slices.DeleteFunc(parts[:len(parts)-1], func(part string) bool { return part == "." })
+		if problem := p.read(strings.Join(append(dirs, file), "/")); problem != "" {
 			p.report(problem, at)
 		}
 	case hasDirectivePrefix(line, ".pragma"):

@@ -103,6 +103,29 @@ func TestParseSelectsOnlyReferencedProfiles(t *testing.T) {
 	}
 }
 
+func TestParseRelativeIncludeWithDotComponents(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "dir")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeInput(t, dir, "settings.cnf", "MinProtocol=TLSv1.2\n")
+	writeInput(t, root, "entry.cnf", "openssl_conf=init\n[init]\nssl_conf=profiles\n"+
+		"[profiles]\nsystem_default=profile\n[profile]\n.include ./dir/././settings.cnf\n")
+
+	got := parseResult(t, root, "entry.cnf")
+	want := Result{Profiles: []Profile{{
+		Name:      "system_default",
+		Reference: Position{"entry.cnf", "profiles", 5},
+		Configured: []Setting{{
+			MinProtocol, []string{"TLSv1.2"}, false, Position{"dir/settings.cnf", "profile", 1},
+		}},
+	}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %#v, want %#v", got, want)
+	}
+}
+
 func TestParseConfinement(t *testing.T) {
 	outer := t.TempDir()
 	root := filepath.Join(outer, "scan")
@@ -110,14 +133,17 @@ func TestParseConfinement(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeInput(t, outer, "outside.cnf", "openssl_conf=outside\n")
+	writeInput(t, root, "inside.cnf", "# existing file\n")
 	writeInput(t, root, "entry.cnf", ".include ../outside.cnf\n"+
 		".include "+filepath.ToSlash(filepath.Join(outer, "outside.cnf"))+"\n"+
-		".include $DYNAMIC_PATH\n.include folder\n")
+		".include $DYNAMIC_PATH\n.include folder\n"+
+		".include ./folder/../inside.cnf\n.include ./inside.cnf/.\n")
 	if err := os.Mkdir(filepath.Join(root, "folder"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	result := parseResult(t, root, "entry.cnf")
-	want := []IssueCode{IncludeUnavailable, IncludeUnavailable, UnsupportedSyntax, IncludeUnavailable}
+	want := []IssueCode{IncludeUnavailable, IncludeUnavailable, UnsupportedSyntax, IncludeUnavailable,
+		IncludeUnavailable, IncludeUnavailable}
 	checkIssues(t, result, want)
 
 	if err := os.Symlink("../outside.cnf", filepath.Join(root, "outside-link.cnf")); err != nil {
@@ -126,7 +152,7 @@ func TestParseConfinement(t *testing.T) {
 	if err := os.Symlink("entry.cnf", filepath.Join(root, "cycle-link.cnf")); err != nil {
 		t.Fatal(err)
 	}
-	writeInput(t, root, "entry.cnf", ".include outside-link.cnf\n.include cycle-link.cnf\n")
+	writeInput(t, root, "entry.cnf", ".include ./outside-link.cnf\n.include cycle-link.cnf\n")
 	checkIssues(t, parseResult(t, root, "entry.cnf"), []IssueCode{IncludeUnavailable, IncludeCycle})
 }
 
