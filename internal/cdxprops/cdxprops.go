@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -25,9 +24,7 @@ type Converter struct {
 	// bomRefHasher controls which algorithm will be used
 	// to generate non-algorithm BOMRef. Defaults to sha256
 	bomRefHasher func([]byte) string
-	// implementationPlatform, when non-empty, overrides the runtime.GOARCH
-	// derived value. BOMRefHash covers implementationPlatform, so tests pin it
-	// to keep refs architecture-independent.
+	// implementationPlatform records explicitly supplied target evidence.
 	implementationPlatform cdx.ImplementationPlatform
 	tlsCapabilities        bool
 }
@@ -49,9 +46,8 @@ func (c Converter) WithIlmExtensions(ilm bool) Converter {
 	return c
 }
 
-// WithImplementationPlatform overrides the runtime.GOARCH derived
-// implementation platform. Component BOMRefs are content hashes covering this
-// field, so pinning it makes refs reproducible across architectures.
+// WithImplementationPlatform sets a known target platform for signature and
+// hash algorithms. An empty platform leaves the field unset.
 func (c Converter) WithImplementationPlatform(platform cdx.ImplementationPlatform) Converter {
 	c.implementationPlatform = platform
 	return c
@@ -283,25 +279,7 @@ func (c Converter) PEMBundle(ctx context.Context, bundle model.PEMBundle) *model
 }
 
 func (c Converter) ImplementationPlatform() cdx.ImplementationPlatform {
-	if c.implementationPlatform != "" {
-		return c.implementationPlatform
-	}
-	switch runtime.GOARCH {
-	case "amd64":
-		return cdx.ImplementationPlatformX86_64
-	case "386":
-		return cdx.ImplementationPlatformX86_32
-	case "arm64":
-		return cdx.ImplementationPlatformARMv8A
-	case "ppc64":
-		return cdx.ImplementationPlatformPPC64
-	case "ppc64le":
-		return cdx.ImplementationPlatformPPC64LE
-	case "s390x":
-		return cdx.ImplementationPlatformS390x
-	default:
-		return cdx.ImplementationPlatformUnknown
-	}
+	return c.implementationPlatform
 }
 
 // BOMRefHash generates a unique BOM reference for components that lack inherent

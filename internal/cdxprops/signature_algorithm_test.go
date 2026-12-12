@@ -86,9 +86,9 @@ func TestGetAlgorithmProperties_Table(t *testing.T) {
 			require.Equal(t, tt.wantParamSetID, cryptoProps.ParameterSetIdentifier)
 			// Padding is an enum; compare directly
 			require.Equal(t, tt.wantPadding, cryptoProps.Padding)
-			// Execution environment and primitive should be set
 			require.Equal(t, cdx.CryptoPrimitiveSignature, cryptoProps.Primitive)
-			require.NotNil(t, cryptoProps.ExecutionEnvironment)
+			require.Empty(t, cryptoProps.ExecutionEnvironment)
+			require.Empty(t, cryptoProps.ImplementationPlatform)
 
 			// hash
 			require.Equal(t, tt.wantHash, hash)
