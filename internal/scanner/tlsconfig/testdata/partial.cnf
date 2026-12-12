@@ -1,0 +1,18 @@
+openssl_conf = init
+[init]
+ssl_conf = profiles
+[profiles]
+system_default = profile
+missing = nowhere
+[profile]
+CipherString = DEFAULT:!AES128-SHA
+Ciphersuites = TLS_AES_128_GCM_SHA256:synthetic-unsupported-marker
+MinProtocol = ${ENV::SYNTHETIC_UNSET}
+MaxProtocol = TLSv1.3
+Groups = x25519:DEFAULT
+.include nowhere.cnf
+.include partial-cycle.cnf
+[broken
+MaxProtocol = TLSv1
+[unrelated]
+not an assignment

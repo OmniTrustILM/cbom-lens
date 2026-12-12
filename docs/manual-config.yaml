@@ -9,6 +9,7 @@ service:
 filesystem:
   enabled: true
   paths: []
+  tls_config: false # Set to true to inventory section-based OpenSSL TLS settings.
 
 containers:
   enabled: false

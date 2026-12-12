@@ -39,6 +39,25 @@ Look at `evidence.occurrences[].location` for every place a component was observ
 
 A container location includes the configured engine name, the first tag identifier or the image manifest digest when no tag is available, and the path in the image. For example, `example/app:1.0` contributes `1.0` when it is the first tag. Registry evidence uses locations such as `registry://HKLM:64/SOFTWARE/App/cert`. In newer builds, supported ZIP members use the archive path followed by `!/` and the member path.
 
+## TLS configuration evidence
+
+With [TLS configuration discovery](configuration.md#tls-configuration-files) enabled, both CycloneDX versions emit protocol components for selected profiles and present cipher directives. The component for `Ciphersuites` carries `protocolProperties.version: "1.3"`. The component for `CipherString` uses the `tls-1.2-and-earlier` scope and omits the native version field. Both carry resolved cipher names in order in `protocolProperties.cipherSuites`. An explicit empty `Ciphersuites` produces `cipherSuites: []`. An unresolved cipher directive keeps its setting record with the list omitted. An absent directive produces no setting record.
+
+The profile component carries configured protocol bounds and ordered groups. An explicit `None` bound records a reset. Configured components have their own references and describe file settings only. Live TLS observations retain separate components.
+
+The native occurrence location identifies the discovered file. Component properties under `cbom-lens:tls-config:` describe evidence from the entry and any includes.
+
+| Property suffix | Value |
+| --- | --- |
+| `evidence` | `configured`. |
+| `source` | JSON with `root` and root-relative `entry`. Profile and cipher components also include `profile` and its registry `reference`. |
+| `scope` | `tls-1.2-and-earlier` or `tls-1.3` on a cipher component. |
+| `setting` | JSON with `kind`, `status` (`resolved` or `unresolved`), and the directive's `source`. Resolved bounds and groups also include `values`. |
+| `incomplete` | `true` when profile selection or precedence is incomplete. |
+| `issue` | JSON with a parser `code` and `source` on the entry's diagnostic component. This component can appear on its own when profile selection is incomplete. |
+
+Each position has a root-relative `file`, a `section`, and a one-based `line` when available.
+
 ## Post-quantum algorithms
 
 Lens recognizes ML-DSA, SLH-DSA, ML-KEM, XMSS, XMSS-MT, and HSS-LMS in supported artifacts. For example, an ML-DSA-65 algorithm component can carry OID `2.16.840.1.101.3.4.3.18`, parameter set `65`, and NIST quantum security category `3`. With the [ILM extension](integration-ilm.md#ilm-extension), its properties can also include private and public key sizes and signature size. ML-KEM carries a ciphertext size in place of a signature size. The [PQC support reference](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/pqc-support.md) lists recognized OIDs, supported encodings, field values, and coverage limits.

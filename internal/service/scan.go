@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"iter"
 	"log/slog"
 	"sync"
@@ -46,6 +47,7 @@ type Scan struct {
 	limit             int
 	skipIfBigger      int64
 	detectors         []Detector
+	entryDetector     func(context.Context, model.Entry) []model.Detection
 	counter           *stats.Stats
 	pool              sync.Pool
 	poolNewCounter    atomic.Int32
@@ -76,11 +78,16 @@ func New(limit int, counter *stats.Stats, detectors []Detector) *Scan {
 	return s
 }
 
-// Do reads the content of the seq iterator and runs scanning on the entries
-// 1. If entry has a stat error, it's ignored
-// 2. If is bigger than 10MB, it's ignored and ErrTooBig is returned
-// 3. Otherwise the data are passed to the worker pool for running a detections
-// 4. Returns an iterator with a detections or Open/Read error or a ErrNoMatch if not match is found
+// WithEntryDetector adds source-aware analysis alongside the byte detectors.
+// The detector must be safe to run concurrently. Configure it before Do.
+func (s *Scan) WithEntryDetector(detect func(context.Context, model.Entry) []model.Detection) *Scan {
+	s.entryDetector = detect
+	return s
+}
+
+// Do scans entries in parallel. It forwards input errors and skips entries
+// with stat errors. Byte detectors only read files within the scan size limit.
+// Entry detections can be returned with an error from content scanning.
 func (s *Scan) Do(parentCtx context.Context, seq iter.Seq2[model.Entry, error]) iter.Seq2[[]model.Detection, error] {
 	return parallel.NewMap(parentCtx, s.limit, s.scan).Iter(seq)
 }
@@ -99,6 +106,15 @@ func (s *Scan) scan(ctx context.Context, entry model.Entry) ([]model.Detection, 
 		s.counter.IncErrFiles()
 		return nil, fmt.Errorf("scan Stat: %w", err)
 	}
+	var entryDetections []model.Detection
+	if s.entryDetector != nil {
+		entryDetections = s.entryDetector(ctx, entry)
+	}
+	detections, err := s.scanContents(ctx, entry, info)
+	return append(detections, entryDetections...), err
+}
+
+func (s *Scan) scanContents(ctx context.Context, entry model.Entry, info fs.FileInfo) ([]model.Detection, error) {
 	if info.Size() > s.skipIfBigger {
 		slog.DebugContext(ctx, "excluded too big", "location", entry.Location(), "size", info.Size())
 		s.counter.IncExcludedFiles()

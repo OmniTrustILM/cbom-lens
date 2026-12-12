@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
+	"github.com/OmniTrustILM/cbom-lens/internal/scanner/tlsconfig"
 	scan "github.com/OmniTrustILM/cbom-lens/internal/service"
 	"github.com/OmniTrustILM/cbom-lens/internal/stats"
 	"github.com/OmniTrustILM/cbom-lens/internal/walk"
@@ -85,6 +86,56 @@ func TestScanner_Do(t *testing.T) {
 		}
 		require.Equal(t, exp, value, key)
 	}
+}
+
+func TestScanner_Do_EntryAndByteDetections(t *testing.T) {
+	t.Parallel()
+
+	const config = "openssl_conf=init\n[init]\nssl_conf=profiles\n[profiles]\nsite=selected\n[selected]\nMinProtocol=TLSv1.2\n"
+	dir := t.TempDir()
+	filename := filepath.Join(dir, "tls.cnf")
+	require.NoError(t, os.WriteFile(filename, []byte(config), 0o600))
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, root.Close()) })
+
+	location := "filesystem://" + filename
+	expected := model.Detection{Source: "byte-detector", Location: location}
+	byteDetector := NewMockDetector(t)
+	byteDetector.On("Detect", mock.Anything, []byte(config), location).
+		Return([]model.Detection{expected}, nil).Once()
+	unreached := NewMockDetector(t)
+	counter := stats.New(t.Name())
+	scanner := scan.New(1, counter, []scan.Detector{byteDetector, unreached}).
+		WithEntryDetector(tlsconfig.DetectEntry)
+	var got []model.Detection
+	for detections, err := range scanner.Do(t.Context(), walk.Roots(t.Context(), counter, root)) {
+		require.NoError(t, err)
+		got = append(got, detections...)
+	}
+	require.Len(t, got, 2)
+	require.Equal(t, expected, got[0])
+	require.Equal(t, "TLS-CONFIG", got[1].Source)
+	require.Equal(t, location, got[1].Location)
+}
+
+func TestScanner_Do_KeepsEntryDetectionsOnContentError(t *testing.T) {
+	t.Parallel()
+
+	var released atomic.Int32
+	entry := releasingEntry{size: model.MaxScanFileSize + 1, released: &released}
+	seq := func(yield func(model.Entry, error) bool) { yield(entry, nil) }
+	expected := []model.Detection{{Source: "entry-detector", Location: entry.Location()}}
+	scanner := scan.New(1, stats.New(t.Name()), nil).
+		WithEntryDetector(func(context.Context, model.Entry) []model.Detection { return expected })
+	count := 0
+	for detections, err := range scanner.Do(t.Context(), seq) {
+		require.ErrorIs(t, err, model.ErrTooBig)
+		require.Equal(t, expected, detections)
+		count++
+	}
+	require.Equal(t, 1, count)
+	require.EqualValues(t, 1, released.Load())
 }
 
 // releasingEntry is an in-memory model.Entry that counts its releases.
