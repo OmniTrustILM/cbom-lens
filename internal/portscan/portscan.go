@@ -291,18 +291,21 @@ func verifiedCiphers(known []model.SSLCipher, verified []tlsprobe.Suite) ([]mode
 	}
 	combined := slices.Clone(known)
 	for _, suite := range verified {
+		observed := model.SSLCipher{
+			Name: suite.Name, KexInfo: suite.KexInfo,
+			TLSGroups: suite.TLSGroups, TLSSignatureSchemes: suite.TLSSignatureSchemes,
+		}
 		index := slices.IndexFunc(combined, func(c model.SSLCipher) bool {
 			return cdxprops.CanonicalCipherSuiteName(c.Name) == suite.Name
 		})
 		if index == -1 {
-			combined = append(combined, model.SSLCipher{Name: suite.Name, KexInfo: suite.KexInfo})
-			index = len(combined) - 1
+			observed.Detectors = []string{model.OpenSSLCipherDetector}
+			combined = append(combined, observed)
+			continue
 		}
-		combined[index].TLSGroups = suite.TLSGroups
-		combined[index].TLSSignatureSchemes = suite.TLSSignatureSchemes
-		if !slices.Contains(combined[index].Detectors, model.OpenSSLCipherDetector) {
-			combined[index].Detectors = append(slices.Clone(combined[index].Detectors), model.OpenSSLCipherDetector)
-		}
+		combined[index].TLSGroups = observed.TLSGroups
+		combined[index].TLSSignatureSchemes = observed.TLSSignatureSchemes
+		mergeCipherObservation(&combined[index], observed.KexInfo, model.OpenSSLCipherDetector)
 	}
 	return combined, true
 }

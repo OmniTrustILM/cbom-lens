@@ -98,6 +98,13 @@ type SSLCipher struct {
 	TLSGroups           []string
 	TLSSignatureSchemes []string
 	Detectors           []string
+	Observations        []TLSCipherObservation
+}
+
+// TLSCipherObservation retains the key exchange as reported by a specific detector.
+type TLSCipherObservation struct {
+	Detector string
+	KexInfo  string
 }
 
 // NmapScript is a raw output of nmap script, which is not

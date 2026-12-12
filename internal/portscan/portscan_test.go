@@ -260,7 +260,13 @@ func TestEnrichRetainsNmapDataAndAddsNewSuites(t *testing.T) {
 	require.Equal(t, []model.SSLEnumCiphers{
 		{Name: "TLSv1.2", Ciphers: []model.SSLCipher{legacy}},
 		{Name: "TLSv1.3", DirectProbe: true, Certificate: leaf, CertificateCipherSuite: leafSuite, Ciphers: []model.SSLCipher{
-			{Name: "TLS_AKE_WITH_AES_128_GCM_SHA256", KexInfo: "x25519", TLSGroups: []string{"X25519MLKEM768", "x25519"}, Detectors: []string{model.OpenSSLCipherDetector}},
+			{
+				Name: "TLS_AKE_WITH_AES_128_GCM_SHA256", KexInfo: "x25519", TLSGroups: []string{"X25519MLKEM768", "x25519"},
+				Detectors: []string{model.OpenSSLCipherDetector},
+				Observations: []model.TLSCipherObservation{
+					{KexInfo: "x25519"}, {Detector: model.OpenSSLCipherDetector},
+				},
+			},
 			{Name: "TLS_AES_128_CCM_SHA256", TLSGroups: []string{"x25519"}, Detectors: []string{model.OpenSSLCipherDetector}},
 		}},
 	}, result.Ports[0].Ciphers)
@@ -324,12 +330,18 @@ func TestConfiguredPortsWithOmittedRangeBounds(t *testing.T) {
 func TestVerifiedCiphersKeepsObservedKeyExchange(t *testing.T) {
 	const first = "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"
 	const second = "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"
-	known := []model.SSLCipher{{Name: first, KexInfo: "secp256r1"}}
+	known := []model.SSLCipher{{Name: first, KexInfo: "secp256r1", Detectors: []string{model.NmapCipherDetector}}}
 	verified := []tlsprobe.Suite{{Name: first, KexInfo: "x25519"}, {Name: second, KexInfo: "x25519"}}
 	merged, ok := verifiedCiphers(known, verified)
 	require.True(t, ok)
 	require.Equal(t, []model.SSLCipher{
-		{Name: first, KexInfo: "secp256r1", Detectors: []string{model.OpenSSLCipherDetector}},
+		{
+			Name: first, KexInfo: "secp256r1", Detectors: []string{model.NmapCipherDetector, model.OpenSSLCipherDetector},
+			Observations: []model.TLSCipherObservation{
+				{Detector: model.NmapCipherDetector, KexInfo: "secp256r1"},
+				{Detector: model.OpenSSLCipherDetector, KexInfo: "x25519"},
+			},
+		},
 		{Name: second, KexInfo: "x25519", Detectors: []string{model.OpenSSLCipherDetector}},
 	}, merged)
 }

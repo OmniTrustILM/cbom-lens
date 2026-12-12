@@ -201,7 +201,7 @@ func (b *Builder) renderObservationContext(details model.ObservationContext) str
 		ObservedAt:         observationTime(details.ObservedAt),
 		ObservedUntil:      observationTime(details.ObservedUntil),
 		ServiceRef:         b.recordObservedService(details.Origin.Source, details.Origin.Scope, details.Target),
-		ComponentRef:       b.images[details.Origin.Image].BOMRef,
+		ComponentRef:       b.recordImage(details.Origin.Image),
 	})
 	if string(payload) == "{}" {
 		return ""

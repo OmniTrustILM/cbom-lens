@@ -188,8 +188,7 @@ func ParseTLSInfo(input string) TLSInfo {
 }
 
 func (cv Converter) parseTLSCiphers(ctx context.Context, row model.SSLEnumCiphers, authKeyLen string) []cipherSuite {
-	observedOnly := row.LegacyProbe || row.STARTTLS != ""
-	useWireEvidence := observedOnly || row.DirectProbe
+	useWireEvidence := row.LegacyProbe || row.STARTTLS != "" || row.DirectProbe
 	ret := make([]cipherSuite, 0, len(row.Ciphers))
 	for _, c := range row.Ciphers {
 		s := cipherSuite{name: c.Name, detectors: c.Detectors}
@@ -214,7 +213,7 @@ func (cv Converter) parseTLSCiphers(ctx context.Context, row model.SSLEnumCipher
 		if useWireEvidence && len(c.Identifiers) != 0 {
 			s.identifiers = c.Identifiers
 		}
-		s.compos = cv.tlsCipherAlgorithms(suite, authKeyLen, observedOnly, row)
+		cv.addTLSCipherAlgorithms(&s, c, suite, authKeyLen, row)
 		ret = append(ret, s)
 	}
 	return ret
@@ -316,6 +315,7 @@ type cipherSuite struct {
 	identifiers         []string
 	tlsGroups           *[]string
 	tlsSignatureSchemes *[]string
+	observations        []cipherAlgorithmObservation
 }
 
 func sortedTLSNames(names []string) *[]string {
@@ -355,7 +355,7 @@ func (c Converter) tlsCipherToCompos(ctx context.Context, cipher model.SSLEnumCi
 	for _, cs := range c.parseTLSCiphers(ctx, cipher, authKeyLen) {
 		compos = append(compos, cs.compos...)
 		suites = append(suites, cs.cdx())
-		evidence.recordTLSAlgorithms(cs.compos, cipher, cs.detectors)
+		cs.recordAlgorithms(evidence, cipher)
 	}
 
 	var suitesp *[]cdx.CipherSuite

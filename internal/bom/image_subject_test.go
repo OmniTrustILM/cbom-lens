@@ -82,6 +82,57 @@ func TestImageSubjectOutput(t *testing.T) {
 	}
 }
 
+func TestImageOccurrenceBeforeResolution(t *testing.T) {
+	const scope = "registry.example/team/app:1.0"
+	identity := model.ImageIdentity{
+		Repository: "registry.example/team/app",
+		Digest:     "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}
+	finding := model.Detection{
+		Components: []cdx.Component{{BOMRef: "config", Type: cdx.ComponentTypeFile, Name: "config"}},
+		Observations: []model.Observation{{
+			Location: "container://engine/" + scope + "/config.pem",
+			Context: model.ObservationContext{Origin: model.ObservationOrigin{
+				Kind: model.OriginImage, Scope: scope, Digest: identity.Digest, Image: identity,
+			}},
+		}},
+	}
+	for _, version := range []string{"1.6", "1.7"} {
+		t.Run(version, func(t *testing.T) {
+			builder, err := NewBuilder(model.CBOM{Version: version})
+			require.NoError(t, err)
+			builder.WithImageSubject(true)
+
+			builder.AppendDetections(t.Context(), finding)
+			firstRef := requireImageOccurrenceLink(t, builder, identity)
+
+			builder.AppendDetections(t.Context(), model.Detection{Image: identity}, finding)
+			require.Equal(t, firstRef, requireImageOccurrenceLink(t, builder, identity))
+		})
+	}
+}
+
+func requireImageOccurrenceLink(t *testing.T, builder *Builder, identity model.ImageIdentity) string {
+	t.Helper()
+	var document cdx.BOM
+	require.NoError(t, json.Unmarshal(encodedObservationBOM(t, builder), &document))
+	require.NotNil(t, document.Metadata)
+	require.NotNil(t, document.Metadata.Component)
+	require.Equal(t, identity.Repository, document.Metadata.Component.Name)
+	require.Equal(t, identity.Digest, document.Metadata.Component.Version)
+	require.NotEmpty(t, document.Metadata.Component.BOMRef)
+	require.NotNil(t, document.Components)
+	require.Len(t, *document.Components, 1)
+	evidence := (*document.Components)[0].Evidence
+	require.NotNil(t, evidence)
+	require.NotNil(t, evidence.Occurrences)
+	require.Len(t, *evidence.Occurrences, 1)
+	var details observationContext
+	require.NoError(t, json.Unmarshal([]byte((*evidence.Occurrences)[0].AdditionalContext), &details))
+	require.Equal(t, document.Metadata.Component.BOMRef, details.ComponentRef)
+	return details.ComponentRef
+}
+
 func renderImageSubjectFixture(t *testing.T, config model.Scan, resolutions []model.Detection) cdx.BOM {
 	t.Helper()
 	builder, err := NewBuilder(config.CBOM)

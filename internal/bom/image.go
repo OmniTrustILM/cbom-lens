@@ -6,15 +6,19 @@ import (
 	"github.com/google/uuid"
 )
 
-func (b *Builder) recordImage(identity model.ImageIdentity) {
+func (b *Builder) recordImage(identity model.ImageIdentity) string {
 	if identity.Repository == "" || identity.Digest == "" {
-		return
+		return ""
 	}
-	ref := uuid.NewSHA1(uuid.NameSpaceURL, []byte(identity.Repository+"@"+identity.Digest))
+	if component, ok := b.images[identity]; ok {
+		return component.BOMRef
+	}
+	ref := "container:" + uuid.NewSHA1(uuid.NameSpaceURL, []byte(identity.Repository+"@"+identity.Digest)).String()
 	b.images[identity] = cdx.Component{
-		BOMRef:  "container:" + ref.String(),
+		BOMRef:  ref,
 		Type:    cdx.ComponentTypeContainer,
 		Name:    identity.Repository,
 		Version: identity.Digest,
 	}
+	return ref
 }
