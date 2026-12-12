@@ -69,7 +69,7 @@ CycloneDX provides the `location`, `line`, `offset` and `symbol` fields. Positio
 | Field | What it describes |
 | --- | --- |
 | `origin.kind`, `origin.scope` | Source and the scope needed to interpret it, such as a filesystem root, full image reference, Registry hive and view, or listener address. |
-| `origin.source` | Public identifier for the host, filesystem namespace, or container engine that supplied the evidence. Local filesystem, Registry, and loopback observations use `cbom.source_id` or the local hostname when available. Local image engines qualify an opaque socket ID with that namespace when it is known. Remote engines use their hostname and port when available. A configured engine name can label either type and can provide the source label when the namespace or authority is unavailable. |
+| `origin.source` | Public identifier for the host, filesystem namespace, or container engine that supplied the evidence. Local filesystem, Registry, and loopback observations use `cbom.source_id` or the local hostname when available. Local image engines qualify an opaque socket ID with that namespace when it is known. Remote engines use their hostname or address and port when available. An IPv6 link-local engine also carries its interface scope and the local namespace when known, for example `worker-a#[fe80::1%en0]:2375`. A configured engine name can label either type and can provide the source label when the namespace or authority is unavailable. |
 | `origin.member`, `origin.digest` | A known archive member or keystore alias and an available image digest. For a keystore inside an archive, the archive member also appears in the location. |
 | `origin.layerDiffID` | Recorded OCI DiffID for the uncompressed layer that supplied the visible file or its enclosing archive, when available. `origin.digest` identifies the image. |
 | `method`, `detector`, `role` | How the evidence was found, the contributing detector, and the claim it supports. Stored inputs use `stored-artifact`. Network detections can report a `successful-probe` or `advertised-option` according to the observed behavior. |
@@ -92,15 +92,20 @@ A file occurrence can look like this.
 }
 ```
 
-After decoding `additionalContext`, use `origin.source` with `location` when comparing observations across hosts or mounted filesystems. Two reports can both list `filesystem:///opt/app/cert.pem` and identify different sources, such as `payments-east` and `payments-west`. Two engines can both list the same image and file path. Their `origin.source` identifies which engine supplied each copy, and `componentRef` can point to the same image if the repository and digest match. For loopback, the source identifies which host the local address belongs to. Remote listener observations use the actual target address and port in `target.endpoint`.
+After decoding `additionalContext`, use `origin.source` with `location` when comparing observations across hosts or mounted filesystems. Two reports can both list `filesystem:///opt/app/cert.pem` and identify different sources, such as `payments-east` and `payments-west`. Two engines can both list the same image and file path. Their `origin.source` identifies which engine supplied each copy, and `componentRef` can point to the same image if the repository and digest match. For loopback, the source identifies which host the local address belongs to. Remote listener observations use the actual target address and port in `target.endpoint`. An address identifies the endpoint as seen from the scanned network. When comparing reports from networks with overlapping addresses, keep each report associated with its network.
 
-| Source | Location example |
-| --- | --- |
-| Filesystem | `filesystem:///opt/app/cert.pem` |
-| ZIP member | `filesystem:///opt/app/signed.jar!/META-INF/cert%20%231.RSA` |
-| Container image | `container://local-docker/registry.example/team/app:1.0/etc/app/cert.pem` |
-| Windows Registry | `registry://HKLM:64/SOFTWARE/App/cert` |
-| Network listener | `tcp://192.0.2.10:443` or `tcp://[2001:db8::10]:443` |
+| Source | Location example | What identifies the source or position |
+| --- | --- | --- |
+| Filesystem | `filesystem:///opt/app/cert.pem` | Host or filesystem namespace in `origin.source`, root in `origin.scope`, and position when known. |
+| ZIP member | `filesystem:///opt/app/signed.jar!/META-INF/cert%20%231.RSA` | Host or filesystem namespace, archive path, and the decoded member name in `origin.member`. |
+| Java keystore | `filesystem:///opt/app/trust.jks` | Host or filesystem namespace, keystore path, and certificate alias in `origin.member`. |
+| OpenSSL configuration | `filesystem:///opt/app/conf/tls.cnf` | Host or filesystem namespace, line and section, and the entry and profile in `target.ref`. |
+| Container image | `container://local-docker/registry.example/team/app:1.0/etc/app/cert.pem` | Engine in `origin.source`, immutable image digest, supplying layer DiffID when known, and `componentRef` for a verified image. |
+| Windows Registry | `registry://HKLM:64/SOFTWARE/App/cert` | Host in `origin.source`, hive and Registry view in `origin.scope`, and the Registry path. |
+| Remote TLS listener | `tcp://192.0.2.10:443` | Scanned address and port in `target.endpoint` and `serviceRef` for the listener. |
+| Remote STARTTLS listener | `tcp://[2001:db8::10]:587` | Scanned address and port, application service such as `smtp`, and the STARTTLS probe method. |
+| Loopback listener | `tcp://127.0.0.1:443` | Local host in `origin.source`, plus the address, port and `serviceRef`. |
+| Listener with unknown address | `tcp port 443` | Port-only evidence. An address or service reference requires a known endpoint. |
 
 Image locations now use the full image reference when available, including the repository and tag or digest. Update consumers that extracted a tag from that path. Filesystem, archive and Registry locations percent-encode characters that would otherwise change the meaning of the URI. Network locations use the scanned address when known, including for loopback scans.
 

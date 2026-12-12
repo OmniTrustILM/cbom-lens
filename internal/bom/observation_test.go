@@ -53,6 +53,48 @@ func TestBuilderPreservesOccurrencePositions(t *testing.T) {
 	}
 }
 
+func TestBuilderSortsIndexedOccurrencesOnRender(t *testing.T) {
+	const file = "bundle.pem"
+	const positions = 128
+	asset := cdx.Component{BOMRef: "shared", Type: cdx.ComponentTypeFile, Name: "shared bundle"}
+	position := func(line, offset *int) cdx.EvidenceOccurrence {
+		return cdx.EvidenceOccurrence{Location: file, Line: line, Offset: offset}
+	}
+	detection := func(line, offset *int) model.Detection {
+		return model.Detection{
+			Components:   []cdx.Component{asset},
+			Observations: []model.Observation{{Location: file, Line: line, Offset: offset}},
+		}
+	}
+
+	want := []cdx.EvidenceOccurrence{position(nil, nil), position(new(0), nil), position(new(0), new(0))}
+	detections := []model.Detection{detection(new(0), new(0)), detection(nil, nil)}
+	for line := 1; line < positions; line++ {
+		want = append(want, position(new(line), nil))
+	}
+	for line := positions - 1; line >= 0; line-- {
+		detections = append(detections, detection(new(line), nil))
+	}
+
+	for _, version := range []string{"1.6", "1.7"} {
+		t.Run(version, func(t *testing.T) {
+			builder, err := NewBuilder(model.CBOM{Version: version})
+			require.NoError(t, err)
+			builder.AppendDetections(t.Context(), detections...)
+			var document cdx.BOM
+			require.NoError(t, json.Unmarshal(encodedObservationBOM(t, builder), &document))
+			require.Equal(t, want, *(*document.Components)[0].Evidence.Occurrences)
+
+			rendered := builder.BOM(t.Context())
+			renderedOccurrences := *(*rendered.Components)[0].Evidence.Occurrences
+			*renderedOccurrences[2].Line = positions
+			builder.AppendDetections(t.Context(), detections...)
+			require.NoError(t, json.Unmarshal(encodedObservationBOM(t, builder), &document))
+			require.Equal(t, want, *(*document.Components)[0].Evidence.Occurrences)
+		})
+	}
+}
+
 func TestBuilderMergesDuplicateComponentEvidenceWithinDetection(t *testing.T) {
 	const file = "bundle.pem"
 	cert := certFromPEMFixture(t, "testdata/fixtures/ec-p256-cert.pem")

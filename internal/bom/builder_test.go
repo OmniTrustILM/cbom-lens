@@ -680,7 +680,7 @@ func TestBuilder_AppendDetections_FormatSurvivesEveryArrivalPermutation(t *testi
 
 			require.NotNil(t, stored.Evidence)
 			require.NotNil(t, stored.Evidence.Occurrences)
-			require.Equal(t, []cdx.EvidenceOccurrence{
+			require.ElementsMatch(t, []cdx.EvidenceOccurrence{
 				{Location: "/etc/ssl/certs/ca.pem"},
 				{Location: "/etc/ssl/store.p12"},
 				{Location: "/etc/ssl/truststore.jks"},
@@ -2919,7 +2919,7 @@ func TestBuilder_AppendDetections_CertificateSourceFormatOrderIndependent(t *tes
 			stored := storedCertificate(t, builder)
 			require.NotNil(t, stored.Evidence)
 			require.NotNil(t, stored.Evidence.Occurrences)
-			require.Equal(t, []cdx.EvidenceOccurrence{
+			require.ElementsMatch(t, []cdx.EvidenceOccurrence{
 				{Location: diskLocation},
 				{Location: wireLocation},
 			}, *stored.Evidence.Occurrences,
@@ -2983,7 +2983,7 @@ func TestBuilder_AppendDetections_CertificateSourceFormatSurvivesEveryArrivalPer
 			stored := storedCertificate(t, builder)
 			require.NotNil(t, stored.Evidence)
 			require.NotNil(t, stored.Evidence.Occurrences)
-			require.Equal(t, []cdx.EvidenceOccurrence{
+			require.ElementsMatch(t, []cdx.EvidenceOccurrence{
 				{Location: "/etc/ssl/certs/server.pem"},
 				{Location: "/etc/ssl/store.p12"},
 				{Location: "23.88.35.44:443"},

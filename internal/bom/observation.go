@@ -66,26 +66,61 @@ func (b *Builder) mergeDetectionEvidence(evidence detectionEvidence) {
 		if len(observed) == len(component.legacy) && component.needsLocation {
 			observed = append(observed, cdx.EvidenceOccurrence{Location: evidence.location})
 		}
-		mergeOccurrences(b.components[ref], observed)
+		b.mergeOccurrences(ref, observed)
 	}
 }
 
-func mergeOccurrences(stored *cdx.Component, observed []cdx.EvidenceOccurrence) {
+func (b *Builder) mergeOccurrences(ref string, observed []cdx.EvidenceOccurrence) {
 	if len(observed) == 0 {
 		return
 	}
 
+	stored := b.components[ref]
 	if stored.Evidence == nil {
 		stored.Evidence = &cdx.Evidence{}
 	}
-	if previous := componentOccurrences(stored.Evidence); previous != nil {
-		observed = append(observed, (*previous)...)
+	if stored.Evidence.Occurrences == nil {
+		stored.Evidence.Occurrences = new([]cdx.EvidenceOccurrence)
 	}
-	slices.SortFunc(observed, compareOccurrences)
-	observed = slices.CompactFunc(observed, func(a, b cdx.EvidenceOccurrence) bool {
-		return compareOccurrences(a, b) == 0
-	})
-	stored.Evidence.Occurrences = &observed
+	keys := b.occurrenceKeys[ref]
+	if keys == nil {
+		keys = make(map[occurrenceKey]struct{}, len(observed))
+		b.occurrenceKeys[ref] = keys
+	}
+	storedOccurrences := stored.Evidence.Occurrences
+	for _, occurrence := range observed {
+		key := occurrenceKey{
+			location: occurrence.Location,
+			line:     positionKey(occurrence.Line),
+			offset:   positionKey(occurrence.Offset),
+			symbol:   occurrence.Symbol,
+			context:  occurrence.AdditionalContext,
+		}
+		if _, exists := keys[key]; exists {
+			continue
+		}
+		keys[key] = struct{}{}
+		*storedOccurrences = append(*storedOccurrences, occurrence)
+	}
+}
+
+type occurrenceKey struct {
+	location     string
+	line, offset occurrencePosition
+	symbol       string
+	context      string
+}
+
+type occurrencePosition struct {
+	value   int
+	present bool
+}
+
+func positionKey(value *int) occurrencePosition {
+	if value == nil {
+		return occurrencePosition{}
+	}
+	return occurrencePosition{value: *value, present: true}
 }
 
 func componentOccurrences(evidence *cdx.Evidence) *[]cdx.EvidenceOccurrence {
@@ -93,6 +128,20 @@ func componentOccurrences(evidence *cdx.Evidence) *[]cdx.EvidenceOccurrence {
 		return nil
 	}
 	return evidence.Occurrences
+}
+
+func sortedOccurrences(evidence *cdx.Evidence) *[]cdx.EvidenceOccurrence {
+	occurrences := componentOccurrences(evidence)
+	if occurrences == nil {
+		return nil
+	}
+	snapshot := slices.Clone(*occurrences)
+	for idx := range snapshot {
+		snapshot[idx].Line = copyPosition(snapshot[idx].Line)
+		snapshot[idx].Offset = copyPosition(snapshot[idx].Offset)
+	}
+	slices.SortFunc(snapshot, compareOccurrences)
+	return &snapshot
 }
 
 func legacyOccurrences(evidence *cdx.Evidence) []cdx.EvidenceOccurrence {

@@ -30,6 +30,7 @@ type Builder struct {
 	images            map[model.ImageIdentity]cdx.Component
 	generatorVersion  string
 	components        map[string]*cdx.Component
+	occurrenceKeys    map[string]map[occurrenceKey]struct{}
 	services          map[string]cdx.Service
 	dependencies      map[string]*[]string
 	// rels are crypto relationships a converter stated outright, keyed by the
@@ -76,16 +77,17 @@ func NewBuilder(config model.CBOM) (*Builder, error) {
 	}
 
 	return &Builder{
-		version:      version,
-		validator:    validator,
-		subject:      subject,
-		images:       make(map[model.ImageIdentity]cdx.Component),
-		components:   make(map[string]*cdx.Component),
-		services:     make(map[string]cdx.Service),
-		dependencies: make(map[string]*[]string),
-		rels:         make(map[cbom.Relationship]struct{}),
-		clock:        func() time.Time { return time.Now().UTC() },
-		serial:       func() string { return "urn:uuid:" + uuid.New().String() },
+		version:        version,
+		validator:      validator,
+		subject:        subject,
+		images:         make(map[model.ImageIdentity]cdx.Component),
+		components:     make(map[string]*cdx.Component),
+		occurrenceKeys: make(map[string]map[occurrenceKey]struct{}),
+		services:       make(map[string]cdx.Service),
+		dependencies:   make(map[string]*[]string),
+		rels:           make(map[cbom.Relationship]struct{}),
+		clock:          func() time.Time { return time.Now().UTC() },
+		serial:         func() string { return "urn:uuid:" + uuid.New().String() },
 	}, nil
 }
 

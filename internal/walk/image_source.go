@@ -29,7 +29,7 @@ func containerSource(config model.ContainerConfig, localSourceID string) string 
 	case "unix", "npipe":
 		authority = engineSocketSource(endpoint, localSourceID)
 	case "tcp", "http", "https", "ssh":
-		authority = engineAuthority(endpoint)
+		authority = engineAuthority(endpoint, localSourceID)
 	}
 	if label != "" && authority != "" && label != authority {
 		return label + " @ " + authority
@@ -45,15 +45,26 @@ func engineSocketSource(endpoint *url.URL, localSourceID string) string {
 	return localSourceID + "#socket-" + hex.EncodeToString(digest[:12])
 }
 
-func engineAuthority(endpoint *url.URL) string {
+func engineAuthority(endpoint *url.URL, localSourceID string) string {
 	host := endpoint.Hostname()
+	var namespace string
 	if address, err := netip.ParseAddr(host); err == nil {
-		host = address.WithZone("").String()
+		if zone := address.Zone(); zone != "" && !model.SourceID(zone).Valid() {
+			digest := sha256.Sum256([]byte(zone))
+			address = address.WithZone("~" + hex.EncodeToString(digest[:12]))
+		}
+		host = address.String()
+		if address.Is6() && address.IsLinkLocalUnicast() {
+			namespace = localSourceID
+		}
 	} else if !model.SourceID(host).Valid() {
 		return ""
 	}
 	if port := endpoint.Port(); port != "" {
-		return net.JoinHostPort(host, port)
+		host = net.JoinHostPort(host, port)
+	}
+	if namespace != "" {
+		return namespace + "#" + host
 	}
 	return host
 }
