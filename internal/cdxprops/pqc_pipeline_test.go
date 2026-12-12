@@ -144,6 +144,40 @@ func TestPQCPipeline_CertificateImplementationEvidence(t *testing.T) {
 	}
 }
 
+func TestPQCPipeline_SharedCertificateAlgorithmDependsOnHash(t *testing.T) {
+	t.Parallel()
+
+	for _, version := range []string{"1.6", "1.7"} {
+		t.Run(version, func(t *testing.T) {
+			raw := buildPQCDocumentWithConverter(t, version, cdxprops.NewConverter(), cdxtest.SLHDSASHA2128sCertificate)
+			var document cdx.BOM
+			require.NoError(t, json.Unmarshal(raw, &document))
+			require.NotNil(t, document.Components)
+
+			var signatureRef, hashRef string
+			for _, component := range *document.Components {
+				if cp := component.CryptoProperties; cp == nil || cp.AssetType != cdx.CryptoAssetTypeAlgorithm {
+					continue
+				}
+				switch component.Name {
+				case "SLH-DSA-SHA2-128S":
+					require.Empty(t, signatureRef, "expected one shared signature and public-key algorithm")
+					signatureRef = component.BOMRef
+				case "SHA-256":
+					hashRef = component.BOMRef
+				}
+			}
+			require.NotEmpty(t, signatureRef)
+			require.NotEmpty(t, hashRef)
+
+			require.NotNil(t, document.Dependencies)
+			require.Equal(t, []cdx.Dependency{
+				{Ref: signatureRef, Dependencies: &[]string{hashRef}},
+			}, *document.Dependencies)
+		})
+	}
+}
+
 // TestPQCPipeline_ValidatesAndCarriesRegistryData is the whole point: real key
 // files in, schema-valid document out, with the standards data intact.
 func TestPQCPipeline_ValidatesAndCarriesRegistryData(t *testing.T) {
