@@ -145,7 +145,7 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 	if s.filesystems != nil {
 		scanner := service.New(4, s.counter, s.detectors).WithSourceID(s.sourceID)
 		if s.config.Filesystem.TLSConfig {
-			scanner.WithEntryDetector(tlsconfig.DetectEntry)
+			scanner.WithEntryDetector(tlsconfig.EntryDetector(s.sourceID))
 		}
 		g.Go(func() error {
 			goScan(ctx, scanner, s.filesystems, detections)

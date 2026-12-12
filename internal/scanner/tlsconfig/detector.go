@@ -21,15 +21,28 @@ type configuration struct {
 	root     string
 	entry    string
 	location string
+	sourceID string
 	result   Result
 }
 
 // DetectEntry looks for section-based TLS configuration in a filesystem entry.
 func DetectEntry(ctx context.Context, entry model.Entry) []model.Detection {
+	return detectEntry(ctx, entry, "")
+}
+
+// EntryDetector binds TLS configuration references to the local source namespace.
+func EntryDetector(sourceID string) func(context.Context, model.Entry) []model.Detection {
+	return func(ctx context.Context, entry model.Entry) []model.Detection {
+		return detectEntry(ctx, entry, sourceID)
+	}
+}
+
+func detectEntry(ctx context.Context, entry model.Entry, sourceID string) []model.Detection {
 	config, ok := discoverEntry(ctx, entry)
 	if !ok {
 		return nil
 	}
+	config.sourceID = sourceID
 	return []model.Detection{config.detection()}
 }
 
@@ -102,7 +115,7 @@ func (c configuration) detection() model.Detection {
 		source.Profile, source.Reference = profile.Name, &reference
 		component := c.component(source, "profile", "TLS configuration "+profile.Name)
 		detection.Components = append(detection.Components, component)
-		detection.Observations = append(detection.Observations, source.observation(component.BOMRef, profile.Reference))
+		detection.Observations = append(detection.Observations, c.observation(source, component.BOMRef, profile.Reference))
 
 		for _, setting := range profile.Configured {
 			record := settingRecord{Kind: setting.Kind, Status: "resolved", Source: positionRecord(setting.Source)}
@@ -120,7 +133,7 @@ func (c configuration) detection() model.Detection {
 				record.Values = setting.Values
 				*component.Properties = append(*component.Properties, recordProperty("setting", record))
 			}
-			detection.Observations = append(detection.Observations, source.observation(ref, setting.Source))
+			detection.Observations = append(detection.Observations, c.observation(source, ref, setting.Source))
 		}
 	}
 	if c.result.Incomplete {
@@ -128,14 +141,14 @@ func (c configuration) detection() model.Detection {
 		for _, issue := range c.result.Issues {
 			record := issueRecord{Code: issue.Code, Source: positionRecord(issue.Source)}
 			*diagnostics.Properties = append(*diagnostics.Properties, recordProperty("issue", record))
-			detection.Observations = append(detection.Observations, entrySource.observation(diagnostics.BOMRef, issue.Source))
+			detection.Observations = append(detection.Observations, c.observation(entrySource, diagnostics.BOMRef, issue.Source))
 		}
 		detection.Components = append(detection.Components, diagnostics)
 	}
 	return detection
 }
 
-func (s sourceRecord) observation(assetRef string, position Position) model.Observation {
+func (c configuration) observation(s sourceRecord, assetRef string, position Position) model.Observation {
 	observation := model.FilesystemObservation(s.Root, cmp.Or(position.File, s.Entry))
 	observation.AssetRef = assetRef
 	observation.Symbol = position.Section
@@ -145,6 +158,7 @@ func (s sourceRecord) observation(assetRef string, position Position) model.Obse
 	observation.Context.Method = "file-parse"
 	observation.Context.Detector = "tls-config"
 	observation.Context.Role = model.EvidenceConfiguration
+	observation.Context.Origin.Source = c.sourceID
 	observation.Context.Target.Ref = url.PathEscape(s.Entry)
 	if s.Profile != "" {
 		observation.Context.Target.Ref += "#" + url.PathEscape(s.Profile)
@@ -174,6 +188,9 @@ func (c configuration) cipherComponent(source sourceRecord, setting Setting) cdx
 func (c configuration) component(source sourceRecord, scope, name string) cdx.Component {
 	ref := "crypto/protocol/tls-config@" + url.PathEscape(source.Root) + "/" +
 		url.PathEscape(source.Entry) + "/" + url.PathEscape(source.Profile) + "/" + scope
+	if c.sourceID != "" {
+		ref += "/source/" + url.PathEscape(c.sourceID)
+	}
 	properties := []cdx.Property{
 		{Name: propertyPrefix + "evidence", Value: "configured"},
 		recordProperty("source", source),
