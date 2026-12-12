@@ -1,7 +1,6 @@
 package cdxprops_test
 
 import (
-	"os"
 	"testing"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops"
@@ -72,8 +71,7 @@ func TestConverter_Nmap(t *testing.T) {
 		detection := detections[0]
 		require.Equal(t, "NMAP", detection.Source)
 		require.Equal(t, model.DetectionTypePort, detection.Type)
-		require.NotEmpty(t, detection.Location)
-		require.Contains(t, detection.Location, "443")
+		require.Empty(t, detection.Location)
 	})
 
 	t.Run("multiple ports create multiple detections", func(t *testing.T) {
@@ -92,21 +90,15 @@ func TestConverter_Nmap(t *testing.T) {
 		require.NotNil(t, detections)
 		require.Len(t, detections, 3)
 
-		expectedPorts := []string{"80", "443", "8080"}
 		for i, detection := range detections {
 			require.Equal(t, "NMAP", detection.Source, "detection #%d", i)
 			require.Equal(t, model.DetectionTypePort, detection.Type, "detection #%d", i)
-			require.NotEmpty(t, detection.Location, "detection #%d", i)
-			require.Contains(t, detection.Location, expectedPorts[i], "detection #%d", i)
+			require.Empty(t, detection.Location, "detection #%d", i)
 		}
 	})
 }
 
-func TestConverterNmapExplicitTargetLocation(t *testing.T) {
-	hostname, err := os.Hostname()
-	if err != nil {
-		hostname = "N/A"
-	}
+func TestConverterNmapTargetLocation(t *testing.T) {
 	for _, test := range []struct {
 		address  string
 		explicit bool
@@ -114,7 +106,9 @@ func TestConverterNmapExplicitTargetLocation(t *testing.T) {
 	}{
 		{"192.0.2.1", true, "tcp://192.0.2.1:22"},
 		{"2001:db8::1", true, "tcp://[2001:db8::1]:22"},
-		{"127.0.0.1", false, "tcp://" + hostname + ":22"},
+		{"127.0.0.1", false, "tcp://127.0.0.1:22"},
+		{"", false, "tcp port 22"},
+		{"unparseable", false, "tcp port 22"},
 	} {
 		t.Run(test.address, func(t *testing.T) {
 			port := model.NmapPort{

@@ -112,14 +112,23 @@ func TestMain(m *testing.M) {
 }
 
 func TestManual(t *testing.T) {
-	testManualScan(t, "", cdx.SpecVersion1_7)
+	testManualScan(t, "", cdx.SpecVersion1_7, nil)
 }
 
 func TestManualCycloneDX16(t *testing.T) {
-	testManualScan(t, "cbom:\n  version: \"1.6\"\n", cdx.SpecVersion1_6)
+	const cbomConfig = `cbom:
+  version: "1.6"
+  subject:
+    type: application
+    name: manual-app
+    version: "2.5"
+`
+	testManualScan(t, cbomConfig, cdx.SpecVersion1_6, &cdx.Component{
+		Type: cdx.ComponentTypeApplication, Name: "manual-app", Version: "2.5",
+	})
 }
 
-func testManualScan(t *testing.T, cbomConfig string, wantVersion cdx.SpecVersion) {
+func testManualScan(t *testing.T, cbomConfig string, wantVersion cdx.SpecVersion, wantSubject *cdx.Component) {
 	t.Helper()
 	_ = chDir(t)
 
@@ -158,6 +167,8 @@ service:
 	var document cdx.BOM
 	require.NoError(t, dec.Decode(&document))
 	require.Equal(t, wantVersion, document.SpecVersion)
+	require.NotNil(t, document.Metadata)
+	require.Equal(t, wantSubject, document.Metadata.Component)
 
 	schema, err := bom.NewValidator(wantVersion)
 	require.NoError(t, err)
@@ -181,6 +192,10 @@ service:
        cron: "@every 1s"
     dir: .
     verbose: false
+cbom:
+    subject:
+        type: library
+        name: scheduled-library
 `
 	creat(t, "cbom-lens.yaml", []byte(config))
 	fixture(t, "testing/leaks/aws_token.py")
@@ -240,6 +255,8 @@ service:
 	bom := cdx.BOM{}
 	err = dec.Decode(&bom)
 	require.NoError(t, err)
+	require.NotNil(t, bom.Metadata)
+	require.Equal(t, &cdx.Component{Type: cdx.ComponentTypeLibrary, Name: "scheduled-library"}, bom.Metadata.Component)
 
 	// validate result against JSON schema
 	require.NoError(t, validator.ValidateBytes(buf.Bytes()))
@@ -393,6 +410,8 @@ service:
 	err = dec.Decode(&bom)
 	require.NoError(t, err)
 	require.NotNil(t, bom.Components)
+	require.NotNil(t, bom.Metadata)
+	require.Nil(t, bom.Metadata.Component)
 
 	// the: certificate is correctly mapped and linked from all three sources. An example is
 	/*

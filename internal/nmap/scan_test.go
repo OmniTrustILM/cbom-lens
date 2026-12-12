@@ -155,10 +155,10 @@ func TestScan_EmitsExpectedArgsAndParsesTLS(t *testing.T) {
 
 	require.Equal(t, []model.SSLEnumCiphers{
 		{
-			Name: "TLSv1.3",
+			Name: "TLSv1.3", NmapReported: true,
 			Ciphers: []model.SSLCipher{
-				{Name: "TLS_AKE_WITH_AES_128_GCM_SHA256", KexInfo: "ecdh_x25519"},
-				{Name: "TLS_AKE_WITH_AES_256_GCM_SHA384", KexInfo: "ecdh_x25519"},
+				{Name: "TLS_AKE_WITH_AES_128_GCM_SHA256", KexInfo: "ecdh_x25519", Detectors: []string{model.NmapCipherDetector}},
+				{Name: "TLS_AKE_WITH_AES_256_GCM_SHA384", KexInfo: "ecdh_x25519", Detectors: []string{model.NmapCipherDetector}},
 			},
 		},
 	}, port.Ciphers)

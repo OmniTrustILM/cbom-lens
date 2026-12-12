@@ -64,12 +64,12 @@ func TestScanSTARTTLSRetainsCipherAndCertificateEvidence(t *testing.T) {
 	tls13, tls12 := port.Ciphers[0], port.Ciphers[1]
 	require.Equal(t, "TLSv1.3", tls13.Name)
 	require.Equal(t, string(starttls.SMTP), tls13.STARTTLS)
-	require.Equal(t, []model.SSLCipher{{Name: tls13Suite.Name}}, tls13.Ciphers)
+	require.Equal(t, []model.SSLCipher{{Name: tls13Suite.Name, Detectors: []string{model.OpenSSLCipherDetector}}}, tls13.Ciphers)
 	require.Nil(t, tls13.Certificate)
 
 	require.Equal(t, "TLSv1.2", tls12.Name)
 	require.Equal(t, string(starttls.SMTP), tls12.STARTTLS)
-	require.Equal(t, []model.SSLCipher{{Name: tls12Suite.Name, KexInfo: tls12Suite.KexInfo}}, tls12.Ciphers)
+	require.Equal(t, []model.SSLCipher{{Name: tls12Suite.Name, KexInfo: tls12Suite.KexInfo, Detectors: []string{model.OpenSSLCipherDetector}}}, tls12.Ciphers)
 	require.NotNil(t, tls12.Certificate)
 	require.Equal(t, "TLS", tls12.Certificate.Source)
 	require.Equal(t, endpoint.String(), tls12.Certificate.Location)

@@ -67,6 +67,7 @@ func TestScanFindsDirectTLSWithoutNmap(t *testing.T) {
 	require.Equal(t, []model.SSLCipher{{
 		Name:      "TLS_AES_128_GCM_SHA256",
 		TLSGroups: []string{"X25519MLKEM768"},
+		Detectors: []string{model.OpenSSLCipherDetector},
 	}}, row.Ciphers)
 	require.NotNil(t, row.Certificate)
 	require.NotNil(t, row.Certificate.Cert)
@@ -259,8 +260,8 @@ func TestEnrichRetainsNmapDataAndAddsNewSuites(t *testing.T) {
 	require.Equal(t, []model.SSLEnumCiphers{
 		{Name: "TLSv1.2", Ciphers: []model.SSLCipher{legacy}},
 		{Name: "TLSv1.3", DirectProbe: true, Certificate: leaf, CertificateCipherSuite: leafSuite, Ciphers: []model.SSLCipher{
-			{Name: "TLS_AKE_WITH_AES_128_GCM_SHA256", KexInfo: "x25519", TLSGroups: []string{"X25519MLKEM768", "x25519"}},
-			{Name: "TLS_AES_128_CCM_SHA256", TLSGroups: []string{"x25519"}},
+			{Name: "TLS_AKE_WITH_AES_128_GCM_SHA256", KexInfo: "x25519", TLSGroups: []string{"X25519MLKEM768", "x25519"}, Detectors: []string{model.OpenSSLCipherDetector}},
+			{Name: "TLS_AES_128_CCM_SHA256", TLSGroups: []string{"x25519"}, Detectors: []string{model.OpenSSLCipherDetector}},
 		}},
 	}, result.Ports[0].Ciphers)
 }
@@ -327,5 +328,8 @@ func TestVerifiedCiphersKeepsObservedKeyExchange(t *testing.T) {
 	verified := []tlsprobe.Suite{{Name: first, KexInfo: "x25519"}, {Name: second, KexInfo: "x25519"}}
 	merged, ok := verifiedCiphers(known, verified)
 	require.True(t, ok)
-	require.Equal(t, []model.SSLCipher{{Name: first, KexInfo: "secp256r1"}, {Name: second, KexInfo: "x25519"}}, merged)
+	require.Equal(t, []model.SSLCipher{
+		{Name: first, KexInfo: "secp256r1", Detectors: []string{model.OpenSSLCipherDetector}},
+		{Name: second, KexInfo: "x25519", Detectors: []string{model.OpenSSLCipherDetector}},
+	}, merged)
 }

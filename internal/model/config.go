@@ -21,6 +21,7 @@ import (
 
 	"cuelang.org/go/cue"
 	"cuelang.org/go/cue/cuecontext"
+	cueerrors "cuelang.org/go/cue/errors"
 	"cuelang.org/go/encoding/yaml"
 	"github.com/creasty/defaults"
 	"github.com/moby/moby/client"
@@ -162,8 +163,40 @@ type Core struct {
 }
 
 type CBOM struct {
-	Version    string   `json:"version" yaml:"version,omitempty" default:"1.7"`
-	Extensions []string `json:"extensions"`
+	Version    string      `json:"version" yaml:"version,omitempty" default:"1.7"`
+	Extensions []string    `json:"extensions"`
+	Subject    *BOMSubject `json:"subject,omitempty" yaml:"subject,omitempty"`
+}
+
+// BOMSubject declares the component described by the scan.
+type BOMSubject struct {
+	Type    string `json:"type" yaml:"type"`
+	Name    string `json:"name" yaml:"name"`
+	Version string `json:"version,omitempty" yaml:"version,omitempty"`
+}
+
+// ValidateSubject checks the declared subject for the selected CBOM version.
+func (c CBOM) ValidateSubject() error {
+	if c.Subject == nil {
+		return nil
+	}
+	switch c.Version {
+	case "", "1.6", "1.7":
+	default:
+		return errors.New("cbom.version must be 1.6 or 1.7")
+	}
+	// The bundled CycloneDX 1.6 and 1.7 schemas share this component type enum.
+	switch c.Subject.Type {
+	case "application", "framework", "library", "container", "platform",
+		"operating-system", "device", "device-driver", "firmware", "file",
+		"machine-learning-model", "data", "cryptographic-asset":
+	default:
+		return errors.New("cbom.subject.type must be a supported CycloneDX component type")
+	}
+	if strings.TrimSpace(c.Subject.Name) == "" {
+		return errors.New("cbom.subject.name must not be blank")
+	}
+	return nil
 }
 
 func (c Config) IsZero() bool {
@@ -203,7 +236,8 @@ func expandEnv[PT configPT](pt PT) {
 }
 
 func postProcessRecursive(v reflect.Value) {
-	if !v.IsValid() {
+	// Subject values are published in BOM metadata and stay literal.
+	if !v.IsValid() || v.Type() == reflect.TypeFor[BOMSubject]() {
 		return
 	}
 	switch v.Kind() {
@@ -443,6 +477,12 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 		cue.All(),          // all constraints
 		cue.Concrete(true), // no incomplete values
 	); err != nil {
+		for _, issue := range cueerrors.Errors(err) {
+			path := normalizePath(issue.Path())
+			if path == "cbom.subject" || strings.HasPrefix(path, "cbom.subject.") {
+				return errors.New("cbom.subject requires a string type and name, with an optional string version")
+			}
+		}
 		return CueError{cuerr: err, config: yamlValue, schema: schema}
 	}
 
@@ -450,17 +490,20 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 		return err
 	}
 
+	var cbom CBOM
+	var ports *Ports
+	switch cfg := any(pt).(type) {
+	case *Config:
+		cbom, ports = cfg.CBOM, &cfg.Ports
+	case *Scan:
+		cbom, ports = cfg.CBOM, &cfg.Ports
+	}
+	if err := cbom.ValidateSubject(); err != nil {
+		return err
+	}
 	expandEnv(pt)
 	if err := defaults.Set(pt); err != nil {
 		return err
-	}
-
-	var ports Ports
-	switch cfg := any(pt).(type) {
-	case *Config:
-		ports = cfg.Ports
-	case *Scan:
-		ports = cfg.Ports
 	}
 	_, err = ports.TargetPrefixes()
 	return err

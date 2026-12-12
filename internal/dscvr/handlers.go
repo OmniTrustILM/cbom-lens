@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	repositoryUploadPath      = "api/v1/bom"
+	repositoryUploadPath       = "api/v1/bom"
 	attributeDefinitionVersion = "2"
 )
 
@@ -182,12 +182,10 @@ func (s *Server) discoverCertificate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal server error.", http.StatusInternalServerError)
 		return
 	}
-	slog.DebugContext(ctx, "Request body.", slog.String("body", string(b)))
-
 	var req discoverCertificateRequest
 	if err := json.Unmarshal(b, &req); err != nil {
-		slog.DebugContext(ctx, "Calling `json.Unmarshal()` failed", slog.String("error", err.Error()))
-		toJsonErr(r.Context(), w, generalErrMsgResp{Message: fmt.Sprintf("Failed to unmarshal request: %s", err)}, http.StatusBadRequest)
+		slog.DebugContext(ctx, "Invalid discovery request JSON")
+		toJsonErr(ctx, w, generalErrMsgResp{Message: "Failed to unmarshal request."}, http.StatusBadRequest)
 		return
 	}
 
@@ -214,13 +212,16 @@ func (s *Server) discoverCertificate(w http.ResponseWriter, r *http.Request) {
 			toJsonErr(r.Context(), w, generalErrMsgResp{Message: "Decoding attribute failed."}, http.StatusBadRequest)
 			return
 		}
-		slog.DebugContext(ctx, "Scan configuration decoded from attribute", slog.String("scan-config", string(decodedAttr)))
-
 		if err := yaml.Unmarshal(decodedAttr, &newConf); err != nil {
-			slog.DebugContext(ctx, "Calling `yaml.Unmarshal()` failed", slog.String("error", err.Error()))
+			slog.DebugContext(ctx, "Invalid discovery configuration YAML")
 			toJsonErr(r.Context(), w, generalErrMsgResp{Message: "Decoding attribute failed."}, http.StatusBadRequest)
 			return
 		}
+	}
+	if err := newConf.CBOM.ValidateSubject(); err != nil {
+		slog.DebugContext(ctx, "Invalid discovery subject", "error", err)
+		toJsonErr(ctx, w, generalErrMsgResp{Message: err.Error()}, http.StatusBadRequest)
+		return
 	}
 
 	uuid := uuidpkg.New().String()
@@ -282,17 +283,15 @@ func (s *Server) validateAttributes(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal server error.", http.StatusInternalServerError)
 		return
 	}
-	slog.DebugContext(ctx, "Request body.", slog.String("body", string(b)))
-
 	var attrs []attrCodeblock
 	if err := json.Unmarshal(b, &attrs); err != nil {
-		slog.DebugContext(ctx, "Calling `json.Unmarshal()` failed", slog.String("error", err.Error()))
+		slog.DebugContext(ctx, "Invalid discovery attributes JSON")
 		toJsonErr(r.Context(), w, generalErrMsgResp{Message: "Request body contains invalid JSON."}, http.StatusUnprocessableEntity)
 		return
 	}
 	type validationErrResp []string
 	if err := validateAttr(attrs); err != nil {
-		slog.DebugContext(ctx, "Validating attribute failed.", slog.String("error", err.Error()))
+		slog.DebugContext(ctx, "Invalid discovery attribute")
 		toJsonErr(r.Context(), w, validationErrResp{err.Error()}, http.StatusUnprocessableEntity)
 		return
 	}

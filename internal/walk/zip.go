@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -85,6 +86,7 @@ func yieldWithZIP(ctx context.Context, counter *stats.Stats, globs zipGlobs, ent
 		return yield(entry, nil)
 	}
 	location := entry.Location()
+	observation := zipArchiveObservation(entry)
 	// The archive snapshot owns the member data, even after the underlying image is cleaned up.
 	if r, ok := entry.(model.Releaser); ok {
 		r.Release()
@@ -104,11 +106,27 @@ func yieldWithZIP(ctx context.Context, counter *stats.Stats, globs zipGlobs, ent
 			counter.IncExcludedFiles()
 			continue
 		}
-		if !yield(zipEntry{File: member, location: location + "!/" + member.Name}, nil) {
+		evidence := observation
+		evidence.Context.Origin.Member = member.Name
+		memberPath := url.URL{Path: member.Name}
+		evidence.Location += "!/" + memberPath.EscapedPath()
+		if !yield(zipEntry{File: member, location: location + "!/" + member.Name, observation: evidence}, nil) {
 			return false
 		}
 	}
 	return true
+}
+
+func zipArchiveObservation(entry model.Entry) model.Observation {
+	observed, ok := entry.(model.ObservedEntry)
+	if !ok {
+		return model.Observation{}
+	}
+	observation := observed.Observation()
+	if observation.Context.Origin.Kind == model.OriginFile {
+		observation.Context.Origin.Kind = model.OriginArchive
+	}
+	return observation
 }
 
 // readZIP snapshots a ZIP so members remain readable after the walker advances.
@@ -144,9 +162,12 @@ func readZIP(entry model.Entry) *zip.Reader {
 
 type zipEntry struct {
 	*zip.File
-	location string
+	location    string
+	observation model.Observation
 }
 
 func (e zipEntry) Location() string { return e.location }
+
+func (e zipEntry) Observation() model.Observation { return e.observation }
 
 func (e zipEntry) Stat() (fs.FileInfo, error) { return e.FileInfo(), nil }

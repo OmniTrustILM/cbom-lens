@@ -193,7 +193,7 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 	close(detections)
 
 	<-processed
-	b = b.WithCounter(s.counter)
+	b = b.WithCounter(s.counter).WithGeneratorVersion(version)
 	err = b.AsJSON(ctx, out)
 	if err != nil {
 		return fmt.Errorf("formatting BOM as JSON: %w", err)

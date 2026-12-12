@@ -1,9 +1,20 @@
 package model
 
-import "slices"
+import (
+	"slices"
+	"time"
+)
 
 // NativeTCPScanSource identifies inventory collected with direct TCP probes.
 const NativeTCPScanSource = "TCP"
+
+// TLS detectors associated with individual network capabilities.
+const (
+	NmapCipherDetector     = "nmap:ssl-enum-ciphers"
+	OpenSSLCipherDetector  = "openssl"
+	GoTLSCipherDetector    = "go-tls"
+	SSLHelloCipherDetector = "ssl-hello"
+)
 
 // Nmap is a result of nmap scan on a given host/ip address
 type Nmap struct {
@@ -11,20 +22,24 @@ type Nmap struct {
 	Status         string
 	Ports          []NmapPort
 	Source         string // defaults to NMAP
-	ExplicitTarget bool   // use the scanned address as the evidence location
+	ExplicitTarget bool   // result came from explicitly configured targets
+	ScanStartedAt  time.Time
+	ScanEndedAt    time.Time
 }
 
 // NmapPort contains nmap output for a given port
 type NmapPort struct {
-	PortNumber  int
-	State       string
-	Protocol    string // eg tcp
-	Service     NmapService
-	DirectTLS   bool // confirmed by a direct TLS or SSL probe
-	Ciphers     []SSLEnumCiphers
-	TLSCerts    []CertHit
-	SSHHostKeys []SSHHostKey
-	Scripts     []NmapScript
+	PortNumber     int
+	State          string
+	Protocol       string // eg tcp
+	Service        NmapService
+	DirectTLS      bool // confirmed by a direct TLS or SSL probe
+	Ciphers        []SSLEnumCiphers
+	TLSCerts       []CertHit
+	SSHHostKeys    []SSHHostKey
+	Scripts        []NmapScript
+	ProbeStartedAt time.Time
+	ProbeEndedAt   time.Time
 }
 
 // HasTLSProbeEvidence reports whether a built-in probe verified TLS or SSL.
@@ -64,11 +79,12 @@ type SSHHostKey struct {
 
 // SSLEnumCiphers is an output of `ssl-enum-ciphers` script of nmap
 type SSLEnumCiphers struct {
-	Name        string
-	Ciphers     []SSLCipher
-	LegacyProbe bool
-	DirectProbe bool   // direct TLS capability verified at this protocol version
-	STARTTLS    string // plaintext protocol used for the verified upgrade
+	Name         string
+	Ciphers      []SSLCipher
+	LegacyProbe  bool
+	DirectProbe  bool   // direct TLS capability verified at this protocol version
+	STARTTLS     string // plaintext protocol used for the verified upgrade
+	NmapReported bool   // protocol version present in ssl-enum-ciphers output
 
 	Certificate            *CertHit // leaf observed at this protocol version
 	CertificateCipherSuite uint16   // TLS suite negotiated when collecting the leaf, or zero when unavailable
@@ -80,6 +96,7 @@ type SSLCipher struct {
 	Identifiers         []string // wire identifiers when available
 	TLSGroups           []string
 	TLSSignatureSchemes []string
+	Detectors           []string
 }
 
 // NmapScript is a raw output of nmap script, which is not

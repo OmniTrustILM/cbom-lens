@@ -41,7 +41,7 @@ func scanSTARTTLS(ctx context.Context, endpoint netip.AddrPort, port *model.Nmap
 		row := cipherRow(port, protocol.name)
 		row.STARTTLS = string(mode)
 		for _, suite := range suites {
-			mergeObservedCipher(row, model.SSLCipher{Name: suite.Name, KexInfo: suite.KexInfo})
+			mergeObservedCipher(row, model.SSLCipher{Name: suite.Name, KexInfo: suite.KexInfo}, model.OpenSSLCipherDetector)
 		}
 		row.Certificate = collectSTARTTLSCertificate(ctx, endpoint, mode, protocol.version, suites)
 	}

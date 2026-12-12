@@ -30,6 +30,11 @@ cbom?: #CBOM
 #CBOM: {
   version?: ("1.6" | "1.7") | *"1.7"
   extensions?: [...string]
+  subject?: {
+    type: string
+    name: string
+    version?: string
+  }
 }
 
 // Set of filesystem scanning settings; when disabled no filesystem paths are processed.

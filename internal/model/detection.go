@@ -1,6 +1,8 @@
 package model
 
 import (
+	"time"
+
 	cdx "github.com/CycloneDX/cyclonedx-go"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/model/cbom"
@@ -43,6 +45,7 @@ type Detection struct {
 	Components   []cdx.Component
 	Dependencies []cdx.Dependency
 	Services     []cdx.Service
+	Observations []Observation
 	// Rels are crypto relationships the converter states directly, for edges no
 	// 1.6 reference field can carry. Endpoints are the converter's own raw
 	// bom-refs; the Builder canonicalises them with everything else.
@@ -54,4 +57,84 @@ type Detection struct {
 	// to have certified does not, so it is stated here instead of being
 	// squeezed into algorithmRef, which is typed to an algorithm.
 	Rels []cbom.Relationship
+}
+
+// OriginKind identifies the source of evidence.
+type OriginKind string
+
+const (
+	OriginFile     OriginKind = "file"
+	OriginImage    OriginKind = "image"
+	OriginArchive  OriginKind = "archive"
+	OriginKeystore OriginKind = "keystore"
+	OriginRegistry OriginKind = "registry"
+	OriginNetwork  OriginKind = "network"
+)
+
+// ObservationOrigin describes where the evidence came from. Scope is a portable
+// identifier for the host, filesystem root, image, registry view, or listener.
+// Member and Digest identify an entry and an artifact digest when available.
+type ObservationOrigin struct {
+	Kind   OriginKind `json:"kind,omitempty"`
+	Scope  string     `json:"scope,omitempty"`
+	Member string     `json:"member,omitempty"`
+	Digest string     `json:"digest,omitempty"`
+}
+
+// EvidenceRole records the claim an observation supports.
+type EvidenceRole string
+
+const (
+	EvidenceStoredArtifact   EvidenceRole = "stored-artifact"
+	EvidenceConfiguration    EvidenceRole = "configuration"
+	EvidenceAdvertisedOption EvidenceRole = "advertised-option"
+	EvidenceSuccessfulProbe  EvidenceRole = "successful-probe"
+	EvidenceObservedTraffic  EvidenceRole = "observed-traffic-negotiation"
+)
+
+// ConnectionSide identifies the side of a connection at the observed target.
+type ConnectionSide string
+
+const (
+	ConnectionClientFacing ConnectionSide = "client-facing"
+	ConnectionServerFacing ConnectionSide = "server-facing"
+)
+
+// ObservationTarget describes the subject observed within the origin's scope.
+// Endpoint is a credential-free listener URI. Service is the observed service
+// name or protocol, when known. Ref is a producer-supplied scoped identifier.
+type ObservationTarget struct {
+	Ref      string `json:"ref,omitempty"`
+	Endpoint string `json:"endpoint,omitempty"`
+	Service  string `json:"service,omitempty"`
+}
+
+// ObservationContext records the provenance and meaning of one observation.
+// ObservedAt is an instant or the start of an interval, and ObservedUntil is
+// the interval end. Zero values mean unknown. Collectors supply only identifiers
+// suitable for publication in a standalone document.
+type ObservationContext struct {
+	Origin        ObservationOrigin `json:"origin,omitzero"`
+	Method        string            `json:"method,omitempty"`
+	Detector      string            `json:"detector,omitempty"`
+	Target        ObservationTarget `json:"target,omitzero"`
+	Role          EvidenceRole      `json:"role,omitempty"`
+	Side          ConnectionSide    `json:"side,omitempty"`
+	Protocol      string            `json:"protocol,omitempty"` // protocol version or profile, when observed
+	ObservedAt    time.Time         `json:"observedAt,omitzero"`
+	ObservedUntil time.Time         `json:"observedUntil,omitzero"`
+}
+
+// Observation records evidence about one asset, independently of its identity.
+// AssetRef selects the raw component bom-ref; an empty ref applies to all
+// components in the detection. A missing location can use the endpoint,
+// detection location, or origin scope. Line and offset distinguish a known
+// zero from an unknown position.
+type Observation struct {
+	AssetRef string
+	Location string
+	Line     *int
+	Offset   *int
+	Symbol   string
+	Context  ObservationContext
 }

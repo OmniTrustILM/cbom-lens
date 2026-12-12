@@ -1,6 +1,7 @@
 package pem
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -25,13 +26,15 @@ type Scanner struct{}
 func (d Scanner) Scan(ctx context.Context, b []byte, path string) (model.PEMBundle, error) {
 	slog.DebugContext(ctx, "Detecting ALL PEM blocks anywhere in the blob (handles leading text)")
 
-	hits := func(certs []*x509.Certificate, source string) []model.CertHit {
+	hits := func(certs []*x509.Certificate, source string, line, offset int) []model.CertHit {
 		ret := make([]model.CertHit, len(certs))
 		for idx, c := range certs {
 			ret[idx] = model.CertHit{
 				Cert:     c,
 				Source:   source,
 				Location: path,
+				Line:     new(line),
+				Offset:   new(offset),
 			}
 		}
 		return ret
@@ -43,12 +46,18 @@ func (d Scanner) Scan(ctx context.Context, b []byte, path string) (model.PEMBund
 
 	order := 0
 	rest := b
+	line := 1
 
 	for {
 		block, r := pem.Decode(rest)
 		if block == nil {
 			break
 		}
+		consumed := rest[:len(rest)-len(r)]
+		start := bytes.LastIndex(consumed, []byte("\n-----BEGIN "+block.Type+"-----")) + 1
+		blockLine := line + bytes.Count(consumed[:start], []byte("\n"))
+		blockOffset := len(b) - len(rest) + start
+		line += bytes.Count(consumed, []byte("\n"))
 
 		rawBlock := model.PEMBlock{
 			Type:    block.Type,
@@ -65,15 +74,15 @@ func (d Scanner) Scan(ctx context.Context, b []byte, path string) (model.PEMBund
 				bundle.ParseErrors[order] =
 					fmt.Errorf("failed to parse certificate at position %d: %w", order, err)
 			} else {
-				bundle.Certificates = append(bundle.Certificates, hits(cs, "PEM")...)
+				bundle.Certificates = append(bundle.Certificates, hits(cs, "PEM", blockLine, blockOffset)...)
 			}
 		case "PKCS7", "CMS":
 			if cs := czx509.ParsePKCS7Safe(ctx, block.Bytes, true /*permissive for PEM*/); len(cs) > 0 {
-				bundle.Certificates = append(bundle.Certificates, hits(cs, "PKCS7-PEM")...)
+				bundle.Certificates = append(bundle.Certificates, hits(cs, "PKCS7-PEM", blockLine, blockOffset)...)
 			}
 		case "PKCS12":
 			if cs := czx509.ParsePKCS12(ctx, block.Bytes); len(cs) > 0 {
-				bundle.Certificates = append(bundle.Certificates, hits(cs, "PKCS12-PEM")...)
+				bundle.Certificates = append(bundle.Certificates, hits(cs, "PKCS12-PEM", blockLine, blockOffset)...)
 			}
 
 		/*********** PRIVATE KEYS ***********/

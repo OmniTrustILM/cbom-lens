@@ -25,3 +25,34 @@ func emitterFor(v cdx.SpecVersion) (Emitter, error) {
 		return nil, fmt.Errorf("no emitter for spec version %s", v)
 	}
 }
+
+func emitMetadata(m cbom.BOMModel) *cdx.Metadata {
+	version := m.GeneratorVersion
+	if version == "" {
+		version = "dev"
+	}
+
+	metadata := &cdx.Metadata{
+		Timestamp:  m.Timestamp,
+		Lifecycles: &[]cdx.Lifecycle{{Phase: cdx.LifecyclePhaseOperations}},
+		Tools: &cdx.ToolsChoice{
+			Components: &[]cdx.Component{{
+				Type:    cdx.ComponentTypeApplication,
+				Name:    "CBOM-Lens",
+				Version: version,
+				Manufacturer: &cdx.OrganizationalEntity{
+					Name:    "OmniTrust",
+					Address: &cdx.PostalAddress{},
+					URL:     &[]string{"https://www.omnitrust.com"},
+				},
+			}},
+		},
+	}
+	if m.Subject != nil {
+		metadata.Component = new(*m.Subject)
+	}
+	if m.StatsProps != nil {
+		metadata.Properties = &m.StatsProps
+	}
+	return metadata
+}

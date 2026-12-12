@@ -31,14 +31,14 @@ func TestScanFindsGoLegacyTLSSuites(t *testing.T) {
 		cipherRows []model.SSLCipher
 	}{
 		{"TLSv1.0", tls.VersionTLS10, []uint16{tls.TLS_RSA_WITH_RC4_128_SHA}, []model.SSLCipher{
-			{Name: "TLS_RSA_WITH_RC4_128_SHA", Identifiers: []string{"0x00", "0x05"}},
+			{Name: "TLS_RSA_WITH_RC4_128_SHA", Identifiers: []string{"0x00", "0x05"}, Detectors: []string{model.GoTLSCipherDetector}},
 		}},
 		{"TLSv1.1", tls.VersionTLS11, []uint16{tls.TLS_RSA_WITH_3DES_EDE_CBC_SHA}, []model.SSLCipher{
-			{Name: "TLS_RSA_WITH_3DES_EDE_CBC_SHA", Identifiers: []string{"0x00", "0x0A"}},
+			{Name: "TLS_RSA_WITH_3DES_EDE_CBC_SHA", Identifiers: []string{"0x00", "0x0A"}, Detectors: []string{model.GoTLSCipherDetector}},
 		}},
 		{"TLSv1.2", tls.VersionTLS12, []uint16{tls.TLS_RSA_WITH_RC4_128_SHA, tls.TLS_RSA_WITH_3DES_EDE_CBC_SHA}, []model.SSLCipher{
-			{Name: "TLS_RSA_WITH_RC4_128_SHA", Identifiers: []string{"0x00", "0x05"}},
-			{Name: "TLS_RSA_WITH_3DES_EDE_CBC_SHA", Identifiers: []string{"0x00", "0x0A"}},
+			{Name: "TLS_RSA_WITH_RC4_128_SHA", Identifiers: []string{"0x00", "0x05"}, Detectors: []string{model.GoTLSCipherDetector}},
+			{Name: "TLS_RSA_WITH_3DES_EDE_CBC_SHA", Identifiers: []string{"0x00", "0x0A"}, Detectors: []string{model.GoTLSCipherDetector}},
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -91,7 +91,7 @@ func TestScanPreservesModernVersionLeafWithGoLegacyTLS(t *testing.T) {
 	require.Len(t, row.Ciphers, 2)
 	require.Equal(t, modern.Name, row.Ciphers[0].Name)
 	require.Equal(t, modern.TLSGroups, row.Ciphers[0].TLSGroups)
-	require.Equal(t, model.SSLCipher{Name: "TLS_RSA_WITH_RC4_128_SHA", Identifiers: []string{"0x00", "0x05"}}, row.Ciphers[1])
+	require.Equal(t, model.SSLCipher{Name: "TLS_RSA_WITH_RC4_128_SHA", Identifiers: []string{"0x00", "0x05"}, Detectors: []string{model.GoTLSCipherDetector}}, row.Ciphers[1])
 }
 
 func TestScanCollectsLeafFromTLS12RSASuite(t *testing.T) {

@@ -106,10 +106,12 @@ type Detection struct {
 // SerialNumber and Timestamp are pre-formatted wire strings (urn:uuid URN,
 // RFC 3339).
 type BOMModel struct {
-	Assets       []Asset
-	Rels         []Relationship
-	Services     []cdx.Service
-	SerialNumber string
-	Timestamp    string
-	StatsProps   []cdx.Property
+	Assets           []Asset
+	Rels             []Relationship
+	Services         []cdx.Service
+	SerialNumber     string
+	Timestamp        string
+	Subject          *cdx.Component
+	GeneratorVersion string
+	StatsProps       []cdx.Property
 }

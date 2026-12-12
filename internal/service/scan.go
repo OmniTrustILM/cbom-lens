@@ -158,11 +158,13 @@ func (s *Scan) scanContents(ctx context.Context, entry model.Entry, info fs.File
 
 		switch {
 		case err == nil:
+			if len(d) == 0 {
+				continue
+			}
+			addEntryEvidence(entry, d)
 			res = append(res, d...)
 			// file was detected, so no point in trying other detectors
-			if len(d) > 0 {
-				goto detectionEnd
-			}
+			goto detectionEnd
 		case errors.Is(err, model.ErrNoMatch):
 			// ignore ErrNoMatch
 		default:

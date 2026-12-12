@@ -1,6 +1,7 @@
 package tlsconfig
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -101,21 +102,25 @@ func (c configuration) detection() model.Detection {
 		source.Profile, source.Reference = profile.Name, &reference
 		component := c.component(source, "profile", "TLS configuration "+profile.Name)
 		detection.Components = append(detection.Components, component)
+		detection.Observations = append(detection.Observations, source.observation(component.BOMRef, profile.Reference))
 
 		for _, setting := range profile.Configured {
 			record := settingRecord{Kind: setting.Kind, Status: "resolved", Source: positionRecord(setting.Source)}
 			if setting.Unresolved {
 				record.Status = "unresolved"
 			}
+			ref := component.BOMRef
 			switch setting.Kind {
 			case CipherString, Ciphersuites:
 				cipher := c.cipherComponent(source, setting)
 				*cipher.Properties = append(*cipher.Properties, recordProperty("setting", record))
 				detection.Components = append(detection.Components, cipher)
+				ref = cipher.BOMRef
 			default:
 				record.Values = setting.Values
 				*component.Properties = append(*component.Properties, recordProperty("setting", record))
 			}
+			detection.Observations = append(detection.Observations, source.observation(ref, setting.Source))
 		}
 	}
 	if c.result.Incomplete {
@@ -123,10 +128,28 @@ func (c configuration) detection() model.Detection {
 		for _, issue := range c.result.Issues {
 			record := issueRecord{Code: issue.Code, Source: positionRecord(issue.Source)}
 			*diagnostics.Properties = append(*diagnostics.Properties, recordProperty("issue", record))
+			detection.Observations = append(detection.Observations, entrySource.observation(diagnostics.BOMRef, issue.Source))
 		}
 		detection.Components = append(detection.Components, diagnostics)
 	}
 	return detection
+}
+
+func (s sourceRecord) observation(assetRef string, position Position) model.Observation {
+	observation := model.FilesystemObservation(s.Root, cmp.Or(position.File, s.Entry))
+	observation.AssetRef = assetRef
+	observation.Symbol = position.Section
+	if position.Line > 0 {
+		observation.Line = new(position.Line)
+	}
+	observation.Context.Method = "file-parse"
+	observation.Context.Detector = "tls-config"
+	observation.Context.Role = model.EvidenceConfiguration
+	observation.Context.Target.Ref = url.PathEscape(s.Entry)
+	if s.Profile != "" {
+		observation.Context.Target.Ref += "#" + url.PathEscape(s.Profile)
+	}
+	return observation
 }
 
 func (c configuration) cipherComponent(source sourceRecord, setting Setting) cdx.Component {

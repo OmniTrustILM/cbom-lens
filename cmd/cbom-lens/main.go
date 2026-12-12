@@ -163,7 +163,6 @@ func doScan(cmd *cobra.Command, args []string) error {
 	}
 
 	slog.DebugContext(ctx, "_scan", "configPath", configPath)
-	slog.DebugContext(ctx, "_scan", "config", config)
 
 	counter := stats.New("cbom_lens")
 	lens, err := NewLens(ctx, counter, config)
@@ -198,8 +197,6 @@ func doRun(cmd *cobra.Command, args []string) error {
 		slog.Int("pid", os.Getpid()),
 	)
 	ctx = log.ContextAttrs(ctx, attrs)
-	slog.DebugContext(ctx, "", "environ", os.Environ())
-	slog.DebugContext(ctx, "", "config", config)
 
 	supervisor, err := service.NewSupervisor(ctx, config)
 	if err != nil {
@@ -351,7 +348,6 @@ func loadConfig(_ *cobra.Command, _ []string) (model.Config, error) {
 	slog.SetDefault(log.New(config.Service.Verbose))
 
 	slog.Debug("cbom-lens run", "configPath", configPath)
-	slog.Debug("cbom-lens run", "config", config)
 	return config, nil
 }
 

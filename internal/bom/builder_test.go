@@ -1184,9 +1184,14 @@ func TestBuilder_BOM(t *testing.T) {
 		require.NotNil(t, bom.Metadata.Lifecycles)
 		require.Len(t, *bom.Metadata.Lifecycles, 1)
 		require.EqualValues(t, "operations", (*bom.Metadata.Lifecycles)[0].Phase)
-		require.NotNil(t, bom.Metadata.Component)
-		require.Equal(t, "CBOM-Lens", bom.Metadata.Component.Name)
-		require.Equal(t, "application", string(bom.Metadata.Component.Type))
+		require.Nil(t, bom.Metadata.Component)
+		require.NotNil(t, bom.Metadata.Tools)
+		require.NotNil(t, bom.Metadata.Tools.Components)
+		require.Len(t, *bom.Metadata.Tools.Components, 1)
+		tool := (*bom.Metadata.Tools.Components)[0]
+		require.Equal(t, "CBOM-Lens", tool.Name)
+		require.Equal(t, cdx.ComponentTypeApplication, tool.Type)
+		require.Equal(t, "dev", tool.Version)
 	})
 }
 
@@ -1205,78 +1210,6 @@ func TestBuilder_AsJSON(t *testing.T) {
 		var bom cdx.BOM
 		err = json.Unmarshal(buf.Bytes(), &bom)
 		require.NoError(t, err)
-	})
-}
-
-func TestAddEvidenceLocation(t *testing.T) {
-	t.Run("add location to empty component", func(t *testing.T) {
-		comp := &cdx.Component{
-			BOMRef: "test",
-			Name:   "test",
-		}
-
-		addEvidenceLocation(comp, "/path1")
-
-		require.NotNil(t, comp.Evidence)
-		require.NotNil(t, comp.Evidence.Occurrences)
-		require.Len(t, *comp.Evidence.Occurrences, 1)
-		require.Equal(t, "/path1", (*comp.Evidence.Occurrences)[0].Location)
-	})
-
-	t.Run("add multiple locations", func(t *testing.T) {
-		comp := &cdx.Component{
-			BOMRef: "test",
-			Name:   "test",
-		}
-
-		addEvidenceLocation(comp, "/path1", "/path2")
-
-		require.NotNil(t, comp.Evidence)
-		require.NotNil(t, comp.Evidence.Occurrences)
-		require.Len(t, *comp.Evidence.Occurrences, 2)
-	})
-
-	t.Run("avoid duplicate locations", func(t *testing.T) {
-		comp := &cdx.Component{
-			BOMRef: "test",
-			Name:   "test",
-		}
-
-		addEvidenceLocation(comp, "/path1")
-		addEvidenceLocation(comp, "/path1")
-
-		require.Len(t, *comp.Evidence.Occurrences, 1)
-	})
-
-	t.Run("locations are sorted", func(t *testing.T) {
-		comp := &cdx.Component{
-			BOMRef: "test",
-			Name:   "test",
-		}
-
-		addEvidenceLocation(comp, "/path3", "/path1", "/path2")
-
-		occurrences := *comp.Evidence.Occurrences
-		require.Equal(t, "/path1", occurrences[0].Location)
-		require.Equal(t, "/path2", occurrences[1].Location)
-		require.Equal(t, "/path3", occurrences[2].Location)
-	})
-
-	t.Run("nil component", func(t *testing.T) {
-		require.NotPanics(t, func() {
-			addEvidenceLocation(nil, "/path1")
-		})
-	})
-
-	t.Run("nil locations", func(t *testing.T) {
-		comp := &cdx.Component{
-			BOMRef: "test",
-			Name:   "test",
-		}
-
-		require.NotPanics(t, func() {
-			addEvidenceLocation(comp)
-		})
 	})
 }
 
@@ -2117,11 +2050,8 @@ func TestAppendDetection_DropWarningSurvivesNilCryptoProperties(t *testing.T) {
 // forgot -- a single end-to-end assertion would only say "the detection
 // changed".
 
-// TestAppendDetection_DoesNotMutateCallerEvidence targets addEvidenceLocation,
-// which allocates an Evidence only when the component has none. Converter.Leak
-// (internal/cdxprops/leaks.go) always brings its own, carrying the finding's
-// start line, so the allocation is skipped and the occurrence-set rebuild lands
-// on the caller's struct.
+// TestAppendDetection_DoesNotMutateCallerEvidence covers the case where
+// Converter.Leak supplies evidence with the finding's start line.
 //
 // The first case is the shape Leak actually produces -- Detection.Location and
 // the occurrence's Location are both leaks.Location, so the rebuilt set has the
@@ -2143,7 +2073,7 @@ func TestAppendDetection_DoesNotMutateCallerEvidence(t *testing.T) {
 		{
 			name:              "detection reports a second file",
 			detectionLocation: "/src/config.yaml.bak",
-			// addEvidenceLocation emits the location set in sorted order.
+			// The merged occurrences are sorted by location.
 			wantStored: []string{leakLocation, "/src/config.yaml.bak"},
 		},
 	}
@@ -2177,9 +2107,7 @@ func TestAppendDetection_DoesNotMutateCallerEvidence(t *testing.T) {
 				"the Builder's own evidence locations must not appear in the caller's component")
 			caller := (*callerEvidence.Occurrences)[0]
 			require.Equal(t, leakLocation, caller.Location)
-			require.NotNil(t, caller.Line,
-				"addEvidenceLocation rebuilds occurrences from locations alone, so "+
-					"writing through the caller's Evidence erases the finding's line number")
+			require.NotNil(t, caller.Line)
 			require.Equal(t, 42, *caller.Line)
 
 			// The Builder must still do its job on its own copy: isolating the

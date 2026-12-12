@@ -30,17 +30,26 @@ type scanner interface {
 }
 
 func findAllCerts(ctx context.Context, b []byte) []model.CertHit {
-	seen := make(map[[32]byte]struct{})
+	type occurrence struct {
+		fingerprint [32]byte
+		source      string
+		member      string
+		offset      int
+	}
+	seen := make(map[occurrence]struct{})
 	add := func(hits []certHit, out *[]certHit) {
 		for _, h := range hits {
 			if h.Cert == nil {
 				continue
 			}
-			fp := sha256.Sum256(h.Cert.Raw)
-			if _, dup := seen[fp]; dup {
+			key := occurrence{fingerprint: sha256.Sum256(h.Cert.Raw), source: h.Source, member: h.Member, offset: -1}
+			if h.Offset != nil {
+				key.offset = *h.Offset
+			}
+			if _, dup := seen[key]; dup {
 				continue
 			}
-			seen[fp] = struct{}{}
+			seen[key] = struct{}{}
 			*out = append(*out, h)
 		}
 	}

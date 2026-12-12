@@ -50,7 +50,15 @@ func TestLensBundledTLSSTARTTLSWithoutPATH(t *testing.T) {
 	require.Len(t, protocols, 1)
 	require.Equal(t, "SMTP STARTTLS", protocols[0].Description)
 	require.NotNil(t, protocols[0].Evidence)
-	require.Equal(t, &[]cdx.EvidenceOccurrence{{Location: "tcp://" + endpoint.String()}}, protocols[0].Evidence.Occurrences)
+	requireTargetLocations(t, protocols[0], "tcp://"+endpoint.String())
+	var details model.ObservationContext
+	require.NoError(t, json.Unmarshal([]byte((*protocols[0].Evidence.Occurrences)[0].AdditionalContext), &details))
+	require.Equal(t, "starttls-capability-probe", details.Method)
+	require.Equal(t, "openssl", details.Detector)
+	require.Equal(t, "smtp", details.Target.Service)
+	require.Equal(t, "TLSv1.2", details.Protocol)
+	require.Equal(t, model.EvidenceSuccessfulProbe, details.Role)
+	require.False(t, details.ObservedAt.IsZero())
 	protocol := protocols[0].CryptoProperties.ProtocolProperties
 	require.Equal(t, cdx.CryptoProtocolTypeTLS, protocol.Type)
 	require.Equal(t, "1.2", protocol.Version)

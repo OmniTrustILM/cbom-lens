@@ -23,7 +23,7 @@ func TestValidator_Validate_Errors(t *testing.T) {
 	tests := []struct {
 		scenario string
 		given    func(*cdx.BOM)
-		then     string
+		then     []string
 	}{
 		{
 			scenario: "when components is empty",
@@ -31,7 +31,11 @@ func TestValidator_Validate_Errors(t *testing.T) {
 				var empty []cdx.Component
 				bom.Components = &empty
 			},
-			then: "BOM validation failed:\n/: properties: Property 'components' does not match the schema\n/components: type: Value is null but should be array",
+			then: []string{
+				"BOM validation failed:",
+				"/: properties: Property 'components' does not match the schema",
+				"/components: type: Value is null but should be array",
+			},
 		},
 	}
 
@@ -56,10 +60,10 @@ func TestValidator_Validate_Errors(t *testing.T) {
 			}
 
 			// then
-			require.Error(t, errBOM)
-			require.Contains(t, errBOM.Error(), tt.then)
-			require.Error(t, errBytes)
-			require.Contains(t, errBytes.Error(), tt.then)
+			for _, diagnostic := range tt.then {
+				require.ErrorContains(t, errBOM, diagnostic)
+				require.ErrorContains(t, errBytes, diagnostic)
+			}
 		})
 	}
 }

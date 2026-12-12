@@ -17,7 +17,11 @@ import (
 func Roots(ctx context.Context, counter *stats.Stats, roots ...*os.Root) iter.Seq2[model.Entry, error] {
 	return func(yield func(model.Entry, error) bool) {
 		for _, root := range roots {
-			for entry, err := range walkFS(ctx, counter, root.FS(), root.Name(), root) {
+			scope := root.Name()
+			if absolute, err := filepath.Abs(scope); err == nil {
+				scope = absolute
+			}
+			for entry, err := range walkFS(ctx, counter, root.FS(), root.Name(), scope, root) {
 				if !yield(entry, err) {
 					return
 				}
@@ -29,10 +33,10 @@ func Roots(ctx context.Context, counter *stats.Stats, roots ...*os.Root) iter.Se
 // FS walks regular files and supported ZIP members in the filesystem rooted at root.
 // Locations are prefixed with the filesystem name. The walk does not follow symlinks.
 func FS(ctx context.Context, counter *stats.Stats, root fs.FS, name string, opts ...Option) iter.Seq2[model.Entry, error] {
-	return walkFS(ctx, counter, root, name, nil, opts...)
+	return walkFS(ctx, counter, root, name, name, nil, opts...)
 }
 
-func walkFS(ctx context.Context, counter *stats.Stats, root fs.FS, name string, source *os.Root, opts ...Option) iter.Seq2[model.Entry, error] {
+func walkFS(ctx context.Context, counter *stats.Stats, root fs.FS, name, scope string, source *os.Root, opts ...Option) iter.Seq2[model.Entry, error] {
 	if root == nil {
 		slog.WarnContext(ctx, "root is nil: not iterating")
 		return nil
@@ -49,6 +53,7 @@ func walkFS(ctx context.Context, counter *stats.Stats, root fs.FS, name string, 
 				source:  source,
 				abspath: filepath.Join(name, path),
 				path:    path,
+				scope:   scope,
 			}
 			eligible, yieldErr := entry.inspect(d, err, counter)
 			if !eligible {
@@ -71,6 +76,7 @@ type fsEntry struct {
 	source  *os.Root
 	abspath string
 	path    string
+	scope   string
 	info    fs.FileInfo
 	infoErr error
 }
@@ -102,6 +108,10 @@ func (e *fsEntry) inspect(d fs.DirEntry, walkErr error, counter *stats.Stats) (b
 // returns the filesystem:///absolute/path/to/the/file
 func (e fsEntry) Location() string {
 	return "filesystem://" + e.abspath
+}
+
+func (e fsEntry) Observation() model.Observation {
+	return model.FilesystemObservation(e.scope, e.path)
 }
 
 // FilesystemSource returns the borrowed root and slash-separated name for

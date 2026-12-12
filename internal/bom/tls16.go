@@ -11,7 +11,7 @@ import (
 func (b *Builder) componentForRender(component *cdx.Component) cdx.Component {
 	if b.tls16Properties(component) != nil {
 		// Keep the raw references available for future port observations.
-		return cloneOnStore(*component)
+		return cloneOnStore(*component, componentOccurrences(component.Evidence))
 	}
 	return *component
 }

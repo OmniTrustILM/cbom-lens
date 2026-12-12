@@ -37,6 +37,7 @@ func Test_Detect_JKS_Truststore(t *testing.T) {
 	got, err := d.Scan(t.Context(), jksBytes, "testpath")
 	require.NoError(t, err)
 	require.Len(t, got, 1)
+	require.Equal(t, "alias1", got[0].Member)
 }
 
 func Test_Detect_JKS_PrivateKeyEntry_WithChain(t *testing.T) {
@@ -73,6 +74,9 @@ func Test_Detect_JKS_PrivateKeyEntry_WithChain(t *testing.T) {
 	got, err := d.Scan(t.Context(), buf.Bytes(), "testpath")
 	require.NoError(t, err)
 	require.Len(t, got, 2)
+	for _, hit := range got {
+		require.Equal(t, "leaf", hit.Member)
+	}
 }
 
 func Test_JKS_Edge_Cases(t *testing.T) {

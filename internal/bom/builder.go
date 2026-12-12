@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"maps"
 	"reflect"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -22,23 +21,15 @@ import (
 	"github.com/google/uuid"
 )
 
-var programVersion string
-
-func init() {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		programVersion = "unknown"
-	} else {
-		programVersion = info.Main.Version
-	}
-}
-
 // Builder is a builder pattern for a CycloneDX BOM structure
 type Builder struct {
-	version      cdx.SpecVersion
-	validator    Validator
-	components   map[string]*cdx.Component
-	dependencies map[string]*[]string
+	version          cdx.SpecVersion
+	validator        Validator
+	subject          *cdx.Component
+	generatorVersion string
+	components       map[string]*cdx.Component
+	services         map[string]cdx.Service
+	dependencies     map[string]*[]string
 	// rels are crypto relationships a converter stated outright, keyed by the
 	// whole edge so the same request seen at two paths contributes one. Held
 	// with the converter's raw refs; model() canonicalises them alongside the
@@ -73,15 +64,32 @@ func NewBuilder(config model.CBOM) (*Builder, error) {
 		return nil, fmt.Errorf("preparing the %s schema set: %w", config.Version, err)
 	}
 
+	var subject *cdx.Component
+	if config.Subject != nil {
+		subject = &cdx.Component{
+			Type:    cdx.ComponentType(config.Subject.Type),
+			Name:    config.Subject.Name,
+			Version: config.Subject.Version,
+		}
+	}
+
 	return &Builder{
 		version:      version,
 		validator:    validator,
+		subject:      subject,
 		components:   make(map[string]*cdx.Component),
+		services:     make(map[string]cdx.Service),
 		dependencies: make(map[string]*[]string),
 		rels:         make(map[cbom.Relationship]struct{}),
 		clock:        func() time.Time { return time.Now().UTC() },
 		serial:       func() string { return "urn:uuid:" + uuid.New().String() },
 	}, nil
+}
+
+// WithGeneratorVersion records the version of the executable producing the BOM.
+func (b *Builder) WithGeneratorVersion(version string) *Builder {
+	b.generatorVersion = version
+	return b
 }
 
 func (b *Builder) WithCounter(counter *stats.Stats) *Builder {
@@ -110,7 +118,7 @@ func (b *Builder) WithSerial(f func() string) *Builder {
 // per bom-ref, plus the detection's dependency edges, unioned per ref. A repeat
 // of a bom-ref does not replace the component already held -- what the second
 // detection knows and the first does not is merged into it explicitly, which
-// includes its evidence location, its related-crypto-material format, its
+// includes its evidence occurrences, its related-crypto-material format, its
 // certificate source_format, and the suites and references of a port TLS
 // protocol shared by multiple endpoints in CycloneDX 1.6. Two detections
 // naming one ref also describe the same asset's dependency edges, so
@@ -123,7 +131,7 @@ func (b *Builder) WithSerial(f func() string) *Builder {
 // copies: cloneOnStore detaches the parts the Builder writes to -- evidence, and
 // the cryptoProperties a Builder writer can reach, meaning the certificate and
 // related-material refs down to securedBy and the ikev2 transform slices -- so
-// neither a later merge, a later evidence location, nor the bom-ref
+// neither a later merge, a later occurrence, nor the bom-ref
 // canonicalisation performed on every BOM()/AsJSON() call is observable through
 // the model.Detection the caller still holds. Everything else reachable from a
 // stored component remains the caller's memory: licenses, pedigree, external
@@ -211,14 +219,11 @@ func (b *Builder) appendDetection(ctx context.Context, detection model.Detection
 			mergeCertificateFileExtension(stored, &compo)
 			mergeCertificateSourceFormat(ctx, stored, &compo)
 			b.mergeTLS16(detection.Type, stored, &compo)
-			addEvidenceLocation(stored, detection.Location)
+			b.mergeDetectionEvidence(stored, compo, detection)
 			continue
 		}
-		// Clone BEFORE addEvidenceLocation, not after: addEvidenceLocation is
-		// itself one of the writers being contained, so a copy taken after it
-		// ran would already have clobbered the caller's Evidence.
-		owned := cloneOnStore(compo)
-		addEvidenceLocation(&owned, detection.Location)
+		owned := cloneOnStore(compo, nil)
+		b.mergeDetectionEvidence(&owned, compo, detection)
 		b.components[owned.BOMRef] = &owned
 	}
 }
@@ -232,10 +237,8 @@ func (b *Builder) appendDetection(ctx context.Context, detection model.Detection
 // below is here because a named writer reaches it -- this is not a deep copy
 // and must not drift into one.
 //
-// Evidence, because addEvidenceLocation allocates one only when the component
-// arrives without it. Converter.Leak brings its own, carrying the line number
-// gitleaks reported, and the occurrence set is rebuilt from locations alone --
-// so writing through the caller's Evidence silently erased that line.
+// Evidence carries the supplied occurrences. Ingestion rebuilds the slice from
+// detections, and rendering keeps the aggregated occurrences.
 // RelatedCryptoMaterialProperties, because mergeRelatedCryptoMaterialFormat
 // writes format into it and, on the arm where the stored component has none,
 // hangs a freshly allocated one off cryptoProperties. CertificateProperties,
@@ -268,9 +271,10 @@ func (b *Builder) appendDetection(ctx context.Context, detection model.Detection
 // there. A producer that starts to, or a Builder write aimed at anything else on
 // cdx.Component, has to extend this helper, or it will quietly reach into the
 // caller's detection again.
-func cloneOnStore(compo cdx.Component) cdx.Component {
+func cloneOnStore(compo cdx.Component, occurrences *[]cdx.EvidenceOccurrence) cdx.Component {
 	if compo.Evidence != nil {
 		ev := *compo.Evidence
+		ev.Occurrences = occurrences
 		compo.Evidence = &ev
 	}
 	if compo.CryptoProperties == nil {
@@ -503,11 +507,16 @@ func (b *Builder) model(ctx context.Context) cbom.BOMModel {
 	}
 
 	return cbom.BOMModel{
-		Assets:       assets,
-		Rels:         rels,
-		SerialNumber: b.serial(),
-		Timestamp:    b.clock().Format(time.RFC3339),
-		StatsProps:   statsProps,
+		Assets: assets,
+		Rels:   rels,
+		Services: slices.SortedFunc(maps.Values(b.services), func(a, b cdx.Service) int {
+			return strings.Compare(a.BOMRef, b.BOMRef)
+		}),
+		SerialNumber:     b.serial(),
+		Timestamp:        b.clock().Format(time.RFC3339),
+		Subject:          b.subject,
+		GeneratorVersion: b.generatorVersion,
+		StatsProps:       statsProps,
 	}
 }
 
@@ -622,41 +631,6 @@ func (b *Builder) validateAs(version cdx.SpecVersion, raw []byte) error {
 		return fmt.Errorf("refusing to emit a CBOM that fails %s schema validation: %w", version, err)
 	}
 	return nil
-}
-
-// Add (append) an evidence.occurrence location if non-empty.
-// ensures location is present only once
-func addEvidenceLocation(c *cdx.Component, locations ...string) {
-	if c == nil || locations == nil {
-		return
-	}
-	if c.Evidence == nil {
-		c.Evidence = &cdx.Evidence{}
-	}
-	if c.Evidence.Occurrences == nil {
-		c.Evidence.Occurrences = &[]cdx.EvidenceOccurrence{}
-	}
-
-	stored := make(map[string]struct{})
-	for _, occ := range *c.Evidence.Occurrences {
-		stored[occ.Location] = struct{}{}
-	}
-	for _, loc := range locations {
-		stored[loc] = struct{}{}
-	}
-
-	if len(stored) == 0 {
-		return
-	}
-
-	occurences := make([]cdx.EvidenceOccurrence, 0, len(stored))
-	for _, loc := range slices.Sorted(maps.Keys(stored)) {
-		occurences = append(occurences, cdx.EvidenceOccurrence{
-			Location: loc,
-		})
-	}
-
-	c.Evidence.Occurrences = &occurences
 }
 
 // mergeDependsOn folds one detection's dependency entry into the edges already

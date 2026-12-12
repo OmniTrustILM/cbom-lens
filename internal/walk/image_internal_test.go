@@ -26,10 +26,25 @@ func TestImageZIPMembers(t *testing.T) {
 		zipFixtureMember{name: "META-INF/LEGACY.RSA", data: "ignored"},
 		zipFixtureMember{name: "META-INF/readme.txt", data: "ignored"},
 	)
+	img, cacheDir := provenanceFixtureImage(t, "fixture:v1", "app.apk", archive)
+	var entries []model.Entry
+	globs := resolveZIPGlobs([]Option{WithZIPGlobs(nil, []string{"*.RSA", "*.txt"})})
+	for entry, err := range image1(t.Context(), stats.New(t.Name()), "podman", "fixture:v1", img, globs) {
+		require.NoError(t, err)
+		entries = append(entries, entry)
+	}
+	require.Len(t, entries, 1)
+	require.NoDirExists(t, cacheDir)
+	require.Equal(t, "container://podman/v1/app.apk!/META-INF/CERT.PEM", entries[0].Location())
+	require.Equal(t, "certificate", entryText(t, entries[0]))
+}
+
+func provenanceFixtureImage(t *testing.T, tag, filename string, data []byte) (*image.Image, string) {
+	t.Helper()
 	var layerData bytes.Buffer
 	tw := tar.NewWriter(&layerData)
-	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "app.apk", Mode: 0o644, Size: int64(len(archive))}))
-	_, err := tw.Write(archive)
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: filename, Mode: 0o644, Size: int64(len(data))}))
+	_, err := tw.Write(data)
 	require.NoError(t, err)
 	require.NoError(t, tw.Close())
 	layer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) {
@@ -39,20 +54,14 @@ func TestImageZIPMembers(t *testing.T) {
 	container, err := mutate.AppendLayers(empty.Image, layer)
 	require.NoError(t, err)
 	cacheDir := t.TempDir()
-	img := image.New(container, file.NewTempDirGenerator("zip-test"), cacheDir, image.WithTags("fixture:v1"))
+	digest, err := container.Digest()
+	require.NoError(t, err)
+	img := image.New(container, file.NewTempDirGenerator("image-test"), cacheDir,
+		image.WithTags(tag), image.WithManifestDigest(digest.String()))
 	t.Cleanup(func() { require.NoError(t, img.Cleanup()) })
 	require.NoError(t, img.Read(t.Context()))
 
-	var entries []model.Entry
-	globs := resolveZIPGlobs([]Option{WithZIPGlobs(nil, []string{"*.RSA", "*.txt"})})
-	for entry, err := range image1(t.Context(), stats.New(t.Name()), "podman", img, globs) {
-		require.NoError(t, err)
-		entries = append(entries, entry)
-	}
-	require.Len(t, entries, 1)
-	require.NoDirExists(t, cacheDir)
-	require.Equal(t, "container://podman/v1/app.apk!/META-INF/CERT.PEM", entries[0].Location())
-	require.Equal(t, "certificate", entryText(t, entries[0]))
+	return img, cacheDir
 }
 
 func TestIsHardLink(t *testing.T) {

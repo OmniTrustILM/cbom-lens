@@ -2,6 +2,7 @@ package walk
 
 import (
 	"archive/tar"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 	"io/fs"
 	"iter"
 	"log/slog"
+	"net/url"
+	"strings"
 	"sync/atomic"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/log"
@@ -20,6 +23,7 @@ import (
 	"github.com/anchore/stereoscope/pkg/filetree"
 	"github.com/anchore/stereoscope/pkg/filetree/filenode"
 	"github.com/anchore/stereoscope/pkg/image"
+	"github.com/google/go-containerregistry/pkg/name"
 
 	"github.com/moby/moby/client"
 )
@@ -90,7 +94,7 @@ func Images(parentContext context.Context, counter *stats.Stats, configs model.C
 				}
 
 				slog.DebugContext(ctx, "scanning", "image", ident)
-				for entry, err := range image1(ctx, counter, cc.Name, img, globs) {
+				for entry, err := range image1(ctx, counter, cc.Name, name, img, globs) {
 					if !yield(entry, err) {
 						return
 					}
@@ -101,13 +105,14 @@ func Images(parentContext context.Context, counter *stats.Stats, configs model.C
 }
 
 // image1 walks regular files and supported ZIP members in an OCI image's squashed layers.
-func image1(ctx context.Context, counter *stats.Stats, name string, image *image.Image, globs zipGlobs) iter.Seq2[model.Entry, error] {
+func image1(ctx context.Context, counter *stats.Stats, name, requested string, image *image.Image, globs zipGlobs) iter.Seq2[model.Entry, error] {
 	if image == nil {
 		return func(yield func(model.Entry, error) bool) {
 			yield(nil, errors.New("image is nil"))
 		}
 	}
 
+	origin := imageOrigin(image.Metadata, requested)
 	return func(yield func(model.Entry, error) bool) {
 		refs := newImageRefs(func() {
 			if err := image.Cleanup(); err != nil {
@@ -123,7 +128,7 @@ func image1(ctx context.Context, counter *stats.Stats, name string, image *image
 				return nil
 			}
 			refs.acquire()
-			entry := dentry{name: name, node: node, image: image, refs: refs}
+			entry := dentry{name: name, node: node, image: image, refs: refs, origin: origin}
 			if !yieldWithZIP(ctx, counter, globs, entry, nil, yield) {
 				close(done)
 			}
@@ -150,6 +155,44 @@ func image1(ctx context.Context, counter *stats.Stats, name string, image *image
 		}
 		_ = image.SquashedTree().Walk(fn, &cond)
 	}
+}
+
+func imageOrigin(metadata image.Metadata, requested string) model.ObservationOrigin {
+	origin := model.ObservationOrigin{Kind: model.OriginImage, Digest: metadata.ManifestDigest}
+	if digest, err := name.NewDigest(requested); err == nil {
+		origin.Scope, origin.Digest = digest.Name(), digest.DigestStr()
+		return origin
+	}
+	origin.Scope = imageTagScope(metadata.Tags, requested)
+	for _, value := range metadata.RepoDigests {
+		ref, err := name.NewDigest(value)
+		if err != nil {
+			continue
+		}
+		if origin.Scope == "" {
+			origin.Scope = ref.Name()
+		}
+		if strings.HasPrefix(origin.Scope, ref.Context().Name()+":") || origin.Scope == ref.Name() {
+			origin.Digest = ref.DigestStr()
+			break
+		}
+	}
+	origin.Scope = cmp.Or(origin.Scope, origin.Digest, metadata.ID)
+	return origin
+}
+
+func imageTagScope(tags []name.Tag, requested string) string {
+	if len(tags) == 0 {
+		return ""
+	}
+	if requestedTag, err := name.NewTag(requested); err == nil {
+		for _, tag := range tags {
+			if tag.Name() == requestedTag.Name() {
+				return tag.Name()
+			}
+		}
+	}
+	return tags[0].Name()
 }
 
 // isHardLink reports whether the layer tar recorded node as a hardlink. Since
@@ -236,10 +279,11 @@ func imageNames(ctx context.Context, cli *client.Client, cfg model.ContainerConf
 // dentry implements model.Entry for an image file node
 // uses OpenReference and FileCatalog.Get for Open/Stat operations
 type dentry struct {
-	name  string
-	node  filenode.FileNode
-	image *image.Image
-	refs  *imageRefs
+	name   string
+	node   filenode.FileNode
+	image  *image.Image
+	refs   *imageRefs
+	origin model.ObservationOrigin
 }
 
 // Release tells the image that this entry has been scanned.
@@ -257,6 +301,15 @@ func (e dentry) Location() string {
 	}
 
 	return "container://" + e.name + "/" + imageRef + string(e.node.RealPath)
+}
+
+func (e dentry) Observation() model.Observation {
+	host := cmp.Or(e.name, "image")
+	if strings.Trim(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") != "" {
+		host = "image"
+	}
+	location := url.URL{Scheme: "container", Host: host, Path: "/" + e.origin.Scope + string(e.node.RealPath)}
+	return model.Observation{Location: location.String(), Context: model.ObservationContext{Origin: e.origin}}
 }
 
 func (e dentry) Open() (io.ReadCloser, error) {

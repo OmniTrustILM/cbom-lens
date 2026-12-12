@@ -219,6 +219,46 @@ func TestNmapDirectTLSEvidenceDistinguishesIPv4AndIPv6(t *testing.T) {
 	require.Contains(t, raw, `"location": "tcp://[::1]:443"`)
 }
 
+func TestNmapEvidenceSurvivesWithoutListenerAddress(t *testing.T) {
+	scan := model.Nmap{Ports: []model.NmapPort{{
+		PortNumber: 443,
+		Protocol:   "tcp",
+		Service:    model.NmapService{Name: "https"},
+		Ciphers: []model.SSLEnumCiphers{{Name: "TLSv1.3", Ciphers: []model.SSLCipher{{
+			Name: "TLS_AES_128_GCM_SHA256",
+		}}}},
+	}}}
+	for _, version := range []string{"1.6", "1.7"} {
+		t.Run(version, func(t *testing.T) {
+			builder, err := NewBuilder(model.CBOM{Version: version})
+			require.NoError(t, err)
+			converter := cdxprops.NewConverter().WithTLSCapabilities(version == "1.7")
+			builder.AppendDetections(t.Context(), converter.Nmap(t.Context(), scan)...)
+
+			var document cdx.BOM
+			require.NoError(t, json.Unmarshal(encodedObservationBOM(t, builder), &document))
+			require.Nil(t, document.Services)
+			require.NotNil(t, document.Components)
+			require.NotEmpty(t, *document.Components)
+			for _, component := range *document.Components {
+				require.NotNil(t, component.Evidence)
+				require.NotNil(t, component.Evidence.Occurrences)
+				require.Len(t, *component.Evidence.Occurrences, 1)
+				occurrence := (*component.Evidence.Occurrences)[0]
+				require.Equal(t, "tcp port 443", occurrence.Location)
+				var details observationContext
+				require.NoError(t, json.Unmarshal([]byte(occurrence.AdditionalContext), &details))
+				require.Equal(t, model.ObservationOrigin{Kind: model.OriginNetwork}, details.Origin)
+				require.Equal(t, model.ObservationTarget{Service: "tls"}, details.Target)
+				require.Empty(t, details.ServiceRef)
+				require.Equal(t, "TLSv1.3", details.Protocol)
+				require.Equal(t, model.NmapCipherDetector, details.Detector)
+				require.Equal(t, model.EvidenceSuccessfulProbe, details.Role)
+			}
+		})
+	}
+}
+
 func nmapTLSBOM(t *testing.T, version string, scans ...model.Nmap) (map[string]cdx.CryptoProtocolProperties, string) {
 	t.Helper()
 	ctx := t.Context()

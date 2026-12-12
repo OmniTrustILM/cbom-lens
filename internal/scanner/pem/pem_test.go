@@ -40,7 +40,7 @@ func TestDetector(t *testing.T) {
 				return given{
 					data: pemData,
 					bundle: model.PEMBundle{
-						Certificates: []model.CertHit{{Cert: cert.Cert, Source: "PEM", Location: "test.pem"}},
+						Certificates: []model.CertHit{{Cert: cert.Cert, Source: "PEM", Location: "test.pem", Line: new(1), Offset: new(0)}},
 						RawBlocks: []model.PEMBlock{
 							{Type: "CERTIFICATE", Order: 0, Bytes: cert.Der, Headers: map[string]string{}},
 						},
@@ -220,16 +220,20 @@ func TestDetector(t *testing.T) {
 
 				var buf bytes.Buffer
 				buf.Write(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Der}))
+				intermediateOffset := buf.Len()
+				intermediateLine := 1 + bytes.Count(buf.Bytes(), []byte{'\n'})
 				buf.Write(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: intermediate.Der}))
+				rootOffset := buf.Len()
+				rootLine := 1 + bytes.Count(buf.Bytes(), []byte{'\n'})
 				buf.Write(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Der}))
 
 				return given{
 					data: buf.Bytes(),
 					bundle: model.PEMBundle{
 						Certificates: []model.CertHit{
-							{Cert: leaf.Cert, Source: "PEM", Location: "test.pem"},
-							{Cert: intermediate.Cert, Source: "PEM", Location: "test.pem"},
-							{Cert: root.Cert, Source: "PEM", Location: "test.pem"},
+							{Cert: leaf.Cert, Source: "PEM", Location: "test.pem", Line: new(1), Offset: new(0)},
+							{Cert: intermediate.Cert, Source: "PEM", Location: "test.pem", Line: new(intermediateLine), Offset: new(intermediateOffset)},
+							{Cert: root.Cert, Source: "PEM", Location: "test.pem", Line: new(rootLine), Offset: new(rootOffset)},
 						},
 						RawBlocks: []model.PEMBlock{
 							{Type: "CERTIFICATE", Order: 0, Bytes: leaf.Der, Headers: map[string]string{}},

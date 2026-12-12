@@ -25,7 +25,7 @@ CBOM Lens uses the first path selected in this order.
 
 If no path is selected and neither default file exists, Lens creates a configuration at the user location and runs with it. The generated configuration enables the filesystem source with `paths: []`, sets `service.dir: .`, enables verbose logging and the `ilm` extension, and probes the environment for available container sockets and port scanning. Use an explicit configuration to select your scan scope and destination.
 
-Lens validates YAML using its embedded CUE schema, decodes the fields, and expands `$NAME` and `${NAME}` in string values and string lists. An unset variable expands to an empty string. URL fields must start with a literal `http://` or `https://` to satisfy validation, so use a form such as `https://${REPOSITORY_HOST}`. [Configuration schema](https://github.com/OmniTrustILM/cbom-lens/blob/main/internal/model/config.cue).
+Lens validates YAML using its embedded CUE schema, decodes the fields, and expands `$NAME` and `${NAME}` in string values and string lists outside `cbom.subject`. An unset variable expands to an empty string. URL fields must start with a literal `http://` or `https://` to satisfy validation, so use a form such as `https://${REPOSITORY_HOST}`. [Configuration schema](https://github.com/OmniTrustILM/cbom-lens/blob/main/internal/model/config.cue).
 
 ## Top-level fields
 
@@ -118,5 +118,25 @@ See [TCP endpoints](scanning-sources.md#tcp-endpoints) for backend selection, co
 | --- | --- |
 | `version` | `"1.6"` or `"1.7"`. Release 1.1.1 defaults to `"1.6"`. Current source builds default to `"1.7"`. |
 | `extensions` | Optional string list. Use `ilm` to add [ILM-specific properties](integration-ilm.md#ilm-extension). |
+| `subject` | Optional component declaration for the scan. Use a `type` supported by the selected CycloneDX schema, a nonblank `name`, and an optional `version` string. |
 
-See [CBOM output format](cbom-format.md) for version-specific fields.
+This manual scan declares the application described by the files in the `fixture` directory beside the configuration file.
+
+```yaml
+version: 0
+service:
+  mode: manual
+filesystem:
+  enabled: true
+  paths: [fixture]
+cbom:
+  version: "1.7"
+  subject:
+    type: application
+    name: example-service
+    version: "2.4.0"
+```
+
+Manual and timer scans use the subject from their configuration. A discovery job that supplies scan settings replaces the startup scan settings for one run. Include `cbom.subject` in the job settings to declare a subject for that run. Omit it from the job settings to produce a CBOM without a subject. The next discovery job uses the configured default unless it supplies its own settings.
+
+For metadata and other version-specific output fields, see [CBOM output format](cbom-format.md).

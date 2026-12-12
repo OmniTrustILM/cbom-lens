@@ -59,15 +59,16 @@ type TLSInfo struct {
 	OID     string
 }
 
-func (c Converter) parseNmap(ctx context.Context, address string, port model.NmapPort) (compos []cdx.Component, deps []cdx.Dependency, services []cdx.Service, err error) {
+func (c Converter) parseNmap(ctx context.Context, address string, port model.NmapPort, evidence *networkEvidence) (compos []cdx.Component, deps []cdx.Dependency, services []cdx.Service, err error) {
 	tunnelOrService := cmp.Or(port.Service.Tunnel, port.Service.Name)
 
 	switch {
 	case tunnelOrService == "ssh":
 		compos = append(compos, c.sshToCompos(ctx, port)...)
+		evidence.recordSSH(compos)
 	case tunnelOrService == "ssl", tunnelOrService == "http", tunnelOrService == "https", tunnelOrService == "https-alt",
 		port.HasTLSProbeEvidence(), hasMailTLSEvidence(port):
-		compos = append(compos, c.tlsToCompos(ctx, address, port)...)
+		compos = append(compos, c.tlsToCompos(ctx, address, port, evidence)...)
 	default:
 		slog.WarnContext(ctx, "can't parse unsupported nmap service: ignoring", "service_name", port.Service.Name, "tunnel", port.Service.Tunnel)
 	}
@@ -90,8 +91,9 @@ func (c Converter) sshToCompos(_ context.Context, port model.NmapPort) []cdx.Com
 	return ret
 }
 
-func (c Converter) tlsToCompos(ctx context.Context, address string, port model.NmapPort) []cdx.Component {
+func (c Converter) tlsToCompos(ctx context.Context, address string, port model.NmapPort, evidence *networkEvidence) []cdx.Component {
 	compos := c.tlsCertificates(ctx, port.TLSCerts)
+	evidence.recordCertificates(compos, model.SSLEnumCiphers{}, "nmap:ssl-cert")
 	portRefs, portAuthSize := tlsCertificateReference(compos)
 	var endpoint string
 	if c.tlsCapabilities {
@@ -106,8 +108,9 @@ func (c Converter) tlsToCompos(ctx context.Context, address string, port model.N
 			certificates := c.tlsCertificates(ctx, []model.CertHit{*cipher.Certificate})
 			refs, authSize = tlsCertificateReference(certificates)
 			compos = append(compos, certificates...)
+			evidence.recordCertificates(certificates, cipher, cipher.Certificate.Source)
 		}
-		compos = append(compos, c.tlsCipherToCompos(ctx, cipher, refs, authSize, endpoint)...)
+		compos = append(compos, c.tlsCipherToCompos(ctx, cipher, refs, authSize, endpoint, evidence)...)
 	}
 	return compos
 }
@@ -189,7 +192,7 @@ func (cv Converter) parseTLSCiphers(ctx context.Context, row model.SSLEnumCipher
 	useWireEvidence := observedOnly || row.DirectProbe
 	ret := make([]cipherSuite, 0, len(row.Ciphers))
 	for _, c := range row.Ciphers {
-		s := cipherSuite{name: c.Name}
+		s := cipherSuite{name: c.Name, detectors: c.Detectors}
 		if cv.tlsCapabilities {
 			s.tlsGroups = sortedTLSNames(c.TLSGroups)
 			s.tlsSignatureSchemes = sortedTLSNames(c.TLSSignatureSchemes)
@@ -307,6 +310,7 @@ func cipherSuiteIdentifiers(code CipherSuiteCode) []string {
 }
 
 type cipherSuite struct {
+	detectors           []string
 	name                string
 	compos              []cdx.Component
 	identifiers         []string
@@ -342,7 +346,7 @@ func (c cipherSuite) cdx() cdx.CipherSuite {
 	}
 }
 
-func (c Converter) tlsCipherToCompos(ctx context.Context, cipher model.SSLEnumCiphers, cryptoRefArray *[]cdx.BOMReference, authKeyLen, endpoint string) []cdx.Component {
+func (c Converter) tlsCipherToCompos(ctx context.Context, cipher model.SSLEnumCiphers, cryptoRefArray *[]cdx.BOMReference, authKeyLen, endpoint string, evidence *networkEvidence) []cdx.Component {
 	info := ParseTLSInfo(cipher.Name)
 
 	var compos []cdx.Component
@@ -351,6 +355,7 @@ func (c Converter) tlsCipherToCompos(ctx context.Context, cipher model.SSLEnumCi
 	for _, cs := range c.parseTLSCiphers(ctx, cipher, authKeyLen) {
 		compos = append(compos, cs.compos...)
 		suites = append(suites, cs.cdx())
+		evidence.recordTLSAlgorithms(cs.compos, cipher, cs.detectors)
 	}
 
 	var suitesp *[]cdx.CipherSuite
@@ -380,6 +385,7 @@ func (c Converter) tlsCipherToCompos(ctx context.Context, cipher model.SSLEnumCi
 	if c.tlsCapabilities {
 		protoCompo.Description = startTLSDescription(cipher.STARTTLS)
 	}
+	evidence.recordTLSProtocol(protoCompo, cipher)
 	return append([]cdx.Component{protoCompo}, compos...)
 }
 

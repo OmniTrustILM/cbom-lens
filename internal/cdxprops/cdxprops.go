@@ -7,10 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
-	"net"
-	"net/netip"
-	"os"
-	"strconv"
 	"strings"
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
@@ -127,54 +123,70 @@ func (c Converter) CertHit(ctx context.Context, hit model.CertHit) *model.Detect
 		Location:     hit.Location,
 		Components:   compos,
 		Dependencies: deps,
+		Observations: certObservations(hit),
 	}
+}
+
+func certObservations(hit model.CertHit) []model.Observation {
+	origin := model.ObservationOrigin{Member: hit.Member}
+	switch hit.Source {
+	case "JKS", "JCEKS", "PKCS12", "PKCS12-PEM":
+		origin.Kind = model.OriginKeystore
+	}
+	if origin == (model.ObservationOrigin{}) && hit.Line == nil && hit.Offset == nil {
+		return nil
+	}
+	return []model.Observation{{
+		Location: hit.Location,
+		Line:     hit.Line,
+		Offset:   hit.Offset,
+		Context:  model.ObservationContext{Origin: origin, Detector: strings.ToLower(hit.Source)},
+	}}
 }
 
 // Nmap converts nmap port scanning results into detections with CycloneDX components, dependencies and services.
 //
-// Explicit targets, native TCP detections, and directly verified TLS endpoints
-// use the listener address. Other detections use the system hostname.
-//
 // Returns nil if an error is encountered during processing.
 // For empty nmap port scanning results, empty slice (not nil) is returned.
-func (c Converter) Nmap(ctx context.Context, nmap model.Nmap) []model.Detection {
-
-	hostname, err := os.Hostname()
-	if err != nil {
-		hostname = "N/A"
-	}
-	address, _ := netip.ParseAddr(nmap.Address)
-
-	detections := make([]model.Detection, len(nmap.Ports))
-	for i, port := range nmap.Ports {
-		compos, deps, services, err := c.parseNmap(ctx, nmap.Address, port)
+func (c Converter) Nmap(ctx context.Context, inventory model.Nmap) []model.Detection {
+	detections := make([]model.Detection, len(inventory.Ports))
+	for i, port := range inventory.Ports {
+		evidence := newNetworkEvidence(inventory, port)
+		compos, deps, services, err := c.parseNmap(ctx, inventory.Address, port, &evidence)
 
 		if err != nil {
 			slog.WarnContext(ctx, "failed to parse nmap", "error", err)
 			return nil
 		}
 
-		portNumber := strconv.Itoa(port.PortNumber)
-		endpoint := hostname + ":" + portNumber
-		if address.IsValid() && (nmap.ExplicitTarget || nmap.Source == model.NativeTCPScanSource || port.HasTLSProbeEvidence()) {
-			endpoint = net.JoinHostPort(address.String(), portNumber)
-		}
 		detections[i] = model.Detection{
-			Source:       cmp.Or(nmap.Source, "NMAP"),
+			Source:       cmp.Or(inventory.Source, "NMAP"),
 			Type:         model.DetectionTypePort,
-			Location:     port.Protocol + "://" + endpoint,
+			Location:     evidence.location(),
 			Components:   compos,
 			Dependencies: deps,
 			Services:     services,
+			Observations: evidence.observations,
 		}
 	}
 
 	return detections
 }
 
+func appendCertificateObservations(observations []model.Observation, detection *model.Detection) []model.Observation {
+	for _, observation := range detection.Observations {
+		for _, component := range detection.Components {
+			observation.AssetRef = component.BOMRef
+			observations = append(observations, observation)
+		}
+	}
+	return observations
+}
+
 func (c Converter) PEMBundle(ctx context.Context, bundle model.PEMBundle) *model.Detection {
 	var compos []cdx.Component
 	var deps []cdx.Dependency
+	var observations []model.Observation
 
 	for _, cert := range bundle.Certificates {
 		d := c.CertHit(ctx, cert)
@@ -183,6 +195,7 @@ func (c Converter) PEMBundle(ctx context.Context, bundle model.PEMBundle) *model
 		}
 		compos = append(compos, d.Components...)
 		deps = append(deps, d.Dependencies...)
+		observations = appendCertificateObservations(observations, d)
 	}
 
 	for _, privKey := range bundle.PrivateKeys {
@@ -270,6 +283,7 @@ func (c Converter) PEMBundle(ctx context.Context, bundle model.PEMBundle) *model
 		Location:     bundle.Location,
 		Components:   compos,
 		Dependencies: deps,
+		Observations: observations,
 		// Carried for the same reason the dependencies above are: an edge the
 		// converter built but the Detection does not carry never reaches the
 		// Builder. This one has no 1.6 field to be recovered from later, so

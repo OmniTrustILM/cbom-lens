@@ -19,25 +19,81 @@ Current source builds default to CycloneDX 1.7. Release 1.1.1 defaults to 1.6 an
 
 The registry fields use closed enumerations. For example, a mapped P-256 curve can appear as `secg/secp256r1`. An omitted registry field means Lens could not establish a registry value from the evidence. Certificate fingerprints appear in component-level `hashes`. See the [registry adoption and compatibility notes](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/appendix-registry-adoption.md) and [port scanner coverage](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/port-scanner-coverage.md).
 
+## Generator and subject
+
+Consumers that previously read `metadata.component` to identify CBOM-Lens can read `metadata.tools.components` in current CycloneDX 1.6 and 1.7 output. The generator version matches `cbom-lens version`, which reports the release stamp or `dev` for an unstamped development build.
+
+A subject declaration populates `metadata.component`. The two relevant fields for the example application appear below. [Configuration reference](configuration.md#cbom).
+
+```json
+{
+  "component": {
+    "type": "application",
+    "name": "example-service",
+    "version": "2.4.0"
+  },
+  "tools": {
+    "components": [
+      { "type": "application", "name": "CBOM-Lens", "version": "dev" }
+    ]
+  }
+}
+```
+
+When a run has no subject declaration, including a mixed scan with no common declared subject, the output omits `metadata.component` and still identifies the generator.
+
+```json
+{
+  "tools": {
+    "components": [
+      { "type": "application", "name": "CBOM-Lens", "version": "dev" }
+    ]
+  }
+}
+```
+
 ## Asset references and evidence
 
 Use `bom-ref` to follow relationships between components. Lens correlates identical assets by content and publishes deterministic UUIDv5-based references that replace internal digests. For example, an algorithm reference uses the form `crypto/algorithm/<name>@<uuid>`. Classical private-key references use the corresponding public key. Some post-quantum private-key references derive from private DER, so someone who already has a candidate key can test whether it appeared in an inventory. [Private-key references](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/pqc-support.md#private-key-references).
 
 References can change when a release corrects properties that contribute to the identifier, such as a primitive or key size. Corroborate changes across releases with the component's other properties and evidence.
 
-Look at `evidence.occurrences[].location` for every place a component was observed. The same certificate can appear in an image, a host file, and a TLS listener.
+### Discovery provenance
+
+Each `evidence.occurrences` entry describes a place and claim for a cryptographic asset. A certificate can have one asset reference and separate occurrences for its stored copies and each listener that presented it. Exact repeats with the same location, position and context collapse to one occurrence. Both output versions include this evidence with extensions disabled.
+
+CycloneDX provides the `location`, `line`, `offset` and `symbol` fields. Positions are relative to the scanned content, such as a file or archive member. Line numbers start at 1 and byte offsets start at 0. For the remaining fields, decode the JSON string in `additionalContext`.
+
+| Field | What it describes |
+| --- | --- |
+| `origin.kind`, `origin.scope` | Source and the scope needed to interpret it, such as a filesystem root, full image reference, Registry hive and view, or listener address. |
+| `origin.member`, `origin.digest` | A known archive member or keystore alias and an available image digest. For a keystore inside an archive, the archive member also appears in the location. |
+| `method`, `detector`, `role` | How the evidence was found, the contributing detector, and the claim it supports. Stored inputs use `stored-artifact`. Network detections can report a `successful-probe` or `advertised-option` according to the observed behavior. |
+| `target`, `protocol`, `serviceRef` | The observed endpoint and service, version-specific protocol evidence when available, and the `bom-ref` of the associated entry in `services`. |
+| `observedAt`, `observedUntil`, `side` | Observation time or collection interval and connection side when the collector knows them. The document timestamp records export time. |
+
+Missing fields are omitted. An exported probe records evidence from the scanner’s own interaction with a listener. A protocol or algorithm occurrence with a TLS version is scoped to that version.
+
+A file occurrence can look like this.
 
 ```json
 {
-  "occurrences": [
-    { "location": "container://local-docker/1.0/etc/app/cert.pem" },
-    { "location": "filesystem:///opt/app/cert.pem" },
-    { "location": "tcp://127.0.0.1:8443" }
-  ]
+  "location": "filesystem:///opt/app/cert.pem",
+  "line": 1,
+  "offset": 0,
+  "additionalContext": "{\"origin\":{\"kind\":\"file\",\"scope\":\"/opt/app\"},\"method\":\"file-parse\",\"detector\":\"pem\",\"role\":\"stored-artifact\"}"
 }
 ```
 
-A container location includes the configured engine name, the first tag identifier or the image manifest digest when no tag is available, and the path in the image. For example, `example/app:1.0` contributes `1.0` when it is the first tag. Registry evidence uses locations such as `registry://HKLM:64/SOFTWARE/App/cert`. In newer builds, supported ZIP members use the archive path followed by `!/` and the member path.
+| Source | Location example |
+| --- | --- |
+| Filesystem | `filesystem:///opt/app/cert.pem` |
+| ZIP member | `filesystem:///opt/app/signed.jar!/META-INF/cert%20%231.RSA` |
+| Container image | `container://local-docker/registry.example/team/app:1.0/etc/app/cert.pem` |
+| Windows Registry | `registry://HKLM:64/SOFTWARE/App/cert` |
+| Network listener | `tcp://192.0.2.10:443` or `tcp://[2001:db8::10]:443` |
+
+Image locations now use the full image reference when available, including the repository and tag or digest. Update consumers that extracted a tag from that path. Filesystem, archive and Registry locations percent-encode characters that would otherwise change the meaning of the URI. Network locations use the scanned address when known, including for loopback scans.
 
 ## TLS configuration evidence
 
@@ -45,7 +101,7 @@ With [TLS configuration discovery](configuration.md#tls-configuration-files) ena
 
 The profile component carries configured protocol bounds and ordered groups. An explicit `None` bound records a reset. Configured components have their own references and describe file settings only. Live TLS observations retain separate components.
 
-The native occurrence location identifies the discovered file. Component properties under `cbom-lens:tls-config:` describe evidence from the entry and any includes.
+Each occurrence identifies the source file under the authorized filesystem root, including an included file when the statement came from one. The `line` and section in `symbol` identify its position. The `configuration` role describes a configured profile, directive or parser diagnostic. The `target.ref` contains the percent-encoded root-relative entry and, for a profile, appends `#` and the encoded profile name. Component properties under `cbom-lens:tls-config:` describe the parsed settings and diagnostics.
 
 | Property suffix | Value |
 | --- | --- |

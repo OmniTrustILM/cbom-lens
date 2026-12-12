@@ -63,5 +63,12 @@ func TestLensBundledSSHWithoutPATH(t *testing.T) {
 	}, *component.Properties)
 	require.NotNil(t, component.Evidence)
 	require.NotNil(t, component.Evidence.Occurrences)
-	require.Equal(t, []cdx.EvidenceOccurrence{{Location: "tcp://" + endpoint.String()}}, *component.Evidence.Occurrences)
+	requireTargetLocations(t, component, "tcp://"+endpoint.String())
+	var details model.ObservationContext
+	require.NoError(t, json.Unmarshal([]byte((*component.Evidence.Occurrences)[0].AdditionalContext), &details))
+	require.Equal(t, "native-ssh", details.Detector)
+	require.Equal(t, "ssh-key-probe", details.Method)
+	require.Equal(t, "ssh", details.Target.Service)
+	require.Equal(t, model.EvidenceSuccessfulProbe, details.Role)
+	require.False(t, details.ObservedAt.IsZero())
 }

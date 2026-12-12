@@ -28,45 +28,15 @@ func (emit16) Emit(ctx context.Context, m cbom.BOMModel) cdx.BOM {
 
 	dependencies := regroupDependsOn(m.Rels)
 
-	// Metadata.Properties is non-nil only when a stats counter was attached
-	// (a fresh counter yields a non-nil empty slice, rendered as []).
-	var mp *[]cdx.Property
-	if m.StatsProps != nil {
-		mp = &m.StatsProps
-	}
-
 	return cdx.BOM{
 		JSONSchema:   "https://cyclonedx.org/schema/bom-1.6.schema.json",
 		BOMFormat:    cdx.BOMFormat,
 		SpecVersion:  cdx.SpecVersion1_6,
 		SerialNumber: m.SerialNumber,
 		Version:      1,
-		Metadata: &cdx.Metadata{
-			Timestamp: m.Timestamp,
-			Lifecycles: &[]cdx.Lifecycle{
-				{
-					Name:        "",
-					Phase:       cdx.LifecyclePhaseOperations,
-					Description: "",
-				},
-			},
-			// Identifies CBOM-Lens as the producing tool; part of the golden
-			// 1.6 output.
-			Component: &cdx.Component{
-				Type:    cdx.ComponentTypeApplication,
-				Name:    "CBOM-Lens",
-				Version: programVersion,
-				Manufacturer: &cdx.OrganizationalEntity{
-					Name:    "OmniTrust",
-					Address: &cdx.PostalAddress{},
-					URL: &[]string{
-						"https://www.omnitrust.com",
-					},
-				},
-			},
-			Properties: mp,
-		},
+		Metadata:     emitMetadata(m),
 		Components:   &components,
+		Services:     emittedServices(m.Services),
 		Dependencies: &dependencies,
 		Properties:   &[]cdx.Property{},
 	}

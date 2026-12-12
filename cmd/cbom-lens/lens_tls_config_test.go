@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,7 +81,7 @@ MaxProtocol = TLSv1.3
 					Type             string
 					Properties       []cdx.Property
 					CryptoProperties json.RawMessage
-					Evidence         json.RawMessage
+					Evidence         cdx.Evidence
 				}
 			}
 			require.NoError(t, json.Unmarshal(output, &wire))
@@ -132,9 +133,8 @@ MaxProtocol = TLSv1.3
 				}
 				require.Empty(t, properties, key)
 				require.JSONEq(t, `{"assetType":"protocol","protocolProperties":`+want.protocol+`}`, string(component.CryptoProperties), key)
-				require.JSONEq(t, tlsConfigJSON(t, cdx.Evidence{
-					Occurrences: &[]cdx.EvidenceOccurrence{{Location: "filesystem://" + filepath.Join(root, key.entry)}},
-				}), string(component.Evidence), key)
+				require.NotNil(t, component.Evidence.Occurrences, key)
+				require.ElementsMatch(t, expectedTLSConfigOccurrences(t, root, want), *component.Evidence.Occurrences, key)
 			}
 			require.Empty(t, expected)
 			for _, raw := range []string{
@@ -254,6 +254,37 @@ func expectedTLSConfigWire(t *testing.T) map[tlsConfigWireKey]tlsConfigWireWant 
 		expected[component.key] = component
 	}
 	return expected
+}
+
+func expectedTLSConfigOccurrences(t *testing.T, root string, want tlsConfigWireWant) []cdx.EvidenceOccurrence {
+	t.Helper()
+	target := want.key.entry
+	if want.key.profile != "" {
+		target += "#" + want.key.profile
+	}
+	context := tlsConfigJSON(t, model.ObservationContext{
+		Origin: model.ObservationOrigin{Kind: model.OriginFile, Scope: filepath.ToSlash(root)},
+		Method: "file-parse", Detector: "tls-config", Role: model.EvidenceConfiguration,
+		Target: model.ObservationTarget{Ref: target},
+	})
+	var positions []tlsConfigWirePosition
+	if want.reference != nil && want.key.scope == "" {
+		positions = append(positions, *want.reference)
+	}
+	for _, record := range append(want.settings, want.issues...) {
+		var wire struct{ Source tlsConfigWirePosition }
+		require.NoError(t, json.Unmarshal([]byte(record), &wire))
+		positions = append(positions, wire.Source)
+	}
+	occurrences := make([]cdx.EvidenceOccurrence, 0, len(positions))
+	for _, position := range positions {
+		path := filepath.ToSlash(filepath.Join(root, position.File))
+		location := url.URL{Scheme: "filesystem", Path: "/" + strings.TrimPrefix(path, "/")}
+		occurrences = append(occurrences, cdx.EvidenceOccurrence{
+			Location: location.String(), Line: new(position.Line), Symbol: position.Section, AdditionalContext: context,
+		})
+	}
+	return occurrences
 }
 
 func tlsConfigJSONArray(records []string) string {

@@ -244,6 +244,8 @@ func hostInventory(ctx context.Context, host nmap.Host, address string, explicit
 		Status:         host.Status.State,
 		Ports:          ports,
 		ExplicitTarget: explicitTarget,
+		ScanStartedAt:  time.Time(host.StartTime),
+		ScanEndedAt:    time.Time(host.EndTime),
 	}
 }
 
@@ -286,8 +288,12 @@ func sslEnumCiphers(ctx context.Context, s nmap.Script) []model.SSLEnumCiphers {
 
 	for idx, row := range s.Tables {
 		ciphers[idx] = model.SSLEnumCiphers{
-			Name:    row.Key,
-			Ciphers: cipherSuites(ctx, row.Tables),
+			Name:         row.Key,
+			Ciphers:      cipherSuites(ctx, row.Tables),
+			NmapReported: true,
+		}
+		for i := range ciphers[idx].Ciphers {
+			ciphers[idx].Ciphers[i].Detectors = []string{model.NmapCipherDetector}
 		}
 	}
 
