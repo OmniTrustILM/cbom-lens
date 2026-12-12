@@ -4,9 +4,29 @@ import (
 	"testing"
 	"time"
 
+	cdx "github.com/CycloneDX/cyclonedx-go"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAddSourceEvidenceKeepsExplicitRoles(t *testing.T) {
+	detection := model.Detection{
+		Components: []cdx.Component{{BOMRef: "detector"}, {BOMRef: "source"}},
+		Observations: []model.Observation{{
+			AssetRef: "detector", Context: model.ObservationContext{Role: model.EvidenceSuccessfulProbe},
+		}},
+	}
+	source := model.Observation{Context: model.ObservationContext{Role: model.EvidenceConfiguration}}
+	addSourceEvidence(&detection, source)
+	require.Len(t, detection.Observations, 2)
+	require.Equal(t, model.EvidenceSuccessfulProbe, detection.Observations[0].Context.Role)
+	require.Equal(t, model.EvidenceConfiguration, detection.Observations[1].Context.Role)
+
+	untyped := model.Detection{Components: []cdx.Component{{BOMRef: "fallback"}}}
+	addSourceEvidence(&untyped, model.Observation{})
+	require.Len(t, untyped.Observations, 1)
+	require.Equal(t, model.EvidenceStoredArtifact, untyped.Observations[0].Context.Role)
+}
 
 func TestEntryContextInheritsMissingSourceTimes(t *testing.T) {
 	started := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
@@ -68,5 +88,34 @@ func TestEntryContextInheritsOnlyCompatibleTargetContext(t *testing.T) {
 	} {
 		detector := model.ObservationContext{Target: target, Protocol: "TLSv1.2"}
 		require.Equal(t, detector, entryContext(detector, source))
+	}
+}
+
+func TestEntryContextOnlyInheritsCompatibleOrderedTimes(t *testing.T) {
+	start := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	end := start.Add(time.Minute)
+	earlier, later := start.Add(-time.Second), end.Add(time.Second)
+	const matching = "target"
+	source := model.ObservationContext{
+		Target: model.ObservationTarget{Ref: matching}, ObservedAt: start, ObservedUntil: end,
+	}
+	for _, test := range []struct {
+		name, target           string
+		started, ended         time.Time
+		wantStarted, wantEnded time.Time
+	}{
+		{"compatible target", matching, time.Time{}, later, start, later},
+		{"conflicting target", "different", earlier, time.Time{}, earlier, time.Time{}},
+		{"inherited start after detector end", matching, time.Time{}, earlier, time.Time{}, earlier},
+		{"inherited end before detector start", matching, later, time.Time{}, later, time.Time{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			detector := model.ObservationContext{
+				Target: model.ObservationTarget{Ref: test.target}, ObservedAt: test.started, ObservedUntil: test.ended,
+			}
+			got := entryContext(detector, source)
+			require.Equal(t, test.wantStarted, got.ObservedAt)
+			require.Equal(t, test.wantEnded, got.ObservedUntil)
+		})
 	}
 }

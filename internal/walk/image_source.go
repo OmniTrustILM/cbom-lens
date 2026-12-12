@@ -38,15 +38,11 @@ func containerSource(config model.ContainerConfig, localSourceID string) string 
 }
 
 func engineSocketSource(endpoint *url.URL, localSourceID string) string {
-	if endpoint.Path == "" {
+	if endpoint.Path == "" || localSourceID == "" {
 		return ""
 	}
 	digest := sha256.Sum256([]byte(endpoint.Scheme + "\x00" + endpoint.Host + "\x00" + endpoint.Path))
-	socket := "socket-" + hex.EncodeToString(digest[:12])
-	if localSourceID != "" {
-		return localSourceID + "#" + socket
-	}
-	return socket
+	return localSourceID + "#socket-" + hex.EncodeToString(digest[:12])
 }
 
 func engineAuthority(endpoint *url.URL) string {

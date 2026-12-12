@@ -22,7 +22,7 @@ func addEntryEvidence(entry model.Entry, detections []model.Detection) {
 func addSourceEvidence(detection *model.Detection, source model.Observation) {
 	source.Location = cmp.Or(source.Location, detection.Location)
 	source.Context.Detector = strings.ToLower(detection.Source)
-	source.Context.Role = model.EvidenceStoredArtifact
+	source.Context.Role = cmp.Or(source.Context.Role, model.EvidenceStoredArtifact)
 	switch source.Context.Origin.Kind {
 	case model.OriginArchive, model.OriginImage:
 		source.Context.Method = "artifact-parse"
@@ -96,14 +96,18 @@ func entryContext(details, source model.ObservationContext) model.ObservationCon
 		details.Target.Service = cmp.Or(details.Target.Service, source.Target.Service)
 		details.Side = cmp.Or(details.Side, source.Side)
 		details.Protocol = cmp.Or(details.Protocol, source.Protocol)
-	}
-	if details.ObservedAt.IsZero() {
-		details.ObservedAt = source.ObservedAt
-	}
-	if details.ObservedUntil.IsZero() {
-		details.ObservedUntil = source.ObservedUntil
+		inheritEntryTimes(&details, source)
 	}
 	return details
+}
+
+func inheritEntryTimes(details *model.ObservationContext, source model.ObservationContext) {
+	if details.ObservedAt.IsZero() && (details.ObservedUntil.IsZero() || !source.ObservedAt.After(details.ObservedUntil)) {
+		details.ObservedAt = source.ObservedAt
+	}
+	if details.ObservedUntil.IsZero() && (details.ObservedAt.IsZero() || !source.ObservedUntil.Before(details.ObservedAt)) {
+		details.ObservedUntil = source.ObservedUntil
+	}
 }
 
 func sameEntryTarget(detector, source model.ObservationTarget) bool {

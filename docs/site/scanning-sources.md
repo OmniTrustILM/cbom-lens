@@ -26,7 +26,7 @@ Current source builds also inspect selected signature members of ZIP archives on
 
 Start a Docker daemon or Docker-compatible Podman API service, and run Lens as a user that can access its socket or endpoint. Make the images available through that engine before scanning.
 
-Each engine provides both its image listing and the files Lens scans. Give engines stable `name` values to make the sources easy to recognize in the output. Local sockets receive distinct opaque identifiers in the source evidence, and remote engines use their network authority. See [discovery provenance](cbom-format.md#discovery-provenance).
+Each engine provides both its image listing and the files Lens scans. Give engines stable, distinct `name` values to make the sources easy to recognize in the output. Local sockets receive opaque identifiers qualified by a known local namespace. Remote engines use their network authority. See [discovery provenance](cbom-format.md#discovery-provenance).
 
 This example scans two local engines.
 

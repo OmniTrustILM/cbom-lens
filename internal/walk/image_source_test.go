@@ -29,3 +29,10 @@ func TestContainerSourceDistinguishesLocalEngines(t *testing.T) {
 	require.NotContains(t, first, "/var/run/docker.sock")
 	require.NotContains(t, second, "/var/run/alternate.sock")
 }
+
+func TestContainerSourceOmitsSocketIDWithoutLocalNamespace(t *testing.T) {
+	for _, endpoint := range []string{"unix:///var/run/docker.sock", "npipe:////./pipe/docker_engine"} {
+		require.Empty(t, containerSource(model.ContainerConfig{Host: endpoint}, ""))
+		require.Equal(t, "production engine", containerSource(model.ContainerConfig{Name: "production engine", Host: endpoint}, ""))
+	}
+}
