@@ -47,10 +47,7 @@ var update = flag.Bool("update", false, "update golden files")
 func buildRepresentativeCorpus(t *testing.T) []model.Detection {
 	t.Helper()
 	ctx := context.Background()
-	// Component BOMRefs are content hashes covering implementationPlatform
-	// (runtime.GOARCH); pin the platform so refs — and with them the golden —
-	// are identical on every architecture.
-	conv := cdxprops.NewConverter().WithImplementationPlatform(cdx.ImplementationPlatformX86_64)
+	conv := cdxprops.NewConverter()
 
 	var detections []model.Detection
 
@@ -418,15 +415,12 @@ func TestGolden_OneRSAKeyIsOneAlgorithmAssetInEveryArrivalOrder(t *testing.T) {
 // oneRSAKeyDetections describes a single RSA key four ways, through the real
 // converters: two certificates that differ only in what they permit the key to
 // do, a request to certify it, and the private half in a PEM bundle. Everything
-// that would otherwise vary per run -- the clock, the serial, the architecture
-// the refs are hashed on -- is pinned by the caller or by the converter.
+// that would otherwise vary per run is pinned by the caller or by the converter.
 func oneRSAKeyDetections(t *testing.T, key *rsa.PrivateKey) []model.Detection {
 	t.Helper()
 	ctx := context.Background()
 
-	// Component BOMRefs hash implementationPlatform, so pin it here for the same
-	// reason buildRepresentativeCorpus does.
-	conv := cdxprops.NewConverter().WithImplementationPlatform(cdx.ImplementationPlatformX86_64)
+	conv := cdxprops.NewConverter()
 
 	cert := func(cn string, usage x509.KeyUsage) *x509.Certificate {
 		tmpl := &x509.Certificate{

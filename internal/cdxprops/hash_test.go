@@ -53,6 +53,8 @@ func TestConverter_hashAlgorithmCompo(t *testing.T) {
 			compo := c.hashAlgorithmCompo(tt.scenario)
 			require.NotNil(t, compo.CryptoProperties)
 			require.Equal(t, tt.then, compo.CryptoProperties.OID)
+			require.Empty(t, compo.CryptoProperties.AlgorithmProperties.ImplementationPlatform)
+			require.Empty(t, compo.CryptoProperties.AlgorithmProperties.ExecutionEnvironment)
 		})
 	}
 

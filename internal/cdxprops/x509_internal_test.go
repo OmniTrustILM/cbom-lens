@@ -464,11 +464,8 @@ func TestPKCS8Struct_ParsesRFC5958TrailingFields(t *testing.T) {
 // half of its bom-ref, the OID read out of the DER, and the name of the hash it
 // decomposes into -- empty when it decomposes into none.
 //
-// The digest half of the bom-ref is deliberately not stated. BOMRefHash hashes
-// the component's own JSON, which carries implementationPlatform, so the digest
-// is a function of the machine the test runs on and pinning it here would pin
-// GOARCH. What the two paths below share is asserted by comparing them to each
-// other, digest included.
+// The two paths are also compared for equality of the complete BOM reference,
+// including the digest of the algorithm component's properties.
 type wantSignatureAlg struct {
 	name    string
 	refName string

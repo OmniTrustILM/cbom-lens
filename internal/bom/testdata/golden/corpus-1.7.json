@@ -64,7 +64,7 @@
       }
     },
     {
-      "bom-ref": "crypto/algorithm/SHA256@9009abfe-c0cd-599f-95a5-4b7c65f570d8",
+      "bom-ref": "crypto/algorithm/SHA256@cc07a104-9323-59af-9a4a-108149c6ceb9",
       "type": "cryptographic-asset",
       "name": "SHA-256",
       "evidence": {
@@ -80,8 +80,6 @@
           "primitive": "hash",
           "parameterSetIdentifier": "256",
           "algorithmFamily": "SHA-2",
-          "executionEnvironment": "software-plain-ram",
-          "implementationPlatform": "x86_64",
           "mode": "unknown",
           "padding": "unknown",
           "cryptoFunctions": [
@@ -93,7 +91,7 @@
       }
     },
     {
-      "bom-ref": "crypto/algorithm/SHA384@b659ddf2-124c-5dde-b2ba-43851968b66a",
+      "bom-ref": "crypto/algorithm/SHA384@9cf22226-8ed7-531c-9b8b-b54eb8cea8f6",
       "type": "cryptographic-asset",
       "name": "SHA-384",
       "evidence": {
@@ -109,8 +107,6 @@
           "primitive": "hash",
           "parameterSetIdentifier": "384",
           "algorithmFamily": "SHA-2",
-          "executionEnvironment": "software-plain-ram",
-          "implementationPlatform": "x86_64",
           "mode": "unknown",
           "padding": "unknown",
           "cryptoFunctions": [
@@ -122,7 +118,7 @@
       }
     },
     {
-      "bom-ref": "crypto/algorithm/aes-128-gcm@b0c6374d-6ab0-5cdd-a10a-412060f21e16",
+      "bom-ref": "crypto/algorithm/aes-128-gcm@ad83c1d4-bae5-50ab-9846-d7ecba23b92d",
       "type": "cryptographic-asset",
       "name": "AES-128-GCM",
       "evidence": {
@@ -138,7 +134,6 @@
           "primitive": "block-cipher",
           "parameterSetIdentifier": "GCM",
           "algorithmFamily": "AES",
-          "executionEnvironment": "software-plain-ram",
           "cryptoFunctions": [
             "decrypt",
             "encrypt"
@@ -149,7 +144,7 @@
       }
     },
     {
-      "bom-ref": "crypto/algorithm/aes-256-gcm@c8f92754-5ea7-515c-b5c4-392f1c485015",
+      "bom-ref": "crypto/algorithm/aes-256-gcm@0353ccaa-17f6-504f-ac0c-6fe6c00698c4",
       "type": "cryptographic-asset",
       "name": "AES-256-GCM",
       "evidence": {
@@ -165,7 +160,6 @@
           "primitive": "block-cipher",
           "parameterSetIdentifier": "GCM",
           "algorithmFamily": "AES",
-          "executionEnvironment": "software-plain-ram",
           "cryptoFunctions": [
             "decrypt",
             "encrypt"
@@ -176,7 +170,7 @@
       }
     },
     {
-      "bom-ref": "crypto/algorithm/chacha20-poly1305@fbfdaa89-9547-56e3-b63a-63194d00154a",
+      "bom-ref": "crypto/algorithm/chacha20-poly1305@c9aabf30-aa57-550a-b684-bce62026bdd4",
       "type": "cryptographic-asset",
       "name": "ChaCha20-Poly1305",
       "evidence": {
@@ -192,7 +186,6 @@
           "primitive": "block-cipher",
           "parameterSetIdentifier": "POLY1305",
           "algorithmFamily": "ChaCha20",
-          "executionEnvironment": "software-plain-ram",
           "cryptoFunctions": [
             "decrypt",
             "encrypt"
@@ -203,7 +196,7 @@
       }
     },
     {
-      "bom-ref": "crypto/algorithm/ecdsa-p-256@4ef9627d-b288-58e5-883e-d5276e5649c9",
+      "bom-ref": "crypto/algorithm/ecdsa-p-256@219a7c07-1b6a-50c4-b192-0fda45c80bf1",
       "type": "cryptographic-asset",
       "name": "ECDSA-P-256",
       "evidence": {
@@ -223,7 +216,6 @@
           "parameterSetIdentifier": "P-256",
           "algorithmFamily": "ECDSA",
           "ellipticCurve": "secg/secp256r1",
-          "executionEnvironment": "software-plain-ram",
           "cryptoFunctions": [
             "sign",
             "verify"
@@ -234,7 +226,7 @@
       }
     },
     {
-      "bom-ref": "crypto/algorithm/ed25519@09a06737-88a1-5c7c-88c4-1e04b59b2da8",
+      "bom-ref": "crypto/algorithm/ed25519@79f040a3-149f-5496-9445-9dc55e7f11c6",
       "type": "cryptographic-asset",
       "name": "Ed25519",
       "evidence": {
@@ -251,35 +243,6 @@
           "parameterSetIdentifier": "256",
           "algorithmFamily": "EdDSA",
           "ellipticCurve": "other/Ed25519",
-          "executionEnvironment": "software-plain-ram",
-          "implementationPlatform": "x86_64",
-          "cryptoFunctions": [
-            "sign"
-          ],
-          "classicalSecurityLevel": 128
-        },
-        "oid": "1.3.101.112"
-      }
-    },
-    {
-      "bom-ref": "crypto/algorithm/ed25519@d938c117-ccd1-5ddc-a984-993fe118ba4d",
-      "type": "cryptographic-asset",
-      "name": "Ed25519",
-      "evidence": {
-        "occurrences": [
-          {
-            "location": "/fixtures/ed25519-cert.pem"
-          }
-        ]
-      },
-      "cryptoProperties": {
-        "assetType": "algorithm",
-        "algorithmProperties": {
-          "primitive": "signature",
-          "parameterSetIdentifier": "256",
-          "algorithmFamily": "EdDSA",
-          "ellipticCurve": "other/Ed25519",
-          "executionEnvironment": "software-plain-ram",
           "cryptoFunctions": [
             "sign",
             "verify"
@@ -290,7 +253,33 @@
       }
     },
     {
-      "bom-ref": "crypto/algorithm/rsa-2048@0e37c10e-4486-501f-9fbc-76098d8023b0",
+      "bom-ref": "crypto/algorithm/ed25519@d2a3a590-c408-5347-b2db-646058ab563f",
+      "type": "cryptographic-asset",
+      "name": "Ed25519",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "/fixtures/ed25519-cert.pem"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "parameterSetIdentifier": "256",
+          "algorithmFamily": "EdDSA",
+          "ellipticCurve": "other/Ed25519",
+          "cryptoFunctions": [
+            "sign"
+          ],
+          "classicalSecurityLevel": 128
+        },
+        "oid": "1.3.101.112"
+      }
+    },
+    {
+      "bom-ref": "crypto/algorithm/rsa-2048@5e67b0f2-ac4e-53a4-a3de-dff1e5dcfec4",
       "type": "cryptographic-asset",
       "name": "RSA-2048",
       "evidence": {
@@ -311,7 +300,6 @@
         "algorithmProperties": {
           "primitive": "pke",
           "parameterSetIdentifier": "2048",
-          "executionEnvironment": "software-plain-ram",
           "cryptoFunctions": [
             "decrypt",
             "encrypt",
@@ -324,7 +312,7 @@
       }
     },
     {
-      "bom-ref": "crypto/algorithm/sha-256-ecdsa@cc3b5016-e3d3-5617-a8c9-a136bbac834f",
+      "bom-ref": "crypto/algorithm/sha-256-ecdsa@fb5b5458-eeda-5898-8c68-4a670c0fd33a",
       "type": "cryptographic-asset",
       "name": "ECDSA-SHA256",
       "evidence": {
@@ -344,8 +332,6 @@
           "parameterSetIdentifier": "256",
           "algorithmFamily": "ECDSA",
           "curve": "secp256r1",
-          "executionEnvironment": "software-plain-ram",
-          "implementationPlatform": "x86_64",
           "cryptoFunctions": [
             "sign"
           ],
@@ -355,7 +341,7 @@
       }
     },
     {
-      "bom-ref": "crypto/algorithm/sha-256-rsa@ba193caf-6df4-5601-a44b-84fb73ebac8a",
+      "bom-ref": "crypto/algorithm/sha-256-rsa@ecb9cd23-5bd8-5831-be1d-dc2017ac43c8",
       "type": "cryptographic-asset",
       "name": "SHA256-RSA",
       "evidence": {
@@ -374,8 +360,6 @@
           "primitive": "signature",
           "parameterSetIdentifier": "256",
           "algorithmFamily": "RSASSA-PKCS1",
-          "executionEnvironment": "software-plain-ram",
-          "implementationPlatform": "x86_64",
           "padding": "pkcs1v15",
           "cryptoFunctions": [
             "sign"
@@ -386,7 +370,7 @@
       }
     },
     {
-      "bom-ref": "crypto/algorithm/sha-256@a8503480-feab-51bb-9368-6eb238279847",
+      "bom-ref": "crypto/algorithm/sha-256@92346aea-a4f3-5650-97a2-3c5fe392c9b3",
       "type": "cryptographic-asset",
       "name": "SHA-256",
       "evidence": {
@@ -411,8 +395,6 @@
           "primitive": "hash",
           "parameterSetIdentifier": "256",
           "algorithmFamily": "SHA-2",
-          "executionEnvironment": "software-plain-ram",
-          "implementationPlatform": "x86_64",
           "mode": "unknown",
           "padding": "unknown",
           "cryptoFunctions": [
@@ -424,7 +406,7 @@
       }
     },
     {
-      "bom-ref": "crypto/algorithm/sha-512@24aa59ed-4e86-52bf-ac99-649877cd55a1",
+      "bom-ref": "crypto/algorithm/sha-512@e231e859-b720-5305-b330-9e675eb801ed",
       "type": "cryptographic-asset",
       "name": "SHA-512",
       "evidence": {
@@ -440,8 +422,6 @@
           "primitive": "hash",
           "parameterSetIdentifier": "512",
           "algorithmFamily": "SHA-2",
-          "executionEnvironment": "software-plain-ram",
-          "implementationPlatform": "x86_64",
           "mode": "unknown",
           "padding": "unknown",
           "cryptoFunctions": [
@@ -485,7 +465,7 @@
           "relatedCryptographicAssets": [
             {
               "type": "algorithm",
-              "ref": "crypto/algorithm/sha-256-ecdsa@cc3b5016-e3d3-5617-a8c9-a136bbac834f"
+              "ref": "crypto/algorithm/sha-256-ecdsa@fb5b5458-eeda-5898-8c68-4a670c0fd33a"
             },
             {
               "type": "publicKey",
@@ -528,7 +508,7 @@
           "relatedCryptographicAssets": [
             {
               "type": "algorithm",
-              "ref": "crypto/algorithm/ed25519@09a06737-88a1-5c7c-88c4-1e04b59b2da8"
+              "ref": "crypto/algorithm/ed25519@d2a3a590-c408-5347-b2db-646058ab563f"
             },
             {
               "type": "publicKey",
@@ -580,7 +560,7 @@
           "relatedCryptographicAssets": [
             {
               "type": "algorithm",
-              "ref": "crypto/algorithm/sha-256-rsa@ba193caf-6df4-5601-a44b-84fb73ebac8a"
+              "ref": "crypto/algorithm/sha-256-rsa@ecb9cd23-5bd8-5831-be1d-dc2017ac43c8"
             },
             {
               "type": "publicKey",
@@ -631,7 +611,7 @@
           "relatedCryptographicAssets": [
             {
               "type": "algorithm",
-              "ref": "crypto/algorithm/sha-256-ecdsa@cc3b5016-e3d3-5617-a8c9-a136bbac834f"
+              "ref": "crypto/algorithm/sha-256-ecdsa@fb5b5458-eeda-5898-8c68-4a670c0fd33a"
             }
           ]
         }
@@ -666,7 +646,7 @@
           "relatedCryptographicAssets": [
             {
               "type": "algorithm",
-              "ref": "crypto/algorithm/sha-256-ecdsa@cc3b5016-e3d3-5617-a8c9-a136bbac834f"
+              "ref": "crypto/algorithm/sha-256-ecdsa@fb5b5458-eeda-5898-8c68-4a670c0fd33a"
             },
             {
               "type": "publicKey",
@@ -696,7 +676,7 @@
           "relatedCryptographicAssets": [
             {
               "type": "algorithm",
-              "ref": "crypto/algorithm/ecdsa-p-256@4ef9627d-b288-58e5-883e-d5276e5649c9"
+              "ref": "crypto/algorithm/ecdsa-p-256@219a7c07-1b6a-50c4-b192-0fda45c80bf1"
             }
           ]
         },
@@ -724,7 +704,7 @@
           "relatedCryptographicAssets": [
             {
               "type": "algorithm",
-              "ref": "crypto/algorithm/ecdsa-p-256@4ef9627d-b288-58e5-883e-d5276e5649c9"
+              "ref": "crypto/algorithm/ecdsa-p-256@219a7c07-1b6a-50c4-b192-0fda45c80bf1"
             }
           ]
         },
@@ -751,7 +731,7 @@
           "relatedCryptographicAssets": [
             {
               "type": "algorithm",
-              "ref": "crypto/algorithm/ed25519@d938c117-ccd1-5ddc-a984-993fe118ba4d"
+              "ref": "crypto/algorithm/ed25519@79f040a3-149f-5496-9445-9dc55e7f11c6"
             }
           ]
         },
@@ -779,7 +759,7 @@
           "relatedCryptographicAssets": [
             {
               "type": "algorithm",
-              "ref": "crypto/algorithm/rsa-2048@0e37c10e-4486-501f-9fbc-76098d8023b0"
+              "ref": "crypto/algorithm/rsa-2048@5e67b0f2-ac4e-53a4-a3de-dff1e5dcfec4"
             }
           ]
         },
@@ -809,7 +789,7 @@
           "relatedCryptographicAssets": [
             {
               "type": "algorithm",
-              "ref": "crypto/algorithm/rsa-2048@0e37c10e-4486-501f-9fbc-76098d8023b0"
+              "ref": "crypto/algorithm/rsa-2048@5e67b0f2-ac4e-53a4-a3de-dff1e5dcfec4"
             }
           ]
         },
@@ -837,7 +817,7 @@
           "relatedCryptographicAssets": [
             {
               "type": "algorithm",
-              "ref": "crypto/algorithm/rsa-2048@0e37c10e-4486-501f-9fbc-76098d8023b0"
+              "ref": "crypto/algorithm/rsa-2048@5e67b0f2-ac4e-53a4-a3de-dff1e5dcfec4"
             }
           ]
         },
@@ -864,8 +844,8 @@
             {
               "name": "TLS_AKE_WITH_AES_128_GCM_SHA256",
               "algorithms": [
-                "crypto/algorithm/aes-128-gcm@b0c6374d-6ab0-5cdd-a10a-412060f21e16",
-                "crypto/algorithm/SHA256@9009abfe-c0cd-599f-95a5-4b7c65f570d8"
+                "crypto/algorithm/aes-128-gcm@ad83c1d4-bae5-50ab-9846-d7ecba23b92d",
+                "crypto/algorithm/SHA256@cc07a104-9323-59af-9a4a-108149c6ceb9"
               ],
               "identifiers": [
                 "0x13",
@@ -875,8 +855,8 @@
             {
               "name": "TLS_AKE_WITH_AES_256_GCM_SHA384",
               "algorithms": [
-                "crypto/algorithm/aes-256-gcm@c8f92754-5ea7-515c-b5c4-392f1c485015",
-                "crypto/algorithm/SHA384@b659ddf2-124c-5dde-b2ba-43851968b66a"
+                "crypto/algorithm/aes-256-gcm@0353ccaa-17f6-504f-ac0c-6fe6c00698c4",
+                "crypto/algorithm/SHA384@9cf22226-8ed7-531c-9b8b-b54eb8cea8f6"
               ],
               "identifiers": [
                 "0x13",
@@ -886,8 +866,8 @@
             {
               "name": "TLS_AKE_WITH_CHACHA20_POLY1305_SHA256",
               "algorithms": [
-                "crypto/algorithm/chacha20-poly1305@fbfdaa89-9547-56e3-b63a-63194d00154a",
-                "crypto/algorithm/SHA256@9009abfe-c0cd-599f-95a5-4b7c65f570d8"
+                "crypto/algorithm/chacha20-poly1305@c9aabf30-aa57-550a-b684-bce62026bdd4",
+                "crypto/algorithm/SHA256@cc07a104-9323-59af-9a4a-108149c6ceb9"
               ],
               "identifiers": [
                 "0x13",
@@ -908,24 +888,24 @@
   ],
   "dependencies": [
     {
-      "ref": "crypto/algorithm/ed25519@09a06737-88a1-5c7c-88c4-1e04b59b2da8",
+      "ref": "crypto/algorithm/ed25519@d2a3a590-c408-5347-b2db-646058ab563f",
       "dependsOn": [
-        "crypto/algorithm/ed25519@d938c117-ccd1-5ddc-a984-993fe118ba4d",
-        "crypto/algorithm/sha-512@24aa59ed-4e86-52bf-ac99-649877cd55a1"
+        "crypto/algorithm/ed25519@79f040a3-149f-5496-9445-9dc55e7f11c6",
+        "crypto/algorithm/sha-512@e231e859-b720-5305-b330-9e675eb801ed"
       ]
     },
     {
-      "ref": "crypto/algorithm/sha-256-ecdsa@cc3b5016-e3d3-5617-a8c9-a136bbac834f",
+      "ref": "crypto/algorithm/sha-256-ecdsa@fb5b5458-eeda-5898-8c68-4a670c0fd33a",
       "dependsOn": [
-        "crypto/algorithm/ecdsa-p-256@4ef9627d-b288-58e5-883e-d5276e5649c9",
-        "crypto/algorithm/sha-256@a8503480-feab-51bb-9368-6eb238279847"
+        "crypto/algorithm/ecdsa-p-256@219a7c07-1b6a-50c4-b192-0fda45c80bf1",
+        "crypto/algorithm/sha-256@92346aea-a4f3-5650-97a2-3c5fe392c9b3"
       ]
     },
     {
-      "ref": "crypto/algorithm/sha-256-rsa@ba193caf-6df4-5601-a44b-84fb73ebac8a",
+      "ref": "crypto/algorithm/sha-256-rsa@ecb9cd23-5bd8-5831-be1d-dc2017ac43c8",
       "dependsOn": [
-        "crypto/algorithm/rsa-2048@0e37c10e-4486-501f-9fbc-76098d8023b0",
-        "crypto/algorithm/sha-256@a8503480-feab-51bb-9368-6eb238279847"
+        "crypto/algorithm/rsa-2048@5e67b0f2-ac4e-53a4-a3de-dff1e5dcfec4",
+        "crypto/algorithm/sha-256@92346aea-a4f3-5650-97a2-3c5fe392c9b3"
       ]
     },
     {

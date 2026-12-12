@@ -199,15 +199,12 @@ func (c Converter) certHitToComponents(ctx context.Context, hit model.CertHit) (
 	if hashAlgCompo != nil {
 		compos = append(compos, *hashAlgCompo)
 
-		deps = []cdx.Dependency{
-			{
-				Ref: signatureAlgCompo.BOMRef,
-				Dependencies: &[]string{
-					publicKeyAlgCompo.BOMRef,
-					hashAlgCompo.BOMRef,
-				},
-			},
+		targets := make([]string, 0, 2)
+		if publicKeyAlgCompo.BOMRef != signatureAlgCompo.BOMRef {
+			targets = append(targets, publicKeyAlgCompo.BOMRef)
 		}
+		targets = append(targets, hashAlgCompo.BOMRef)
+		deps = []cdx.Dependency{{Ref: signatureAlgCompo.BOMRef, Dependencies: &targets}}
 	}
 
 	return compos, deps, nil

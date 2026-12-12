@@ -48,10 +48,11 @@ func buildPQCDocument(t *testing.T, fixtures ...string) []byte {
 // closed-enum registry fields rather than only against 1.6.
 func buildPQCDocumentVersion(t *testing.T, version string, fixtures ...string) []byte {
 	t.Helper()
+	return buildPQCDocumentWithConverter(t, version, cdxprops.NewConverter().WithIlmExtensions(true), fixtures...)
+}
 
-	c := cdxprops.NewConverter().
-		WithIlmExtensions(true).
-		WithImplementationPlatform(cdx.ImplementationPlatformX86_64)
+func buildPQCDocumentWithConverter(t *testing.T, version string, c cdxprops.Converter, fixtures ...string) []byte {
+	t.Helper()
 
 	var detections []model.Detection
 	for _, f := range fixtures {
@@ -72,6 +73,109 @@ func buildPQCDocumentVersion(t *testing.T, version string, fixtures ...string) [
 	var buf bytes.Buffer
 	require.NoError(t, b.AppendDetections(t.Context(), detections...).AsJSON(t.Context(), &buf))
 	return buf.Bytes()
+}
+
+func TestPQCPipeline_CertificateImplementationEvidence(t *testing.T) {
+	t.Parallel()
+
+	for _, version := range []cdx.SpecVersion{cdx.SpecVersion1_6, cdx.SpecVersion1_7} {
+		for _, test := range []struct {
+			name     string
+			platform cdx.ImplementationPlatform
+		}{
+			{name: "unknown target"},
+			{name: "known target", platform: cdx.ImplementationPlatformARMv8A},
+		} {
+			t.Run(version.String()+"/"+test.name, func(t *testing.T) {
+				converter := cdxprops.NewConverter()
+				if test.platform != "" {
+					converter = converter.WithImplementationPlatform(test.platform)
+				}
+				raw := buildPQCDocumentWithConverter(t, version.String(), converter, cdxtest.MLDSA65Certificate)
+
+				var document cdx.BOM
+				require.NoError(t, json.Unmarshal(raw, &document))
+				require.Equal(t, version, document.SpecVersion)
+				require.NotNil(t, document.Components)
+
+				byRef := make(map[string]cdx.Component, len(*document.Components))
+				var cert *cdx.CertificateProperties
+				for _, component := range *document.Components {
+					byRef[component.BOMRef] = component
+					if cp := component.CryptoProperties; cp != nil && cp.AssetType == cdx.CryptoAssetTypeCertificate {
+						cert = cp.CertificateProperties
+					}
+				}
+				require.NotNil(t, cert)
+
+				signatureRef := string(cert.SignatureAlgorithmRef)
+				if version == cdx.SpecVersion1_7 {
+					require.NotNil(t, cert.RelatedCryptographicAssets)
+					for _, related := range *cert.RelatedCryptographicAssets {
+						require.Contains(t, byRef, related.Ref)
+						if related.Type == "algorithm" {
+							signatureRef = related.Ref
+						}
+					}
+				} else {
+					require.Contains(t, byRef, string(cert.SubjectPublicKeyRef))
+				}
+				require.Contains(t, byRef, signatureRef)
+
+				algorithm := byRef[signatureRef]
+				require.Equal(t, "ML-DSA-65", algorithm.Name)
+				require.Equal(t, "2.16.840.1.101.3.4.3.18", algorithm.CryptoProperties.OID)
+				properties := algorithm.CryptoProperties.AlgorithmProperties
+				require.NotNil(t, properties)
+				require.Equal(t, "65", properties.ParameterSetIdentifier)
+				require.Equal(t, cdx.CryptoPrimitiveSignature, properties.Primitive)
+				require.Equal(t, test.platform, properties.ImplementationPlatform)
+				require.False(t, bytes.Contains(raw, []byte(`"executionEnvironment"`)), "executionEnvironment should be omitted")
+				if test.platform == "" {
+					require.False(t, bytes.Contains(raw, []byte(`"implementationPlatform"`)), "implementationPlatform should be omitted")
+					require.Equal(t, "crypto/algorithm/ml-dsa-65@5c4f73a6-8fa8-57ae-8817-b3f838e2c307", signatureRef)
+				}
+
+				components, err := json.Marshal(document.Components)
+				require.NoError(t, err)
+				t.Logf("component SHA-256 %x", sha256.Sum256(components))
+			})
+		}
+	}
+}
+
+func TestPQCPipeline_SharedCertificateAlgorithmDependsOnHash(t *testing.T) {
+	t.Parallel()
+
+	for _, version := range []string{"1.6", "1.7"} {
+		t.Run(version, func(t *testing.T) {
+			raw := buildPQCDocumentWithConverter(t, version, cdxprops.NewConverter(), cdxtest.SLHDSASHA2128sCertificate)
+			var document cdx.BOM
+			require.NoError(t, json.Unmarshal(raw, &document))
+			require.NotNil(t, document.Components)
+
+			var signatureRef, hashRef string
+			for _, component := range *document.Components {
+				if cp := component.CryptoProperties; cp == nil || cp.AssetType != cdx.CryptoAssetTypeAlgorithm {
+					continue
+				}
+				switch component.Name {
+				case "SLH-DSA-SHA2-128S":
+					require.Empty(t, signatureRef, "expected one shared signature and public-key algorithm")
+					signatureRef = component.BOMRef
+				case "SHA-256":
+					hashRef = component.BOMRef
+				}
+			}
+			require.NotEmpty(t, signatureRef)
+			require.NotEmpty(t, hashRef)
+
+			require.NotNil(t, document.Dependencies)
+			require.Equal(t, []cdx.Dependency{
+				{Ref: signatureRef, Dependencies: &[]string{hashRef}},
+			}, *document.Dependencies)
+		})
+	}
 }
 
 // TestPQCPipeline_ValidatesAndCarriesRegistryData is the whole point: real key
