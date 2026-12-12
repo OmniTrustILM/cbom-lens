@@ -15,7 +15,7 @@ Current source builds default to CycloneDX 1.7. Release 1.1.1 defaults to 1.6 an
 | Algorithm family and curve | `algorithmProperties.algorithmFamily` and `ellipticCurve` when the observed data maps to the registry. Lens also emits the legacy `curve` when available. | The legacy `curve` field when available. |
 | Relationships between crypto assets | Typed relationships in `relatedCryptographicAssets`. Entries point to an emitted asset. | Legacy fields such as `signatureAlgorithmRef`, `subjectPublicKeyRef`, `algorithmRef`, and `cryptoRefArray`. |
 | Certificate file extension | `certificateProperties.certificateFileExtension` | `certificateProperties.certificateExtension` |
-| TLS protocol evidence in newer bundled builds | Endpoint-specific evidence can include verified named groups and signature schemes. | Protocol components group observations by TLS version. |
+| TLS protocol evidence in newer bundled builds | Protocol components identify each endpoint, including its local source namespace for loopback when available. They can include verified named groups and signature schemes. | Protocol components group observations by TLS version. Occurrences retain individual listener and source references. |
 
 The registry fields use closed enumerations. For example, a mapped P-256 curve can appear as `secg/secp256r1`. An omitted registry field means Lens could not establish a registry value from the evidence. Certificate fingerprints appear in component-level `hashes`. See the [registry adoption and compatibility notes](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/appendix-registry-adoption.md) and [port scanner coverage](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/port-scanner-coverage.md).
 

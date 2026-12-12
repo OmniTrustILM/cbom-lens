@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -97,7 +98,7 @@ func (c Converter) tlsToCompos(ctx context.Context, address string, port model.N
 	portRefs, portAuthSize := tlsCertificateReference(compos)
 	var endpoint string
 	if c.tlsCapabilities {
-		endpoint = port.Protocol + "/" + net.JoinHostPort(address, strconv.Itoa(port.PortNumber))
+		endpoint = tlsProtocolEndpoint(address, port, evidence)
 	}
 	for _, cipher := range port.Ciphers {
 		refs, authSize := portRefs, portAuthSize
@@ -113,6 +114,14 @@ func (c Converter) tlsToCompos(ctx context.Context, address string, port model.N
 		compos = append(compos, c.tlsCipherToCompos(ctx, cipher, refs, authSize, endpoint, evidence)...)
 	}
 	return compos
+}
+
+func tlsProtocolEndpoint(address string, port model.NmapPort, evidence *networkEvidence) string {
+	endpoint := port.Protocol + "/" + net.JoinHostPort(address, strconv.Itoa(port.PortNumber))
+	if evidence != nil && evidence.origin.Source != "" {
+		endpoint += "/source/" + url.PathEscape(evidence.origin.Source)
+	}
+	return endpoint
 }
 
 func (c Converter) tlsCertificates(ctx context.Context, hits []model.CertHit) []cdx.Component {
