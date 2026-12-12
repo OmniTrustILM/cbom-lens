@@ -125,11 +125,14 @@ func TestResolvedImageOriginKeepsOnlyVerifiedDigest(t *testing.T) {
 	firstDigest := "sha256:" + strings.Repeat("a", 64)
 	secondDigest := "sha256:" + strings.Repeat("b", 64)
 	manifestDigest := "sha256:" + strings.Repeat("c", 64)
-	configID := "sha256:" + strings.Repeat("d", 64)
+	configID := "sha256:abc" + strings.Repeat("d", 61)
 	firstRef, secondRef := repository+"@"+firstDigest, repository+"@"+secondDigest
 	aliasRef := alias + "@" + firstDigest
 	aliasTag, err := name.NewTag(alias + ":stable")
 	require.NoError(t, err)
+	namedTag, err := name.NewTag("abc")
+	require.NoError(t, err)
+	namedRef := namedTag.Context().Name() + "@" + firstDigest
 
 	for _, tt := range []struct {
 		name        string
@@ -146,6 +149,10 @@ func TestResolvedImageOriginKeepsOnlyVerifiedDigest(t *testing.T) {
 			wantScope: tag, wantDigest: firstDigest},
 		{name: "explicit config ID", requested: configID, tags: []name.Tag{aliasTag}, repoDigests: []string{aliasRef}, wantScope: configID},
 		{name: "short config ID", requested: strings.TrimPrefix(configID, "sha256:")[:12], tags: []name.Tag{aliasTag},
+			repoDigests: []string{aliasRef}, wantScope: configID},
+		{name: "bare repository sharing ID prefix", requested: "abc", tags: []name.Tag{namedTag},
+			repoDigests: []string{namedRef}, wantScope: namedTag.Name(), wantDigest: firstDigest},
+		{name: "bare ID prefix without matching tag", requested: "abc", tags: []name.Tag{aliasTag},
 			repoDigests: []string{aliasRef}, wantScope: configID},
 		{name: "enumerated opaque ID", requested: configID, enumerated: true, repoDigests: []string{firstRef, secondRef}, wantScope: configID},
 		{name: "enumerated verified repository", requested: configID, enumerated: true, repoDigests: []string{firstRef},
@@ -167,6 +174,11 @@ func TestResolvedImageOriginKeepsOnlyVerifiedDigest(t *testing.T) {
 			require.Equal(t, tt.wantScope, origin.Scope)
 			require.Equal(t, tt.wantDigest, origin.Digest)
 			require.Equal(t, tt.wantDigest, origin.Image.Digest)
+			if tt.wantDigest != "" {
+				ref, err := name.ParseReference(tt.wantScope)
+				require.NoError(t, err)
+				require.Equal(t, ref.Context().Name(), origin.Image.Repository)
+			}
 		})
 	}
 }

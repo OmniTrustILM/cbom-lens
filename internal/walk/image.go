@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -165,20 +166,21 @@ func image1(ctx context.Context, counter *stats.Stats, name string, image *image
 
 func imageOrigin(metadata image.Metadata, requested string) model.ObservationOrigin {
 	origin := model.ObservationOrigin{Kind: model.OriginImage, Scope: metadata.ID, Digest: metadata.ManifestDigest}
-	if !isImageID(metadata.ID, requested) {
-		if ref, err := name.ParseReference(requested); err == nil {
-			origin.Scope = ref.Name()
-		}
+	if ref, err := name.ParseReference(requested); err == nil && !isImageID(metadata, requested, ref.Name()) {
+		origin.Scope = ref.Name()
 	}
 	return origin
 }
 
-func isImageID(id, requested string) bool {
+func isImageID(metadata image.Metadata, requested, normalizedRef string) bool {
 	if _, err := v1.NewHash(requested); err == nil {
 		return true
 	}
 	prefix := strings.TrimPrefix(requested, "sha256:")
-	return prefix != "" && strings.HasPrefix(strings.TrimPrefix(id, "sha256:"), prefix)
+	if prefix == "" || !strings.HasPrefix(strings.TrimPrefix(metadata.ID, "sha256:"), prefix) {
+		return false
+	}
+	return !slices.ContainsFunc(metadata.Tags, func(tag name.Tag) bool { return tag.Name() == normalizedRef })
 }
 
 // isHardLink reports whether the layer tar recorded node as a hardlink. Since
