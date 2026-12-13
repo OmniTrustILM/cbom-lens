@@ -82,25 +82,19 @@ func importRows(reader io.Reader, limit limits, read func(*importer, int, []byte
 	for line := 1; ; line++ {
 		raw, err := buffer.ReadSlice('\n')
 		bytesRead += len(raw)
-		var issue IssueCode
-		switch {
-		case limit.exceeded(raw, err, line, bytesRead):
-			issue = InputLimit
-		case err != nil && err != io.EOF:
-			issue = ReadFailure
-		}
-		if issue != "" {
-			importer.report.Incomplete = true
-			importer.addIssue(line, issue)
+		if limit.exceeded(raw, err, line, bytesRead) {
+			importer.stop(line, InputLimit)
 			break
 		}
-		if record := bytes.TrimSpace(raw); len(record) > 0 {
-			importer.report.RecordsRead++
-			if read(&importer, line, record) {
-				importer.report.RecordsInspected++
-			}
+		record := bytes.TrimSpace(raw)
+		readFailed := err != nil && err != io.EOF
+		if !readFailed || jsontext.Value(record).IsValid() {
+			importer.inspectRow(line, record, read)
 		}
-		if err == io.EOF {
+		if readFailed {
+			importer.stop(line, ReadFailure)
+		}
+		if err != nil {
 			break
 		}
 	}
@@ -133,6 +127,21 @@ type importer struct {
 type request struct {
 	key  connectionKey
 	line int
+}
+
+func (i *importer) stop(line int, issue IssueCode) {
+	i.report.Incomplete = true
+	i.addIssue(line, issue)
+}
+
+func (i *importer) inspectRow(line int, record []byte, read func(*importer, int, []byte) bool) {
+	if len(record) == 0 {
+		return
+	}
+	i.report.RecordsRead++
+	if read(i, line, record) {
+		i.report.RecordsInspected++
+	}
 }
 
 func (i *importer) matchRequests() {

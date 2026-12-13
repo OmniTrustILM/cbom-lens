@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -177,6 +178,55 @@ func TestPartialAndMalformedRows(t *testing.T) {
 			require.NotContains(t, raw, "server-facing")
 		})
 	}
+}
+
+func TestImportRetainsCompleteFinalRowOnReadFailure(t *testing.T) {
+	const connection = `{"version":1,"kind":"connection","source":"edge","scope":"capture","side":"backend","connection":{"listener":"tcp://192.0.2.20:443","id":"first"}}`
+	const zeek = `{"uid":"first","id.resp_h":"192.0.2.20","id.resp_p":443,"version":"TLSv13"}`
+	for _, test := range []struct {
+		name, row string
+		load      func(io.Reader) ([]model.Detection, Report)
+	}{
+		{"Lens JSONL", connection, Import},
+		{"Zeek JSON", zeek, func(reader io.Reader) ([]model.Detection, Report) {
+			return ImportZeek(reader, captureScope("192.0.2.20"))
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			last := strings.Replace(test.row, "first", "second", 1)
+			for _, suffix := range []struct {
+				name, row string
+				count     int
+			}{
+				{"complete", last, 2},
+				{"truncated", last[:len(last)-1], 1},
+			} {
+				t.Run(suffix.name, func(t *testing.T) {
+					data := test.row + "\n" + suffix.row
+					found, report := test.load(finalReadFailure{strings.NewReader(data)})
+					require.Len(t, found, suffix.count)
+					require.Equal(t, uint64(suffix.count), report.RecordsRead)
+					require.Equal(t, uint64(suffix.count), report.RecordsInspected)
+					require.True(t, report.Incomplete)
+					require.Nil(t, report.Connections)
+					require.Equal(t, []Issue{{2, ReadFailure}}, report.Issues)
+				})
+			}
+		})
+	}
+	_, report := importRecords(finalReadFailure{strings.NewReader(connection)}, limits{len(connection) - 1, len(connection), 1})
+	require.Zero(t, report.RecordsRead)
+	require.Equal(t, []Issue{{1, InputLimit}}, report.Issues)
+}
+
+type finalReadFailure struct{ *strings.Reader }
+
+func (r finalReadFailure) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if r.Len() == 0 {
+		return n, errors.New("CANARY-final-read")
+	}
+	return n, err
 }
 
 func TestProcessingBounds(t *testing.T) {

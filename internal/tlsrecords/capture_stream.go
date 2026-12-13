@@ -197,17 +197,11 @@ func (s *captureStream) insert(seq uint32, payload []byte, budget int) IssueCode
 		return InputLimit
 	}
 	needed := max(len(s.data)+shift, end)
-	if needed > cap(s.data) && min(maxStreamBytes, max(needed, 2*cap(s.data)))-cap(s.data) > budget {
+	if !s.reserve(needed, budget) {
 		return InputLimit
 	}
-	s.grow(needed)
 	if shift > 0 {
-		copy(s.data[shift:], s.data[:needed-shift])
-		s.base = seq
-		for i := range s.ranges {
-			s.ranges[i].start += shift
-			s.ranges[i].end += shift
-		}
+		s.shiftBase(seq, shift)
 	}
 	if !s.include(offset, payload[:end-offset]) {
 		return CaptureGap
@@ -218,13 +212,27 @@ func (s *captureStream) insert(seq uint32, payload []byte, budget int) IssueCode
 	return ""
 }
 
-func (s *captureStream) grow(needed int) {
+func (s *captureStream) reserve(needed, budget int) bool {
 	if needed > cap(s.data) {
-		data := make([]byte, needed, min(maxStreamBytes, max(needed, 2*cap(s.data))))
+		capacity := min(maxStreamBytes, max(needed, 2*cap(s.data)))
+		if capacity-cap(s.data) > budget {
+			return false
+		}
+		data := make([]byte, needed, capacity)
 		copy(data, s.data)
 		s.data = data
 	} else {
 		s.data = s.data[:needed]
+	}
+	return true
+}
+
+func (s *captureStream) shiftBase(seq uint32, shift int) {
+	copy(s.data[shift:], s.data[:len(s.data)-shift])
+	s.base = seq
+	for i := range s.ranges {
+		s.ranges[i].start += shift
+		s.ranges[i].end += shift
 	}
 }
 

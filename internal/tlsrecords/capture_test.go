@@ -122,6 +122,47 @@ func TestCaptureKeepsFinishedIdentityOnDelayedSYN(t *testing.T) {
 	require.Equal(t, "TLS_AES_256_GCM_SHA384", details(t, found[1].Components[0]).Cipher)
 }
 
+func TestCapturePreservesBufferedTailOnDelayedSYN(t *testing.T) {
+	scope := captureScope("192.0.2.10")
+	frame := testFrame{link: layers.LinkTypeEthernet, src: scope.Listener.Addr()}
+	hello := testHello(0x0304, 0x1301, 29, false)
+	const start = uint32(0xfffffff8)
+	split := uint32(20)
+	packets := [][]byte{
+		frame.packet(t, start+split, false, false, hello[split:]),
+		frame.packet(t, start-1, true, false, nil),
+		frame.packet(t, start, false, false, hello[:split]),
+	}
+	found, report := ImportCapture(t.Context(), bytes.NewReader(testCapture(t, frame.link, false, packets...)), scope)
+	require.Empty(t, report.Issues)
+	require.Len(t, found, 1)
+	require.Equal(t, "TLS_AES_128_GCM_SHA256", details(t, found[0].Components[0]).Cipher)
+}
+
+func TestCaptureSuppressesRetiredStartAfterTupleReuse(t *testing.T) {
+	scope := captureScope("192.0.2.10")
+	frame := testFrame{link: layers.LinkTypeEthernet, src: scope.Listener.Addr()}
+	first := testHello(0x0304, 0x1301, 29, false)
+	second := testHello(0x0304, 0x1302, 29, false)
+	const olderStart, newerStart = 150_000, 100
+	olderSYN := frame.packet(t, olderStart-1, true, false, nil)
+	olderData := frame.packet(t, olderStart, false, false, first)
+	packets := [][]byte{
+		olderSYN, olderData,
+		frame.packet(t, 249_999, true, false, nil),
+		frame.packet(t, newerStart-1, true, false, nil),
+		frame.packet(t, newerStart, false, false, second[:12]),
+		olderSYN, olderData,
+		frame.packet(t, newerStart+12, false, false, second[12:]),
+		olderSYN, olderData,
+	}
+	found, report := ImportCapture(t.Context(), bytes.NewReader(testCapture(t, frame.link, false, packets...)), scope)
+	require.Empty(t, report.Issues)
+	require.Len(t, found, 2)
+	require.Equal(t, "TLS_AES_128_GCM_SHA256", details(t, found[0].Components[0]).Cipher)
+	require.Equal(t, "TLS_AES_256_GCM_SHA384", details(t, found[1].Components[0]).Cipher)
+}
+
 func TestCaptureRetainsEarlierDataAfterFIN(t *testing.T) {
 	scope := captureScope("192.0.2.10")
 	frame := testFrame{link: layers.LinkTypeEthernet, src: scope.Listener.Addr()}

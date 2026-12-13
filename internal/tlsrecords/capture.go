@@ -73,11 +73,17 @@ type captureFlow struct {
 	iface   int
 }
 
+type captureStart struct {
+	flow captureFlow
+	seq  uint32
+}
+
 type captureScan struct {
 	scope      ImportScope
 	report     Report
 	decoder    captureDecoder
 	streams    map[captureFlow]*captureStream
+	retired    map[captureStart]struct{}
 	detections []model.Detection
 	buffered   int
 	active     int
@@ -120,14 +126,11 @@ func (c *captureScan) read(ctx context.Context, file *captureFile) {
 }
 
 func (c *captureScan) observe(key captureFlow, packet serverPacket, timestamp time.Time, ordinal int) {
-	stream := c.streams[key]
 	seq := packet.seq
 	if packet.syn {
 		seq++
 	}
-	if stream == nil || (packet.syn && stream.base != seq) {
-		stream = c.startStream(key, stream, packet, seq, ordinal)
-	}
+	stream := c.streamForPacket(key, packet, seq, ordinal)
 	if stream == nil || stream.done {
 		return
 	}
@@ -143,11 +146,58 @@ func (c *captureScan) observe(key captureFlow, packet serverPacket, timestamp ti
 	}
 }
 
+func (c *captureScan) streamForPacket(key captureFlow, packet serverPacket, seq uint32, ordinal int) *captureStream {
+	stream := c.streams[key]
+	if c.isRetiredPacket(key, packet, seq, stream) {
+		return nil
+	}
+	if stream == nil {
+		return c.startStream(key, nil, packet, seq, ordinal)
+	}
+	if !packet.syn {
+		return stream
+	}
+	if stream.base == seq {
+		stream.syn = true
+		return stream
+	}
+	if c.anchorStream(stream, seq, ordinal) {
+		return stream
+	}
+	return c.startStream(key, stream, packet, seq, ordinal)
+}
+
+func (c *captureScan) isRetiredPacket(key captureFlow, packet serverPacket, seq uint32, current *captureStream) bool {
+	_, retired := c.retired[captureStart{key, seq}]
+	// An exact retired payload start outside the current anchored prefix cannot
+	// contribute to that prefix. Other segments still go through normal reassembly.
+	return retired && (packet.syn || (current != nil && current.syn && int32(seq-current.base) >= maxStreamBytes))
+}
+
+func (c *captureScan) anchorStream(stream *captureStream, seq uint32, ordinal int) bool {
+	shift := int(int32(stream.base - seq))
+	if stream.syn || stream.done || shift < 0 || shift > maxStreamBytes-len(stream.data) {
+		return false
+	}
+	allocated := cap(stream.data)
+	if !stream.reserve(len(stream.data)+shift, maxCaptureBuffers-c.buffered) {
+		c.issue(ordinal, InputLimit)
+		return false
+	}
+	stream.shiftBase(seq, shift)
+	stream.syn, stream.status = true, helloPending
+	c.buffered += cap(stream.data) - allocated
+	return true
+}
+
 func (c *captureScan) startStream(key captureFlow, previous *captureStream, packet serverPacket, seq uint32, ordinal int) *captureStream {
 	if len(packet.payload) == 0 && !packet.syn {
 		return nil
 	}
 	if previous != nil {
+		if previous.syn || previous.status == helloFound {
+			c.rememberStart(key, previous.base)
+		}
 		c.closeStream(previous, ordinal)
 	}
 	if c.active == maxCaptureStreams || c.identities == maxCaptureIdentities {
@@ -159,6 +209,14 @@ func (c *captureScan) startStream(key captureFlow, previous *captureStream, pack
 	c.active++
 	c.identities++
 	return stream
+}
+
+func (c *captureScan) rememberStart(key captureFlow, seq uint32) {
+	// Each tracked stream contributes at most one start on replacement.
+	if c.retired == nil {
+		c.retired = make(map[captureStart]struct{})
+	}
+	c.retired[captureStart{key, seq}] = struct{}{}
 }
 
 func (c *captureScan) inspect(stream *captureStream, packet serverPacket, seq uint32, timestamp time.Time, ordinal int) {
