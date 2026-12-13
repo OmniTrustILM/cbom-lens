@@ -178,13 +178,16 @@ func indexArchive(ctx context.Context, file io.ReaderAt, size int64) (map[string
 		if err != nil {
 			return nil, fmt.Errorf("read image archive: %w", err)
 		}
+		pathBytes += len(header.Name)
+		if count >= maxArchiveEntries || pathBytes > maxPathTotal {
+			return nil, errors.New("image archive exceeds entry or path limit")
+		}
+		if header.Typeflag == tar.TypeXGlobalHeader {
+			continue
+		}
 		name, err := tarPath(header.Name, header.Typeflag == tar.TypeDir)
 		if err != nil {
 			return nil, err
-		}
-		pathBytes += len(name)
-		if count >= maxArchiveEntries || pathBytes > maxPathTotal {
-			return nil, errors.New("image archive exceeds entry or path limit")
 		}
 		if _, exists := members[name]; exists {
 			return nil, fmt.Errorf("duplicate image archive entry %q", name)

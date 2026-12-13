@@ -374,13 +374,19 @@ func (s *imageSelector) matchesPlatform(platform oci.Platform, partial bool) boo
 }
 
 func (s *imageSelector) matchesReference(names []string, value digest.Digest) bool {
-	if s.reference == "" || s.reference == value.String() || slices.Contains(names, s.reference) {
+	if s.reference == "" || s.reference == value.String() {
 		return true
 	}
-	repository, pinned, ok := strings.Cut(s.reference, "@")
-	return ok && pinned == value.String() && slices.ContainsFunc(names, func(label string) bool {
-		return imageRepository(label) == repository
-	})
+	if _, pinned, ok := strings.Cut(s.reference, "@"); ok {
+		if pinned != value.String() {
+			return false
+		}
+		repository := imageRepository(s.reference)
+		return repository != "" && slices.ContainsFunc(names, func(label string) bool {
+			return imageRepository(label) == repository
+		})
+	}
+	return slices.Contains(names, s.reference) && digest.Digest(s.reference).Validate() != nil
 }
 
 type referenceRank int
@@ -414,9 +420,9 @@ func (s *imageSelector) add(names []string, manifest, config digest.Digest, plat
 func bestReference(names []string, requested string) (string, referenceRank) {
 	var best string
 	bestRank := digestReference
-	pinnedRepository, pin, _ := strings.Cut(requested, "@")
-	if digest.Digest(pin).Validate() != nil {
-		pinnedRepository = ""
+	var pinnedRepository string
+	if _, pin, ok := strings.Cut(requested, "@"); ok && digest.Digest(pin).Validate() == nil {
+		pinnedRepository = imageRepository(requested)
 	}
 	for _, label := range names {
 		if !validLabel(label) || digest.Digest(label).Validate() == nil {

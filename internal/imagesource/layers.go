@@ -180,6 +180,14 @@ func readLayerTar(decoded io.Reader, diffID string, store *layerStore, budget *l
 		if err != nil {
 			return nil, nil, err
 		}
+		budget.entries++
+		budget.pathBytes += len(header.Name)
+		if budget.entries > maxLayerEntries || budget.pathBytes > maxPathTotal {
+			return nil, nil, errors.New("image layers exceed entry or path limit")
+		}
+		if header.Typeflag == tar.TypeXGlobalHeader {
+			continue
+		}
 		if isSparse(header) {
 			return nil, nil, errors.New("sparse image layer entries are unsupported")
 		}
@@ -187,11 +195,6 @@ func readLayerTar(decoded io.Reader, diffID string, store *layerStore, budget *l
 		name, err := tarPath(header.Name, directory)
 		if err != nil {
 			return nil, nil, err
-		}
-		budget.entries++
-		budget.pathBytes += len(name)
-		if budget.entries > maxLayerEntries || budget.pathBytes > maxPathTotal {
-			return nil, nil, errors.New("image layers exceed entry or path limit")
 		}
 		if name == "." {
 			continue

@@ -60,6 +60,20 @@ func TestImageLayerBudgets(t *testing.T) {
 	}
 }
 
+func TestImageLayerGlobalPAXBudget(t *testing.T) {
+	t.Parallel()
+	var output bytes.Buffer
+	writer := tar.NewWriter(&output)
+	require.NoError(t, writer.WriteHeader(&tar.Header{
+		Name: "metadata", Typeflag: tar.TypeXGlobalHeader, PAXRecords: map[string]string{"comment": "global metadata"},
+	}))
+	require.NoError(t, writer.Close())
+	for _, budget := range []layerBudget{{entries: maxLayerEntries}, {pathBytes: maxPathTotal}} {
+		_, _, err := readLayerTar(bytes.NewReader(output.Bytes()), "", testStore(t, 1024), &budget, false)
+		require.ErrorContains(t, err, "entry or path limit")
+	}
+}
+
 func TestImageLayerRejectsSparseEntries(t *testing.T) {
 	t.Parallel()
 	var output bytes.Buffer

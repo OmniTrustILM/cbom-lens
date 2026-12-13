@@ -77,6 +77,7 @@ func TestLocalImageFinalFilesystemAcrossFormats(t *testing.T) {
 			{name: "formerly-file", kind: tar.TypeDir},
 			localFile("formerly-file/new.pem", cert),
 			{name: "formerly-link", kind: tar.TypeSymlink, link: "etc/ssl/keep.pem"},
+			{name: "etc/ssl/keep.pem", kind: tar.TypeXGlobalHeader},
 			{name: "hardlink.pem", kind: tar.TypeLink, link: "etc/ssl/keep.pem"},
 			{name: "special", kind: tar.TypeFifo},
 			localFile(".wh.removed-special", ""),
@@ -95,11 +96,16 @@ func TestLocalImageFinalFilesystemAcrossFormats(t *testing.T) {
 		name, path, reference, digest string
 	}{
 		{"OCI directory", localDirectory(t, files), fixtureTag, digest},
-		{"OCI archive", localArchive(t, files), fixtureTag, digest},
+		{"OCI archive", localArchive(t, files,
+			localMember{name: "oci-layout", kind: tar.TypeXGlobalHeader},
+			localMember{name: "oci-layout", kind: tar.TypeXGlobalHeader},
+		), fixtureTag, digest},
 		{"saved archive by configuration digest", localArchive(t, fixture.saved(t),
+			localMember{name: "oci-layout", kind: tar.TypeXGlobalHeader},
 			localMember{name: "unreferenced", kind: tar.TypeSymlink, link: "unavailable-entry"},
 			localMember{name: "unreferenced-fifo", kind: tar.TypeFifo},
 		), fixture.config.Digest.String(), ""},
+		{"saved archive by tagged configuration pin", localArchive(t, fixture.saved(t)), fixtureTag + "@" + fixture.config.Digest.String(), ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := model.LocalImageConfig{Path: test.path, Reference: test.reference, Platform: fixturePlatform}
@@ -158,8 +164,11 @@ func TestLocalImageSelectsTaggedNestedPlatform(t *testing.T) {
 	nested := localBlob(t, files, types.OCIImageIndex, localIndex(t, amdManifest, armManifest))
 	nested.Annotations = map[string]string{fixtureRefKey: fixtureTag, "io.containerd.image.name": "a.example/shared/app:copy"}
 	otherManifest := other.manifest
-	otherManifest.Annotations = map[string]string{fixtureRefKey: fixtureRepo + ":other"}
-	files["index.json"] = localIndex(t, otherManifest, nested)
+	wrongPin := fixtureRepo + ":other@" + other.config.Digest.String()
+	otherManifest.Annotations = map[string]string{fixtureRefKey: fixtureRepo + ":other", "io.containerd.image.name": wrongPin}
+	otherDigestAlias := otherManifest
+	otherDigestAlias.Annotations = map[string]string{fixtureRefKey: other.config.Digest.String()}
+	files["index.json"] = localIndex(t, otherManifest, otherDigestAlias, nested)
 	files["oci-layout"] = []byte(`{"imageLayoutVersion":"1.0.0"}`)
 	source := localDirectory(t, files)
 	for _, test := range []struct {
@@ -173,6 +182,9 @@ func TestLocalImageSelectsTaggedNestedPlatform(t *testing.T) {
 		{name: "explicit nested platform", reference: fixtureTag, platform: "linux/arm64/v8", want: "arm64 v8"},
 		{name: "explicit nested manifest", reference: amdManifest.Digest.String(), want: "amd64"},
 		{name: "qualified nested digest", reference: fixtureRepo + "@" + nested.Digest.String(), platform: fixturePlatform, want: "amd64", repository: fixtureRepo},
+		{name: "tagged nested digest", reference: fixtureTag + "@" + nested.Digest.String(), platform: fixturePlatform, want: "amd64", repository: fixtureRepo},
+		{name: "mismatched tagged digest annotation", reference: wrongPin, err: "no image matches"},
+		{name: "mismatched bare digest annotation", reference: other.config.Digest.String(), err: "no image matches"},
 		{name: "explicit other reference", reference: fixtureRepo + ":other", want: "other"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -230,6 +242,8 @@ func TestLocalImagePrefersRepositoryAcrossAliases(t *testing.T) {
 			{"", qualified, repository},
 			{manifestDigest, qualified, repository},
 			{repository + "@" + manifestDigest, qualified, repository},
+			{qualified, qualified, repository},
+			{repository + ":other@" + manifestDigest, qualified, repository},
 			{"aaa", "aaa", ""},
 		} {
 			config := model.LocalImageConfig{Path: source, Reference: test.requested}
@@ -565,6 +579,10 @@ func localTar(t *testing.T, entries []localMember) []byte {
 	writer := tar.NewWriter(&output)
 	for _, entry := range entries {
 		header := &tar.Header{Name: entry.name, Typeflag: entry.kind, Linkname: entry.link, Mode: 0o644, Size: int64(len(entry.data))}
+		if entry.kind == tar.TypeXGlobalHeader {
+			header.Mode = 0
+			header.PAXRecords = map[string]string{"comment": "global metadata"}
+		}
 		require.NoError(t, writer.WriteHeader(header))
 		_, err := writer.Write([]byte(entry.data))
 		require.NoError(t, err)
