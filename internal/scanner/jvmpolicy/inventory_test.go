@@ -80,6 +80,41 @@ func TestECSignatureAssociationLeavesIssuerKeySizeUnknown(t *testing.T) {
 	require.Zero(t, match.ObservedKeyBits)
 }
 
+func TestECAssociationDistinguishesSignatureAndSubjectKey(t *testing.T) {
+	signature := candidate{algorithm: "ECDSA-SHA256", role: signatureRole}
+	subject := candidate{algorithm: "ECDSA-P-256", role: subjectPublicKeyRole, bits: 256}
+	for _, tt := range []struct {
+		name          string
+		condition     string
+		evidence      candidate
+		applicability string
+	}{
+		{"ECDSA signature", "ECDSA", signature, "matches"},
+		{"ECDSA subject key", "ECDSA", subject, ""},
+		{"EC subject key size", "EC keySize == 256", subject, "matches"},
+		{"named curve subject key", "secp256r1", subject, "matches"},
+		{"named curve subject key size", "secp256r1 keySize == 256", subject, "unresolved"},
+		{"named curve numerical nonmatch", "secp256r1 keySize > 256", subject, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			policy, err := Parse(strings.NewReader("jdk.certpath.disabledAlgorithms=" + tt.condition))
+			require.NoError(t, err)
+			require.False(t, policy.Incomplete)
+			require.Len(t, policy.Rules, 1)
+
+			property, ok := ruleAssociation(tt.evidence, policyFile{Activity: "unknown"}, policy.Rules[0])
+			require.Equal(t, tt.applicability != "", ok)
+			if ok {
+				link := unmarshalProperty[association](t, property)
+				require.Equal(t, tt.applicability, link.Applicability)
+				require.Equal(t, tt.evidence.role, link.EvidenceRole)
+				require.Equal(t, tt.evidence.bits, link.ObservedKeyBits)
+				require.Equal(t, policy.Rules[0], link.Rule)
+			}
+		})
+	}
+}
+
 func TestInventoryKeepsFinalImageScopeAndNestedJavaHome(t *testing.T) {
 	var inventory Inventory
 	policy := inventory.EntryAnalysis("")

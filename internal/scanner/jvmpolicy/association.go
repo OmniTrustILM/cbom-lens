@@ -210,17 +210,22 @@ func ruleAssociation(evidence candidate, file policyFile, rule Rule) (cdx.Proper
 	if rule.Purpose != CertificateValidation || !rule.MatchesAlgorithm(evidence.algorithm) {
 		return cdx.Property{}, false
 	}
+	if rule.Algorithm == "ECDSA" && evidence.role == subjectPublicKeyRole {
+		return cdx.Property{}, false
+	}
 	applicability := "matches"
 	if file.CompetingFiles {
 		applicability = "unresolved"
 	}
+	// JVM key-size checks compare the provider's key algorithm, which may be
+	// EdDSA for Ed25519 or EC for a named-curve key.
+	providerDependentSize := strings.EqualFold(evidence.algorithm, "Ed25519") || strings.HasPrefix(rule.Algorithm, "secp")
 	for _, condition := range rule.Conditions {
 		matches, known := condition.MatchesKeySize(evidence.bits)
 		if known && !matches {
 			return cdx.Property{}, false
 		}
-		// A provider may expose an Ed25519 key as EdDSA during the JVM key-size check.
-		if !known || strings.EqualFold(evidence.algorithm, "Ed25519") {
+		if !known || providerDependentSize {
 			applicability = "unresolved"
 		}
 	}
