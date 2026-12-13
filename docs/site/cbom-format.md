@@ -66,7 +66,7 @@ References can change when a release corrects properties that contribute to the 
 
 Each `evidence.occurrences` entry describes a place and claim for a cryptographic asset. A certificate can have one asset reference and separate occurrences for its stored copies and each listener that presented it. Exact repeats with the same location, position and context collapse to one occurrence. Both output versions include this evidence with extensions disabled.
 
-CycloneDX provides the `location`, `line`, `offset` and `symbol` fields. Positions are relative to the scanned content, such as a file or archive member. Line numbers start at 1 and byte offsets start at 0. For the remaining fields, decode the JSON string in `additionalContext`.
+CycloneDX provides the `location`, `line`, `offset` and `symbol` fields. Positions are relative to the scanned content, such as a file or archive member. Line numbers start at 1 and byte offsets start at 0. CycloneDX 1.6 and 1.7 define `additionalContext` as a string. Lens encodes its extra occurrence fields as JSON text in that string. The raw CBOM shows backslashes before the quotes to escape them inside the string. Parse the CBOM first, then parse the `additionalContext` string to read the Lens fields. The keys inside that string are specific to Lens.
 
 | Field | What it describes |
 | --- | --- |
@@ -80,7 +80,7 @@ CycloneDX provides the `location`, `line`, `offset` and `symbol` fields. Positio
 | `target`, `protocol`, `serviceRef` | The observed endpoint and service, version-specific protocol evidence when available, and the `bom-ref` of the associated entry in `services`. |
 | `observedAt`, `observedUntil`, `side` | Observation time or collection interval and connection side when the collector knows them. The document timestamp records export time. |
 
-Missing fields are omitted. An exported probe records evidence from the scanner’s own interaction with a listener. A protocol or algorithm occurrence with a TLS version is scoped to that version.
+Missing fields are omitted. An exported probe records evidence from the scanner’s own interaction with a listener. An occurrence with a TLS version is scoped to that version.
 
 For example, one certificate found in a host file, two images, and a listener keeps one asset reference and four occurrences. Each verified image occurrence links to its own container component, the listener occurrence links to its service, and the file occurrence records its filesystem scope and position. Following these links shows where the certificate was found, even for an aggregate without a subject.
 
@@ -95,22 +95,60 @@ A file occurrence can look like this.
 }
 ```
 
-After decoding `additionalContext`, use `origin.source` with `location` when comparing observations across hosts or mounted filesystems. Two reports can both list `filesystem:///opt/app/cert.pem` and identify different sources, such as `payments-east` and `payments-west`. Two engines can both list the same image and file path. Their `origin.source` identifies which engine supplied each copy, and `componentRef` can point to the same image if the repository and digest match. For loopback, the source identifies which host the local address belongs to. For remote listeners, use `origin.networkId` with the actual address and port in `target.endpoint`. For example, `east-vpc` and `west-vpc` can both contain `tcp://10.0.0.10:443` and have different service references. Without a network identifier, associate each report with the network where it was collected.
+The decoded `additionalContext` from this example is ordinary JSON.
 
-| Source | Location example | What identifies the source or position |
+```json
+{
+  "origin": {
+    "kind": "file",
+    "scope": "/opt/app",
+    "source": "payments-east"
+  },
+  "method": "file-parse",
+  "detector": "pem",
+  "role": "stored-artifact"
+}
+```
+
+### Trace an occurrence
+
+1. Find the asset under `components`. A certificate’s SHA-256 fingerprint is in `hashes`. Use the asset’s `bom-ref` to follow relationships within the CBOM.
+2. Open `evidence.occurrences` and decode each `additionalContext` string as JSON when present. Read `role`, `method`, and `detector` to understand how the scanner obtained the evidence. Use `observedAt` and `observedUntil` when available to correlate it with host or service records.
+3. Resolve the occurrence against the source in the table below. Join `serviceRef` to `services[].bom-ref`. Join `componentRef` to `components[].bom-ref` or `metadata.component.bom-ref` for a verified image that is the subject. Treat missing source IDs and references as unknown. Use `metadata.properties` for the report’s source summary and the occurrence for the source of a specific finding.
+
+| Source | Example location | Where to look |
 | --- | --- | --- |
-| Filesystem | `filesystem:///opt/app/cert.pem` | Host or filesystem namespace in `origin.source`, root in `origin.scope`, and position when known. |
-| ZIP member | `filesystem:///opt/app/signed.jar!/META-INF/cert%20%231.RSA` | Host or filesystem namespace, archive path, and the decoded member name in `origin.member`. |
-| Java keystore | `filesystem:///opt/app/trust.jks` | Host or filesystem namespace, keystore path, and certificate alias in `origin.member`. |
-| OpenSSL configuration | `filesystem:///opt/app/conf/tls.cnf` | Host or filesystem namespace, line and section, and the entry and profile in `target.ref`. |
-| Container image | `container://local-docker/registry.example/team/app:1.0/etc/app/cert.pem` | Engine in `origin.source`, immutable image digest, supplying layer DiffID when known, and `componentRef` for a verified image. |
-| Windows Registry | `registry://HKLM:64/SOFTWARE/App/cert` | Host in `origin.source`, hive and Registry view in `origin.scope`, and the Registry path. |
-| Remote TLS listener | `tcp://192.0.2.10:443` | Scanned address and port in `target.endpoint` and `serviceRef` for the listener. |
-| Remote STARTTLS listener | `tcp://[2001:db8::10]:587` | Scanned address and port, application service such as `smtp`, and the STARTTLS probe method. |
-| Loopback listener | `tcp://127.0.0.1:443` | Local host in `origin.source`, plus the address, port and `serviceRef`. |
-| Listener with unknown address | `tcp port 443` | Port-only evidence. An address or service reference requires a known endpoint. |
+| Filesystem | `filesystem:///opt/app/cert.pem` | Find the host or filesystem namespace in `origin.source`, then open the path under `origin.scope`. Use `line`, `offset`, or `symbol` when present. |
+| ZIP or JAR member | `filesystem:///opt/app/signed.jar!/META-INF/cert%20%231.RSA` | Find the archive on the indicated source. Use `origin.member` or the member path after `!/` to locate the entry. A position refers to the scanned member. |
+| Keystore | `filesystem:///opt/app/trust.jks` | Open the keystore on the indicated source and look up `origin.member` when Lens reports the alias. For a keystore in an archive, use the location to find the enclosing member. |
+| OpenSSL configuration | `filesystem:///opt/app/conf/tls.cnf` | Find the configuration file on the indicated source, then use the line and section in `symbol`. `target.ref` identifies the entry or profile. See [TLS configuration evidence](#tls-configuration-evidence). |
+| Container image | `container://local-docker/registry.example/team/app:1.0/etc/app/cert.pem` | Resolve `origin.source` to the engine. Use the repository and `origin.digest` to identify the image, the path to find the file, and `origin.layerDiffID` to find the supplying layer when known. Follow `componentRef` for a verified image. |
+| Windows Registry | `registry://HKLM:64/SOFTWARE/App/cert` | Find the Windows host in `origin.source`. Open the hive and view in `origin.scope`, then locate the key or value in the path. |
+| Remote TLS or SSH | `tcp://192.0.2.10:443` or `tcp://192.0.2.10:22` | Use `origin.networkId` and `target.endpoint` to locate the listener within the address space. Follow `serviceRef` and use `target.service` and the probe evidence to see what the scanner observed. |
+| Remote STARTTLS | `tcp://[2001:db8::10]:587` | Use the same network and endpoint fields, then read `target.service` for the application protocol and `method` for the upgrade probe. |
+| Loopback listener | `tcp://127.0.0.1:443` | Use `origin.source` to find the host or network namespace where the scanner made the connection. Follow `serviceRef` for the listener. |
+| Listener with unknown address | `tcp port 443` | Use the available claim and port. The listener address and service reference are omitted. |
 
-Image locations now use the full image reference when available, including the repository and tag or digest. Update consumers that extracted a tag from that path. Filesystem, archive and Registry locations percent-encode characters that would otherwise change the meaning of the URI. Network locations use the scanned address when known, including for loopback scans.
+Use the source namespace together with the location when comparing host observations. Two hosts can have the same file path, and two engines can have the same verified image. Remote addresses can also overlap. With a configured `ports.network_id`, `lab-eu-vpc-01` and `prod-eu-vpc-01` can both report `tcp://10.42.0.7:443` and get distinct service references. Use the report’s network context when `origin.networkId` is absent.
+
+Image locations use the full image reference when available, including the repository and tag or digest. Filesystem, archive, and Registry locations percent-encode characters that would otherwise change the meaning of the URI.
+
+### Worked example for a loopback listener
+
+Open the [loopback CBOM without a subject](examples/loopback-1.7-no-subject.json). The certificate `shared.example.invalid` has a successful TLS 1.3 probe occurrence at `tcp://127.0.0.1:443`.
+
+1. Decode its `additionalContext`. `origin.source` is `review-node-a`, which is also listed as `cbom-lens:source:id` in `metadata.properties`. Look up this ID in your host inventory. If the scanner ran in a container, use the network namespace it scanned from.
+2. Find `service:972e3a2c-b909-567c-b226-5411a2dca144` in `services[].bom-ref`, using the `serviceRef` from the occurrence. The service record identifies the TLS listener and its endpoint. The source namespace contributes to the reference, so the same loopback address and port on another host can have a distinct service reference.
+3. Use that host’s listener or service inventory for port 443 and the recorded observation interval to locate the owning service. Compare the certificate’s SHA-256 fingerprint with what the service presents or with a stored certificate to confirm the match.
+
+### Complete CBOM examples
+
+These schema-validated examples were generated using synthetic scan data. Each remote example contains one certificate observed at the same endpoint in two network scopes. Within each CycloneDX version, the two files differ only by `metadata.component`. In the undeclared examples, `metadata.properties` still lists both network IDs and `metadata.tools.components` still identifies the generator.
+
+| CycloneDX | Declared subject | No subject |
+| --- | --- | --- |
+| 1.6 | [CBOM with a declared subject](examples/network-1.6-subject.json) | [CBOM without a subject](examples/network-1.6-no-subject.json) |
+| 1.7 | [CBOM with a declared subject](examples/network-1.7-subject.json) | [CBOM without a subject](examples/network-1.7-no-subject.json) |
 
 ## TLS configuration evidence
 

@@ -4,7 +4,7 @@ sidebar_position: 3
 
 # Scanning sources
 
-Add the following source sections at the top level of a [scan configuration](configuration.md). You can combine enabled sources in one scan. Each source is disabled until you set its `enabled` field to `true`.
+Add the following source sections at the top level of a [scan configuration](configuration.md). You can combine enabled sources in one scan. Each source is disabled until you set its `enabled` field to `true`. The [evidence walkthrough](cbom-format.md#trace-an-occurrence) shows how to follow a finding back to its source.
 
 ## Filesystem
 

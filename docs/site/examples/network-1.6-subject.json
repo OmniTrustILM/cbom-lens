@@ -1,0 +1,392 @@
+{
+  "$schema": "https://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:27bd99c1-3a66-4a14-9e03-20c7b7fb7b7a",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-13T08:01:00Z",
+    "lifecycles": [
+      {
+        "phase": "operations"
+      }
+    ],
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "manufacturer": {
+            "name": "OmniTrust",
+            "address": {},
+            "url": [
+              "https://www.omnitrust.com"
+            ]
+          },
+          "name": "CBOM-Lens",
+          "version": "dev"
+        }
+      ]
+    },
+    "component": {
+      "type": "application",
+      "name": "example-payments",
+      "version": "2.4.0"
+    },
+    "properties": [
+      {
+        "name": "cbom-lens:network:id",
+        "value": "lab-eu-vpc-01"
+      },
+      {
+        "name": "cbom-lens:network:id",
+        "value": "prod-eu-vpc-01"
+      }
+    ]
+  },
+  "components": [
+    {
+      "bom-ref": "crypto/algorithm/SHA256@cc07a104-9323-59af-9a4a-108149c6ceb9",
+      "type": "cryptographic-asset",
+      "name": "SHA-256",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"lab-eu-vpc-01\"},\"method\":\"tls-capability-probe\",\"detector\":\"go-tls\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:b9e8c0d4-6b8d-5c1b-9164-56f277be4ae4\"}"
+          },
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"lab-eu-vpc-01\"},\"method\":\"tls-capability-probe\",\"detector\":\"openssl\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:b9e8c0d4-6b8d-5c1b-9164-56f277be4ae4\"}"
+          },
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"prod-eu-vpc-01\"},\"method\":\"tls-capability-probe\",\"detector\":\"go-tls\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:825bebb9-cb4a-56d7-a6cb-bb48320acbb3\"}"
+          },
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"prod-eu-vpc-01\"},\"method\":\"tls-capability-probe\",\"detector\":\"openssl\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:825bebb9-cb4a-56d7-a6cb-bb48320acbb3\"}"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "parameterSetIdentifier": "256",
+          "mode": "unknown",
+          "padding": "unknown",
+          "cryptoFunctions": [
+            "digest"
+          ],
+          "classicalSecurityLevel": 128
+        },
+        "oid": "2.16.840.1.101.3.4.2.1"
+      }
+    },
+    {
+      "bom-ref": "crypto/algorithm/aes-128-gcm@ad83c1d4-bae5-50ab-9846-d7ecba23b92d",
+      "type": "cryptographic-asset",
+      "name": "AES-128-GCM",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"lab-eu-vpc-01\"},\"method\":\"tls-capability-probe\",\"detector\":\"go-tls\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:b9e8c0d4-6b8d-5c1b-9164-56f277be4ae4\"}"
+          },
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"lab-eu-vpc-01\"},\"method\":\"tls-capability-probe\",\"detector\":\"openssl\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:b9e8c0d4-6b8d-5c1b-9164-56f277be4ae4\"}"
+          },
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"prod-eu-vpc-01\"},\"method\":\"tls-capability-probe\",\"detector\":\"go-tls\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:825bebb9-cb4a-56d7-a6cb-bb48320acbb3\"}"
+          },
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"prod-eu-vpc-01\"},\"method\":\"tls-capability-probe\",\"detector\":\"openssl\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:825bebb9-cb4a-56d7-a6cb-bb48320acbb3\"}"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "parameterSetIdentifier": "GCM",
+          "cryptoFunctions": [
+            "decrypt",
+            "encrypt"
+          ],
+          "classicalSecurityLevel": 128
+        },
+        "oid": "2.16.840.1.101.3.4.1.6"
+      }
+    },
+    {
+      "bom-ref": "crypto/algorithm/ecdsa-p-256@219a7c07-1b6a-50c4-b192-0fda45c80bf1",
+      "type": "cryptographic-asset",
+      "name": "ECDSA-P-256",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"lab-eu-vpc-01\"},\"method\":\"tls-certificate-probe\",\"detector\":\"go-tls\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:b9e8c0d4-6b8d-5c1b-9164-56f277be4ae4\"}"
+          },
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"prod-eu-vpc-01\"},\"method\":\"tls-certificate-probe\",\"detector\":\"go-tls\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:825bebb9-cb4a-56d7-a6cb-bb48320acbb3\"}"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "parameterSetIdentifier": "P-256",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "classicalSecurityLevel": 128
+        },
+        "oid": "1.2.840.10045.3.1.7"
+      }
+    },
+    {
+      "bom-ref": "crypto/algorithm/sha-256-ecdsa@fb5b5458-eeda-5898-8c68-4a670c0fd33a",
+      "type": "cryptographic-asset",
+      "name": "ECDSA-SHA256",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"lab-eu-vpc-01\"},\"method\":\"tls-certificate-probe\",\"detector\":\"go-tls\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:b9e8c0d4-6b8d-5c1b-9164-56f277be4ae4\"}"
+          },
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"prod-eu-vpc-01\"},\"method\":\"tls-certificate-probe\",\"detector\":\"go-tls\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:825bebb9-cb4a-56d7-a6cb-bb48320acbb3\"}"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "parameterSetIdentifier": "256",
+          "curve": "secp256r1",
+          "cryptoFunctions": [
+            "sign"
+          ],
+          "classicalSecurityLevel": 128
+        },
+        "oid": "1.2.840.10045.4.3.2"
+      }
+    },
+    {
+      "bom-ref": "crypto/algorithm/sha-256@92346aea-a4f3-5650-97a2-3c5fe392c9b3",
+      "type": "cryptographic-asset",
+      "name": "SHA-256",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"lab-eu-vpc-01\"},\"method\":\"tls-certificate-probe\",\"detector\":\"go-tls\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:b9e8c0d4-6b8d-5c1b-9164-56f277be4ae4\"}"
+          },
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"prod-eu-vpc-01\"},\"method\":\"tls-certificate-probe\",\"detector\":\"go-tls\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:825bebb9-cb4a-56d7-a6cb-bb48320acbb3\"}"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "parameterSetIdentifier": "256",
+          "mode": "unknown",
+          "padding": "unknown",
+          "cryptoFunctions": [
+            "digest"
+          ],
+          "classicalSecurityLevel": 128
+        },
+        "oid": "2.16.840.1.101.3.4.2.1"
+      }
+    },
+    {
+      "bom-ref": "crypto/certificate/shared.example.invalid@112f9bc8-fc59-5317-b66c-0a9ff653b3c7",
+      "type": "cryptographic-asset",
+      "name": "shared.example.invalid",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cc15b620fbbee05cbde0884c5dc93e9b33d357b03a6039dfef7d84b702428558"
+        },
+        {
+          "alg": "SHA-1",
+          "content": "c5b48fdf96a59c9f16b3e4ba4028009ccf07fd59"
+        }
+      ],
+      "properties": [
+        {
+          "name": "key_usage",
+          "value": "digitalSignature"
+        }
+      ],
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"lab-eu-vpc-01\"},\"method\":\"tls-certificate-probe\",\"detector\":\"go-tls\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:b9e8c0d4-6b8d-5c1b-9164-56f277be4ae4\"}"
+          },
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"prod-eu-vpc-01\"},\"method\":\"tls-certificate-probe\",\"detector\":\"go-tls\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:825bebb9-cb4a-56d7-a6cb-bb48320acbb3\"}"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "CN=shared.example.invalid",
+          "issuerName": "CN=shared.example.invalid",
+          "notValidBefore": "2026-12-12T08:00:00Z",
+          "notValidAfter": "2027-01-13T08:00:00Z",
+          "signatureAlgorithmRef": "crypto/algorithm/sha-256-ecdsa@fb5b5458-eeda-5898-8c68-4a670c0fd33a",
+          "subjectPublicKeyRef": "crypto/key/ecdsa-p-256@faabb33b-1f07-5018-ae91-75932db52eb6",
+          "certificateFormat": "X.509"
+        }
+      }
+    },
+    {
+      "bom-ref": "crypto/key/ecdsa-p-256@faabb33b-1f07-5018-ae91-75932db52eb6",
+      "type": "cryptographic-asset",
+      "name": "ECDSA-P-256",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"lab-eu-vpc-01\"},\"method\":\"tls-certificate-probe\",\"detector\":\"go-tls\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:b9e8c0d4-6b8d-5c1b-9164-56f277be4ae4\"}"
+          },
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"prod-eu-vpc-01\"},\"method\":\"tls-certificate-probe\",\"detector\":\"go-tls\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:825bebb9-cb4a-56d7-a6cb-bb48320acbb3\"}"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "public-key",
+          "algorithmRef": "crypto/algorithm/ecdsa-p-256@219a7c07-1b6a-50c4-b192-0fda45c80bf1",
+          "value": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEzU3M3hg3msCQ4zgtYKhSRmEjzld1PlZ/t0vd822/+pSDOkyDrMjLWGaz3gIi1uz+eVoADcJWm5J2GVbxJYKSLQ==",
+          "size": 256
+        },
+        "oid": "1.2.840.10045.3.1.7"
+      }
+    },
+    {
+      "bom-ref": "crypto/protocol/tls@1fb6ffd1-c30a-5d39-bca8-d3dde3af3b69",
+      "type": "cryptographic-asset",
+      "name": "TLSv1.3",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"lab-eu-vpc-01\"},\"method\":\"tls-capability-probe\",\"detector\":\"openssl\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:b9e8c0d4-6b8d-5c1b-9164-56f277be4ae4\"}"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_128_GCM_SHA256",
+              "algorithms": [
+                "crypto/algorithm/aes-128-gcm@ad83c1d4-bae5-50ab-9846-d7ecba23b92d",
+                "crypto/algorithm/SHA256@cc07a104-9323-59af-9a4a-108149c6ceb9"
+              ],
+              "identifiers": [
+                "0x13",
+                "0x1"
+              ]
+            }
+          ],
+          "cryptoRefArray": [
+            "crypto/certificate/shared.example.invalid@112f9bc8-fc59-5317-b66c-0a9ff653b3c7"
+          ]
+        },
+        "oid": "1.3.6.1.5.5.7.6.2"
+      }
+    },
+    {
+      "bom-ref": "crypto/protocol/tls@cafdee3c-4009-5199-ad08-fdc7cdd488ec",
+      "type": "cryptographic-asset",
+      "name": "TLSv1.3",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "tcp://10.42.0.7:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"10.42.0.7\",\"networkId\":\"prod-eu-vpc-01\"},\"method\":\"tls-capability-probe\",\"detector\":\"openssl\",\"target\":{\"endpoint\":\"tcp://10.42.0.7:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2026-12-13T08:00:00Z\",\"observedUntil\":\"2026-12-13T08:00:01Z\",\"serviceRef\":\"service:825bebb9-cb4a-56d7-a6cb-bb48320acbb3\"}"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_128_GCM_SHA256",
+              "algorithms": [
+                "crypto/algorithm/aes-128-gcm@ad83c1d4-bae5-50ab-9846-d7ecba23b92d",
+                "crypto/algorithm/SHA256@cc07a104-9323-59af-9a4a-108149c6ceb9"
+              ],
+              "identifiers": [
+                "0x13",
+                "0x1"
+              ]
+            }
+          ],
+          "cryptoRefArray": [
+            "crypto/certificate/shared.example.invalid@112f9bc8-fc59-5317-b66c-0a9ff653b3c7"
+          ]
+        },
+        "oid": "1.3.6.1.5.5.7.6.2"
+      }
+    }
+  ],
+  "services": [
+    {
+      "bom-ref": "service:825bebb9-cb4a-56d7-a6cb-bb48320acbb3",
+      "name": "tls",
+      "endpoints": [
+        "tcp://10.42.0.7:443"
+      ],
+      "properties": [
+        {
+          "name": "cbom-lens:network:id",
+          "value": "prod-eu-vpc-01"
+        }
+      ]
+    },
+    {
+      "bom-ref": "service:b9e8c0d4-6b8d-5c1b-9164-56f277be4ae4",
+      "name": "tls",
+      "endpoints": [
+        "tcp://10.42.0.7:443"
+      ],
+      "properties": [
+        {
+          "name": "cbom-lens:network:id",
+          "value": "lab-eu-vpc-01"
+        }
+      ]
+    }
+  ],
+  "dependencies": [],
+  "properties": []
+}
