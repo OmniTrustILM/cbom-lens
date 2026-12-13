@@ -5,6 +5,7 @@ import (
 	"context"
 	"debug/buildinfo"
 	"fmt"
+	gobuild "go/build"
 	"io"
 	"os"
 	"os/exec"
@@ -36,14 +37,14 @@ func executeMeasured(cmd *exec.Cmd, ctx context.Context, stdoutPath, stderrPath 
 	if err != nil {
 		return processResult{State: "output-error"}
 	}
-	defer stdout.Close()
+	defer func() { _ = stdout.Close() }()
 	stderr := stdout
 	if stderrPath != "" {
 		stderr, err = os.Create(stderrPath)
 		if err != nil {
 			return processResult{State: "output-error"}
 		}
-		defer stderr.Close()
+		defer func() { _ = stderr.Close() }()
 	}
 	result := executeCommand(cmd, ctx, stdout, stderr, measurement)
 	if measurement != nil && cmd.ProcessState != nil {
@@ -100,7 +101,7 @@ func build(repo, pkg, executable, log string, cover bool) processResult {
 		args = append(args, "-cover")
 	}
 	goCommand := "go"
-	if root := runtime.GOROOT(); root != "" {
+	if root := gobuild.Default.GOROOT; root != "" {
 		candidate := executablePath(filepath.Join(root, "bin"), "go")
 		if _, err := os.Stat(candidate); err == nil {
 			goCommand = candidate

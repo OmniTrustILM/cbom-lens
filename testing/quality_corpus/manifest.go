@@ -175,7 +175,7 @@ func (m manifest) validate() error {
 	}
 	for _, rule := range m.Prohibited {
 		if rule.Type != "unsupported-platform" {
-			if err := rule.expectedRelation.validate(assets); err != nil {
+			if err := rule.validate(assets); err != nil {
 				return err
 			}
 			continue

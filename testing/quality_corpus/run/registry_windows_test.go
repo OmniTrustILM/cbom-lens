@@ -47,7 +47,7 @@ func TestNativeRegistryFixtureCleanup(t *testing.T) {
 			}
 			handle, err := registry.OpenKey(registry.CURRENT_USER, sampledKey, registry.QUERY_VALUE|registry.WOW64_64KEY)
 			if err == nil {
-				handle.Close()
+				_ = handle.Close()
 			}
 			if !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("reopen of owned Registry key after %s = %v", tc.name, err)

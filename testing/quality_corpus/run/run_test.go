@@ -273,30 +273,31 @@ func TestMain(m *testing.M) {
 			}
 			var location string
 			count := 0
-			if bytes.Contains(config, []byte("name: corpus-image")) {
+			switch {
+			case bytes.Contains(config, []byte("name: corpus-image")):
 				host := os.Getenv("DOCKER_HOST")
 				if host != containerTestHost || !bytes.Contains(config, []byte(fmt.Sprintf("host: %q", host))) {
 					os.Exit(3)
 				}
-				os.Stdout.Write(testBOM(version, "", 1))
-				os.Exit(0)
-			}
-			if bytes.Contains(config, []byte("hive: HKCU")) {
+				count = 1
+			case bytes.Contains(config, []byte("hive: HKCU")):
 				if string(config) != fmt.Sprintf(registryConfig, registryTestKey, version) {
 					os.Exit(3)
 				}
-				os.Stdout.Write(testBOM(version, "", 1))
-				os.Exit(0)
-			}
-			if _, err := os.Stat("shared.pem"); err == nil {
-				root, _ := os.Getwd()
-				location = "filesystem://" + filepath.Join(root, "shared.pem")
 				count = 1
+			default:
+				if _, err := os.Stat("shared.pem"); err == nil {
+					root, _ := os.Getwd()
+					location = "filesystem://" + filepath.Join(root, "shared.pem")
+					count = 1
+				}
 			}
-			os.Stdout.Write(testBOM(version, location, count))
+			if _, err := os.Stdout.Write(testBOM(version, location, count)); err != nil {
+				os.Exit(3)
+			}
 			os.Exit(0)
 		case "-manifest":
-			fmt.Fprintln(os.Stdout, `{"status":"fail"}`)
+			_, _ = fmt.Fprintln(os.Stdout, `{"status":"fail"}`)
 			os.Exit(1)
 		case "long-running-helper":
 			time.Sleep(10 * time.Second)

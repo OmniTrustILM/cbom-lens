@@ -347,7 +347,7 @@ func probeListener(addr netip.AddrPort, roots *x509.CertPool, offer listenerSpec
 		}
 		return evidence, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	state := conn.ConnectionState()
 	if !wantSuccess || state.Version != tls.VersionTLS12 || state.CipherSuite != offer.SuiteID || len(state.PeerCertificates) != 1 {
 		return evidence, fmt.Errorf("unexpected client handshake")

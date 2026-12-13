@@ -27,7 +27,7 @@ func plantRegistryValue(leaf string, data []byte) (func() error, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open HKCU Software for disposable key creation: %w", err)
 	}
-	defer parent.Close()
+	defer func() { _ = parent.Close() }()
 	key, exists, err := registry.CreateKey(parent, leaf, registry.SET_VALUE|registry.READ|windows.DELETE|registry.WOW64_64KEY)
 	if err != nil {
 		return nil, fmt.Errorf("create disposable Registry key: %w", err)

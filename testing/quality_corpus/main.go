@@ -34,21 +34,21 @@ func run(args []string, out, stderr io.Writer) int {
 		return 2
 	}
 	if *input == "" || flags.NArg() != 0 {
-		fmt.Fprintln(stderr, "provide -bom PATH")
+		_, _ = fmt.Fprintln(stderr, "provide -bom PATH")
 		return 2
 	}
 	truth, err := loadManifest(*truthPath)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		_, _ = fmt.Fprintln(stderr, err)
 		return 2
 	}
 	if *certificateEvidence != "" {
 		if options.Profile != "filesystem" {
-			fmt.Fprintln(stderr, "-certificate-evidence requires the filesystem profile")
+			_, _ = fmt.Fprintln(stderr, "-certificate-evidence requires the filesystem profile")
 			return 2
 		}
 		if err := applyCertificateEvidence(&truth, *certificateEvidence); err != nil {
-			fmt.Fprintln(stderr, err)
+			_, _ = fmt.Fprintln(stderr, err)
 			return 2
 		}
 	}
@@ -57,23 +57,23 @@ func run(args []string, out, stderr io.Writer) int {
 	}
 	raw, err := os.ReadFile(*input)
 	if err != nil {
-		fmt.Fprintln(stderr, "read CBOM:", err)
+		_, _ = fmt.Fprintln(stderr, "read CBOM:", err)
 		return 2
 	}
 	validator, err := bom.NewValidator(cdx.SpecVersion1_6, cdx.SpecVersion1_7)
 	if err != nil {
-		fmt.Fprintln(stderr, "compile CycloneDX schemas:", err)
+		_, _ = fmt.Fprintln(stderr, "compile CycloneDX schemas:", err)
 		return 2
 	}
 	result, err := checkDocument(validator, truth, options, raw)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		_, _ = fmt.Fprintln(stderr, err)
 		return 2
 	}
 	encoder := json.NewEncoder(out)
 	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(result); err != nil {
-		fmt.Fprintln(stderr, "encode report:", err)
+		_, _ = fmt.Fprintln(stderr, "encode report:", err)
 		return 2
 	}
 	if result.Status != "pass" {

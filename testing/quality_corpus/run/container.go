@@ -208,7 +208,7 @@ func preflightContainer(host string, spec containerSpec) preflightResult {
 		result.Reason = "could not configure the local Docker-compatible client"
 		return result
 	}
-	defer engine.Close()
+	defer func() { _ = engine.Close() }()
 	if _, err := engine.Ping(ctx, client.PingOptions{NegotiateAPIVersion: true}); err != nil {
 		result.Reason = "local Docker-compatible engine could not be reached at preflight"
 		return result

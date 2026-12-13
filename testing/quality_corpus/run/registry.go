@@ -119,7 +119,7 @@ func withRegistryFixture(r *runResult, truthPath, out string, scan func(sample *
 
 	rawTruth, err := os.ReadFile(truthPath)
 	if err != nil || digest(rawTruth) != fixtures.manifestHash {
-		return fmt.Errorf("Registry truth changed during fixture preparation")
+		return fmt.Errorf("registry truth changed during fixture preparation")
 	}
 	plantedTruth, truthSHA256, err := writeRegistryTruth(out, location, rawTruth, data)
 	if err != nil {
@@ -154,7 +154,7 @@ func writeRegistryTruth(out, location string, raw, fixture []byte) (string, stri
 	for _, occurrence := range occurrences {
 		var expected string
 		if json.Unmarshal(occurrence["location"], &expected) != nil || expected != registryReferenceLocation {
-			return "", "", fmt.Errorf("Registry truth has an unexpected value coordinate")
+			return "", "", fmt.Errorf("registry truth has an unexpected value coordinate")
 		}
 		occurrence["location"] = coordinate
 	}

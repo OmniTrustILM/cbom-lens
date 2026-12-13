@@ -35,7 +35,7 @@ func offlinePrerequisite() string {
 	if err != nil {
 		return missing
 	}
-	defer unix.Close(fd)
+	defer func() { _ = unix.Close(fd) }()
 	var loopback bool
 	for line := range strings.SplitSeq(string(interfaces), "\n") {
 		name, _, ok := strings.Cut(line, ":")
@@ -85,7 +85,7 @@ func offlineHelper(args []string) (int, bool) {
 		if err != nil {
 			return 2, true
 		}
-		defer unix.Close(fd)
+		defer func() { _ = unix.Close(fd) }()
 		if err := unix.Connect(fd, &unix.SockaddrInet4{Port: 9, Addr: [4]byte{192, 0, 2, 1}}); err == nil {
 			return 2, true
 		}
@@ -104,7 +104,7 @@ func traceLinux(engineSocket string, args []string) (traceEnvelope, error) {
 	if err := cmd.Start(); err != nil {
 		return traceEnvelope{}, err
 	}
-	defer cmd.Process.Release()
+	defer func() { _ = cmd.Process.Release() }()
 	pid := cmd.Process.Pid
 	var initial unix.WaitStatus
 	if _, err := waitTraceTask(pid, &initial, 0); err != nil || !initial.Stopped() {

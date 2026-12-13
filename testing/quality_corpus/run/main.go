@@ -190,23 +190,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		_, _ = fmt.Fprintln(stderr, err)
 		return 2
 	}
 	repo, err := os.Getwd()
 	if err != nil {
-		fmt.Fprintln(stderr, "resolve repository working directory")
+		_, _ = fmt.Fprintln(stderr, "resolve repository working directory")
 		return 2
 	}
 	// The scanner child reports locations from its physical working directory.
 	repo, err = filepath.EvalSymlinks(repo)
 	if err != nil {
-		fmt.Fprintln(stderr, "resolve repository working directory symlinks")
+		_, _ = fmt.Fprintln(stderr, "resolve repository working directory symlinks")
 		return 2
 	}
 	out, err := makeOutputDir(repo, opts.out)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		_, _ = fmt.Fprintln(stderr, err)
 		return 2
 	}
 	r := newResult(opts)
@@ -221,10 +221,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	summary := filepath.Join(out, "summary.json")
 	if err := writeSummary(summary, r); err != nil {
-		fmt.Fprintln(stderr, "write run summary:", err)
+		_, _ = fmt.Fprintln(stderr, "write run summary:", err)
 		return 2
 	}
-	fmt.Fprintln(stdout, summary)
+	_, _ = fmt.Fprintln(stdout, summary)
 	return r.Exit
 }
 
