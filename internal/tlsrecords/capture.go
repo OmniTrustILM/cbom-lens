@@ -71,6 +71,7 @@ type captureFlow struct {
 	peer    netip.AddrPort
 	section uint32
 	iface   int
+	vlan    captureVLANStack
 }
 
 type captureStart struct {
@@ -113,7 +114,7 @@ func (c *captureScan) read(ctx context.Context, file *captureFile) {
 			c.issue(ordinal, issue)
 		}
 		if packet.peer.IsValid() {
-			key := captureFlow{packet.peer, file.section, info.InterfaceIndex}
+			key := captureFlow{peer: packet.peer, section: file.section, iface: info.InterfaceIndex, vlan: packet.vlan}
 			c.observe(key, packet, info.Timestamp, ordinal)
 		}
 	}

@@ -72,6 +72,83 @@ func TestImportCaptureContainersAndLinkTypes(t *testing.T) {
 	}
 }
 
+func TestCaptureSeparatesVLANStacks(t *testing.T) {
+	scope := captureScope("192.0.2.10")
+	frame := testFrame{link: layers.LinkTypeEthernet, src: scope.Listener.Addr()}
+	syn := frame.packet(t, 99, true, false, nil)
+	reuse := frame.packet(t, 199, true, false, nil)
+	first := frame.packet(t, 100, false, false, testHello(0x0304, 0x1301, 29, false))
+	second := frame.packet(t, 100, false, false, testHello(0x0304, 0x1302, 29, false))
+	for _, test := range []struct {
+		name string
+		a, b []uint16
+	}{
+		{"different tags", []uint16{1701}, []uint16{2713}},
+		{"shared inner tag", []uint16{1701, 2713}, []uint16{2901, 2713}},
+		{"same tags in a different order", []uint16{1701, 2713}, []uint16{2713, 1701}},
+		{"untagged and priority tagged", []uint16{0}, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			priority := append([]uint16(nil), test.a...)
+			priority[0] |= 0xf000
+			packets := [][]byte{
+				testVLANTags(syn, test.a...),
+				testVLANTags(first, test.a...),
+				testVLANTags(reuse, test.a...),
+				testVLANTags(syn, test.b...),
+				testVLANTags(second, test.b...),
+				testVLANTags(first, priority...),
+			}
+			found, report := ImportCapture(t.Context(), bytes.NewReader(testCapture(t, frame.link, true, packets...)), scope)
+			require.Empty(t, report.Issues)
+			require.Len(t, found, 2)
+			for _, detection := range found {
+				context := detection.Observations[0].Context
+				require.Equal(t, scope.Side, context.Side)
+				require.Equal(t, string(scope.Source), context.Origin.Source)
+				require.Equal(t, string(scope.Scope), context.Origin.Scope)
+				require.Equal(t, "tcp://192.0.2.10:443", context.Target.Endpoint)
+			}
+			for _, version := range []string{"1.6", "1.7"} {
+				components, raw := standalone(t, version, found)
+				require.Len(t, components, 2)
+				require.ElementsMatch(t, []string{"TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384"},
+					[]string{details(t, components[0]).Cipher, details(t, components[1]).Cipher})
+				require.NotContains(t, raw, "vlan")
+				require.NotContains(t, raw, "198.51.100.96")
+			}
+		})
+	}
+}
+
+func TestCaptureBoundsVLANDepth(t *testing.T) {
+	scope := captureScope("192.0.2.10")
+	frame := testFrame{link: layers.LinkTypeEthernet, src: scope.Listener.Addr()}
+	first := frame.packet(t, 100, false, false, testHello(0x0304, 0x1301, 29, false))
+	second := frame.packet(t, 100, false, false, testHello(0x0304, 0x1302, 29, false))
+	packets := [][]byte{testVLANTags(first, 1, 2, 3, 4), testVLANTags(first, 1, 2, 3, 4, 5), second}
+	found, report := ImportCapture(t.Context(), bytes.NewReader(testCapture(t, frame.link, true, packets...)), scope)
+	require.Equal(t, []Issue{{2, InputLimit}}, report.Issues)
+	require.False(t, report.Incomplete)
+	require.Len(t, found, 2)
+	require.Equal(t, "TLS_AES_128_GCM_SHA256", details(t, found[0].Components[0]).Cipher)
+	require.Equal(t, "TLS_AES_256_GCM_SHA384", details(t, found[1].Components[0]).Cipher)
+}
+
+func testVLANTags(packet []byte, tags ...uint16) []byte {
+	const ethernetTypeOffset = 12
+	tagged := bytes.Clone(packet[:ethernetTypeOffset])
+	for i, tag := range tags {
+		etherType := layers.EthernetTypeDot1Q
+		if i == 0 && len(tags) > 1 {
+			etherType = layers.EthernetTypeQinQ
+		}
+		tagged = binary.BigEndian.AppendUint16(tagged, uint16(etherType))
+		tagged = binary.BigEndian.AppendUint16(tagged, tag)
+	}
+	return append(tagged, packet[ethernetTypeOffset:]...)
+}
+
 func TestCaptureReassemblesRetryRetransmitsAndReuse(t *testing.T) {
 	scope := captureScope("192.0.2.10")
 	frame := testFrame{link: layers.LinkTypeEthernet, src: scope.Listener.Addr()}

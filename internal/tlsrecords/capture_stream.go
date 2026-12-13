@@ -3,6 +3,7 @@ package tlsrecords
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"net/netip"
 	"slices"
 	"time"
@@ -14,11 +15,35 @@ import (
 const (
 	maxStreamBytes  = 64 << 10
 	maxStreamRanges = 64
+	maxVLANTags     = 4
 )
+
+type captureVLANStack struct {
+	ids   [maxVLANTags]uint16
+	depth uint8
+}
+
+type captureVLANDecoder struct {
+	layers.Dot1Q
+	stack captureVLANStack
+}
+
+func (d *captureVLANDecoder) DecodeFromBytes(data []byte, feedback gopacket.DecodeFeedback) error {
+	if d.stack.depth == maxVLANTags {
+		return errCaptureLimit
+	}
+	if err := d.Dot1Q.DecodeFromBytes(data, feedback); err != nil {
+		return err
+	}
+	d.stack.ids[d.stack.depth] = d.VLANIdentifier
+	d.stack.depth++
+	return nil
+}
 
 type captureDecoder struct {
 	parsers   map[layers.LinkType]*gopacket.DecodingLayerParser
 	decoded   []gopacket.LayerType
+	vlan      captureVLANDecoder
 	ip4       layers.IPv4
 	ip6       layers.IPv6
 	extension layers.IPv6ExtensionSkipper
@@ -59,7 +84,7 @@ func (d *captureDecoder) parser(link layers.LinkType, data []byte) *gopacket.Dec
 	default:
 		return nil
 	}
-	parser := gopacket.NewDecodingLayerParser(start, &layers.Ethernet{}, &layers.Dot1Q{},
+	parser := gopacket.NewDecodingLayerParser(start, &layers.Ethernet{}, &d.vlan,
 		&layers.LinuxSLL{}, &layers.LinuxSLL2{}, &layers.Loopback{}, &d.ip4, &d.ip6,
 		&d.extension, &d.fragment, &d.tcp)
 	parser.IgnoreUnsupported = true
@@ -69,6 +94,7 @@ func (d *captureDecoder) parser(link layers.LinkType, data []byte) *gopacket.Dec
 
 type serverPacket struct {
 	peer    netip.AddrPort
+	vlan    captureVLANStack
 	seq     uint32
 	syn     bool
 	closed  bool
@@ -80,7 +106,11 @@ func (d *captureDecoder) serverPacket(link layers.LinkType, data []byte, listene
 	if parser == nil {
 		return serverPacket{}, UnsupportedCapture
 	}
+	d.vlan.stack = captureVLANStack{}
 	err := parser.DecodeLayers(data, &d.decoded)
+	if errors.Is(err, errCaptureLimit) {
+		return serverPacket{}, InputLimit
+	}
 	network := d.networkFields()
 	if network.src.Unmap() != listener.Addr() {
 		return serverPacket{}, ""
@@ -100,6 +130,7 @@ func (d *captureDecoder) serverPacket(link layers.LinkType, data []byte, listene
 	}
 	packet := serverPacket{
 		peer: netip.AddrPortFrom(network.dst.Unmap(), uint16(d.tcp.DstPort)),
+		vlan: d.vlan.stack,
 		seq:  d.tcp.Seq, syn: d.tcp.SYN, closed: d.tcp.FIN || d.tcp.RST,
 		payload: d.tcp.Payload,
 	}
