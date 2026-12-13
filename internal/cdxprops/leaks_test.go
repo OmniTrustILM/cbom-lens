@@ -632,6 +632,39 @@ func TestLeak_MatchedPrivateKeyPositions(t *testing.T) {
 	require.ElementsMatch(t, []int{first, first + strings.Count(string(keyPEM), "\n")}, lines)
 }
 
+func TestLeak_UnparseablePrivateKeyPositions(t *testing.T) {
+	key := pem.EncodeToMemory(&pem.Block{
+		Type:  "RSA PRIVATE KEY",
+		Bytes: []byte(strings.Repeat("x", 64)),
+	})
+	const location = "unparseable-private-key.pem"
+	scanner, err := gitleaks.NewScanner()
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name   string
+		prefix string
+		line   int
+	}{
+		{name: "first line", line: 1},
+		{name: "later line", prefix: "# line one\n\n", line: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			leaks, err := scanner.Scan(t.Context(), append([]byte(tc.prefix), key...), location)
+			require.NoError(t, err)
+			require.Len(t, leaks.Findings, 1)
+			require.Equal(t, "private-key", leaks.Findings[0].RuleID)
+			require.Zero(t, leaks.Findings[0].PEMBundle)
+
+			detection := cdxprops.NewConverter().Leak(t.Context(), leaks)
+			require.NotNil(t, detection)
+			require.Len(t, detection.Components, 1)
+			require.NotNil(t, detection.Components[0].Evidence)
+			require.Equal(t, &[]cdx.EvidenceOccurrence{{Location: location, Line: new(tc.line)}}, detection.Components[0].Evidence.Occurrences)
+		})
+	}
+}
+
 // helper function to create int pointer
 func intPtr(i int) *int {
 	return &i
