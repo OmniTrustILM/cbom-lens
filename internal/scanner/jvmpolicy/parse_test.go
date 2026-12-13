@@ -103,6 +103,23 @@ func TestParseQuotedPolicyWithUnresolvedClause(t *testing.T) {
 	}
 }
 
+func TestParseJavaConditionWhitespace(t *testing.T) {
+	const input = `jdk.certpath.disabledAlgorithms=RSA keySize\f<\t2048 & usage\ttLsClIeNt  TLSServer & denyAfter\u000b2020-01-01 &\tjdkCA`
+	policy, err := Parse(strings.NewReader(input))
+	if err != nil || policy.Incomplete || len(policy.Rules) != 1 || policy.Rules[0].Status != Conditional {
+		t.Fatalf("Parse result = %+v, %v, want one conditional rule", policy, err)
+	}
+	want := []Condition{
+		{Kind: KeySize, Operator: "<", Bits: new(2048)},
+		{Kind: Usage, Usage: []string{"TLSClient", "TLSServer"}},
+		{Kind: DenyAfter, Date: "2020-01-01"},
+		{Kind: JDKCA},
+	}
+	if !reflect.DeepEqual(policy.Rules[0].Conditions, want) {
+		t.Fatalf("Conditions = %+v, want %+v", policy.Rules[0].Conditions, want)
+	}
+}
+
 func TestParseSeparatelyQuotedClauses(t *testing.T) {
 	const input = `jdk.certpath.disabledAlgorithms="SHA1", RSA, "EC"`
 	policy, err := Parse(strings.NewReader(input))
@@ -179,6 +196,8 @@ func TestParseMalformed(t *testing.T) {
 		`SHA1 denyAfter 2020-02-31`, `SHA1 denyAfter 2020-01-01 & denyAfter 2020-01-02`,
 		`SHA1 keysize < 2048`, `SHA1 denyafter 2020-01-01`, `SHA1 Usage TLSClient`,
 		`"SHA1`, `SHA1"`, `""SHA1""`, `\u00a0"SHA1"`,
+		`\u00a0RSA`, `RSA keySize <\u00a02048`, `RSA\tkeySize < 2048`,
+		`SHA1 keySize\u000b< 2048`, `SHA1 usage TLSClient\tTLSServer`, `SHA1 denyAfter\u00a02020-01-01`,
 		`MD5 jdkCA & jdkCA`, `MD5 jdkCA server`, `RSA usage codeSigning`, `DH usage`, `EC keySize`,
 		`MD5withRSA &`, `SHA1 denyAfter`, `SHA1 \u000Z`, `SHA1 \u00`, `SHA1\`,
 		"SHA1 " + strings.Repeat("jdkCA & ", maxConditionsPerRule) + "jdkCA",
@@ -188,7 +207,7 @@ func TestParseMalformed(t *testing.T) {
 			if err != nil || len(policy.Rules) != 1 || !policy.Incomplete || policy.Rules[0].Status != Unresolved {
 				t.Fatalf("Parse result = %+v, %v, want unresolved", policy, err)
 			}
-			if policy.Rules[0].MatchesAlgorithm("SHA1") {
+			if policy.Rules[0].MatchesAlgorithm("SHA1") || policy.Rules[0].MatchesAlgorithm("RSA") {
 				t.Fatal("unresolved clause matched independent evidence")
 			}
 		})

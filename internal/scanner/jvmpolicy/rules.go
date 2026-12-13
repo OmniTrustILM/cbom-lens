@@ -45,28 +45,24 @@ type Rule struct {
 }
 
 func parseRule(rule Rule, value string) Rule {
-	value = strings.TrimSpace(value)
-	i := strings.IndexAny(value, " \t\f\r\n")
-	if i == -1 {
-		i = len(value)
-	}
-	rule.Algorithm = algorithmName(value[:i])
+	algorithm, conditions, constrained := strings.Cut(trimJavaSpace(value), " ")
+	rule.Algorithm = algorithmName(algorithm)
 	if rule.Algorithm == "" {
 		rule.Status = Unresolved
 		return rule
 	}
-	if i == len(value) {
+	if !constrained {
 		rule.Status = Unconditional
 		return rule
 	}
-	if strings.Count(value[i:], "&") >= maxConditionsPerRule {
+	if strings.Count(conditions, "&") >= maxConditionsPerRule {
 		rule.Status = Unresolved
 		return rule
 	}
 	rule.Status = Conditional
 	seen := make(map[ConditionKind]bool)
-	for raw := range strings.SplitSeq(value[i:], "&") {
-		condition, ok := parseCondition(strings.Fields(raw))
+	for raw := range strings.SplitSeq(conditions, "&") {
+		condition, ok := parseCondition(trimJavaSpace(raw))
 		if !ok || ((condition.Kind == JDKCA || condition.Kind == DenyAfter) && seen[condition.Kind]) {
 			rule.Status = Unresolved
 			continue
@@ -77,27 +73,35 @@ func parseRule(rule Rule, value string) Rule {
 	return rule
 }
 
-func parseCondition(fields []string) (Condition, bool) {
-	if len(fields) == 0 {
-		return Condition{}, false
+const (
+	javaTokenizerSpace = " \t\n\r\f"
+	javaRegexSpace     = javaTokenizerSpace + "\v"
+)
+
+func parseCondition(value string) (Condition, bool) {
+	end := strings.IndexAny(value, javaRegexSpace)
+	if end < 0 {
+		end = len(value)
 	}
-	switch fields[0] {
-	case "keySize":
-		if len(fields) != 3 || !slices.Contains([]string{"<", "<=", "==", "!=", ">=", ">"}, fields[1]) {
+	switch value[:end] {
+	case string(KeySize):
+		fields := strings.FieldsFunc(value, func(r rune) bool { return strings.ContainsRune(javaTokenizerSpace, r) })
+		if len(fields) != 3 || fields[0] != string(KeySize) || !slices.Contains([]string{"<", "<=", "==", "!=", ">=", ">"}, fields[1]) {
 			break
 		}
 		bits, err := strconv.ParseInt(fields[2], 10, 32)
 		if err == nil && bits >= 0 {
 			return Condition{Kind: KeySize, Operator: fields[1], Bits: new(int(bits))}, true
 		}
-	case "denyAfter":
-		if len(fields) == 2 {
-			return parseDenyAfter(fields[1])
+	case string(DenyAfter):
+		fields := strings.FieldsFunc(value[end:], func(r rune) bool { return strings.ContainsRune(javaRegexSpace, r) })
+		if len(fields) == 1 {
+			return parseDenyAfter(fields[0])
 		}
-	case "usage":
-		return parseUsage(fields[1:])
+	case string(Usage):
+		return parseUsage(strings.FieldsFunc(trimJavaSpace(value[end:]), func(r rune) bool { return r == ' ' }))
 	default:
-		if len(fields) == 1 && strings.EqualFold(fields[0], "jdkCA") {
+		if strings.EqualFold(value, string(JDKCA)) {
 			return Condition{Kind: JDKCA}, true
 		}
 	}

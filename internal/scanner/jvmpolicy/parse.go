@@ -98,13 +98,12 @@ func (p *Policy) readRules(property Property, item assignment, lastInclude int) 
 		p.addUnresolved(base)
 	}
 	value := item.value
-	// Security.getProperty trims characters through ASCII space before checking for quotes.
-	trimmed := strings.TrimFunc(value, func(r rune) bool { return r <= ' ' })
+	trimmed := trimJavaSpace(value)
 	if len(trimmed) >= 2 && trimmed[0] == '"' && trimmed[len(trimmed)-1] == '"' {
 		value = trimmed[1 : len(trimmed)-1]
 	}
 	for clause := range strings.SplitSeq(value, ",") {
-		if strings.TrimSpace(clause) == "" {
+		if trimJavaSpace(clause) == "" {
 			continue
 		}
 		rule := parseRule(base, clause)
@@ -119,6 +118,11 @@ func (p *Policy) readRules(property Property, item assignment, lastInclude int) 
 		base.Line = lastInclude
 		p.addUnresolved(base)
 	}
+}
+
+// Java String.trim removes characters through ASCII space.
+func trimJavaSpace(value string) string {
+	return strings.TrimFunc(value, func(r rune) bool { return r <= ' ' })
 }
 
 func (p *Policy) addUnresolved(rule Rule) {
