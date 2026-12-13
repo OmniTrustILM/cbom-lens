@@ -10,6 +10,9 @@ import (
 const (
 	maxConditionsPerRule = 16
 	rsaPSS               = "RSASSA-PSS"
+	digestSHA256         = "SHA-256"
+	digestSHA384         = "SHA-384"
+	digestSHA512         = "SHA-512"
 )
 
 type ConditionKind string
@@ -262,7 +265,7 @@ func algorithmName(name string) string {
 		}
 	case rsaPSS:
 		switch digest {
-		case "SHA-256", "SHA-384", "SHA-512":
+		case digestSHA256, digestSHA384, digestSHA512:
 			return digest + "with" + key
 		}
 	}
@@ -277,12 +280,12 @@ func digestName(name string) string {
 		return "SHA-1"
 	case "SHA224", "SHA-224":
 		return "SHA-224"
-	case "SHA256", "SHA-256":
-		return "SHA-256"
-	case "SHA384", "SHA-384":
-		return "SHA-384"
-	case "SHA512", "SHA-512":
-		return "SHA-512"
+	case "SHA256", digestSHA256:
+		return digestSHA256
+	case "SHA384", digestSHA384:
+		return digestSHA384
+	case "SHA512", digestSHA512:
+		return digestSHA512
 	}
 	return ""
 }
