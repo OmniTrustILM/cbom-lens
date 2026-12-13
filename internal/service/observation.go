@@ -84,6 +84,10 @@ func entryContext(details, source model.ObservationContext) model.ObservationCon
 	origin.Member = cmp.Or(details.Origin.Member, origin.Member)
 	origin.Digest = cmp.Or(details.Origin.Digest, origin.Digest)
 	origin.Source = cmp.Or(details.Origin.Source, origin.Source)
+	origin.NetworkID = cmp.Or(origin.NetworkID, details.Origin.NetworkID)
+	origin.LayerDiffID = cmp.Or(origin.LayerDiffID, details.Origin.LayerDiffID)
+	// Repository and digest describe one verified identity.
+	origin.Image = cmp.Or(origin.Image, details.Origin.Image)
 	details.Origin = origin
 	details.Method = cmp.Or(details.Method, source.Method)
 	details.Detector = cmp.Or(details.Detector, source.Detector)
