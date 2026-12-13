@@ -92,7 +92,6 @@ func normaliseKey(keyPath string) string {
 }
 
 type registryTraversal struct {
-	ctx     context.Context
 	cfg     model.Registry
 	filters compiled
 	hive    string
@@ -101,8 +100,8 @@ type registryTraversal struct {
 	yield   func(model.Entry, error) bool
 }
 
-func (w registryTraversal) walk(key RegistryKey, keyPath string, depth int) bool {
-	if w.ctx.Err() != nil {
+func (w registryTraversal) walk(ctx context.Context, key RegistryKey, keyPath string, depth int) bool {
+	if ctx.Err() != nil {
 		return false
 	}
 	normPath := normaliseKey(keyPath)
@@ -112,22 +111,22 @@ func (w registryTraversal) walk(key RegistryKey, keyPath string, depth int) bool
 
 	// Include filters select values while allowing descent to matching subkeys.
 	if (len(w.filters.includeKeys) == 0 || matchesAny(normPath, w.filters.includeKeys)) &&
-		!w.walkValues(key, keyPath, normPath) {
+		!w.walkValues(ctx, key, keyPath, normPath) {
 		return false
 	}
 	if w.cfg.MaxDepth > 0 && depth >= w.cfg.MaxDepth {
 		return true
 	}
-	return w.walkSubkeys(key, keyPath, normPath, depth)
+	return w.walkSubkeys(ctx, key, keyPath, normPath, depth)
 }
 
-func (w registryTraversal) walkValues(key RegistryKey, keyPath, normPath string) bool {
+func (w registryTraversal) walkValues(ctx context.Context, key RegistryKey, keyPath, normPath string) bool {
 	names, err := key.ReadValueNames()
 	if err != nil && !w.yield(nil, fmt.Errorf("registry: ReadValueNames %s:%s/%s: %w", w.hive, w.view, normPath, err)) {
 		return false
 	}
 	for _, name := range names {
-		if w.ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return false
 		}
 		if valueAllowed(name, w.filters) && !w.walkValue(key, keyPath, normPath, name) {
@@ -189,13 +188,13 @@ func (w registryTraversal) observeOversizedValue(key RegistryKey, name string) {
 	}
 }
 
-func (w registryTraversal) walkSubkeys(key RegistryKey, keyPath, normPath string, depth int) bool {
+func (w registryTraversal) walkSubkeys(ctx context.Context, key RegistryKey, keyPath, normPath string, depth int) bool {
 	names, err := key.ReadSubKeyNames()
 	if err != nil {
 		return w.yield(nil, fmt.Errorf("registry: ReadSubKeyNames %s:%s/%s: %w", w.hive, w.view, normPath, err))
 	}
 	for _, name := range names {
-		if w.ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return false
 		}
 		subPath := name
@@ -206,20 +205,20 @@ func (w registryTraversal) walkSubkeys(key RegistryKey, keyPath, normPath string
 		if matchesAny(normSubPath, w.filters.excludeKeys) {
 			continue
 		}
-		if !w.walkSubkey(key, name, subPath, normSubPath, depth+1) {
+		if !w.walkSubkey(ctx, key, name, subPath, normSubPath, depth+1) {
 			return false
 		}
 	}
 	return true
 }
 
-func (w registryTraversal) walkSubkey(key RegistryKey, name, subPath, normSubPath string, depth int) bool {
+func (w registryTraversal) walkSubkey(ctx context.Context, key RegistryKey, name, subPath, normSubPath string, depth int) bool {
 	subKey, err := key.OpenSubKey(name)
 	if err != nil {
 		return w.yield(nil, fmt.Errorf("registry: OpenSubKey %s:%s/%s: %w", w.hive, w.view, normSubPath, err))
 	}
 	defer func() { _ = subKey.Close() }()
-	return w.walk(subKey, subPath, depth)
+	return w.walk(ctx, subKey, subPath, depth)
 }
 
 func contentValueType(valType uint32) uint32 {
@@ -353,9 +352,9 @@ func walkScopes(ctx context.Context, counter *stats.Stats, cfg model.Registry, v
 		}
 		for _, path := range cfg.Paths {
 			for _, view := range views {
-				walk := registryTraversal{ctx: ctx, cfg: cfg, filters: filters, hive: path.Hive, view: view.label}
+				walk := registryTraversal{cfg: cfg, filters: filters, hive: path.Hive, view: view.label}
 				if !yield(func(observe func(stats.CoverageReason)) iter.Seq2[model.Entry, error] {
-					return walk.entries(counter, path.Key, view.access, open, observe)
+					return walk.entries(ctx, counter, path.Key, view.access, open, observe)
 				}, nil) {
 					return
 				}
@@ -378,9 +377,9 @@ func yieldInvalidScopes(paths []model.RegistryPath, views []regView, err error, 
 	}
 }
 
-func (w registryTraversal) entries(counter *stats.Stats, keyPath string, access uint32, open openRegistryKey, observe func(stats.CoverageReason)) iter.Seq2[model.Entry, error] {
+func (w registryTraversal) entries(ctx context.Context, counter *stats.Stats, keyPath string, access uint32, open openRegistryKey, observe func(stats.CoverageReason)) iter.Seq2[model.Entry, error] {
 	return func(yield func(model.Entry, error) bool) {
-		if w.ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return
 		}
 		counter.IncSources()
@@ -401,7 +400,7 @@ func (w registryTraversal) entries(counter *stats.Stats, keyPath string, access 
 			}
 			return yield(entry, err)
 		}
-		walk.walk(key, keyPath, 0)
+		walk.walk(ctx, key, keyPath, 0)
 	}
 }
 

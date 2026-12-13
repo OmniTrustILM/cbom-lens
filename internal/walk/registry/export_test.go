@@ -23,6 +23,6 @@ type WalkKeyOptions struct {
 }
 
 func WalkKey(ctx context.Context, key RegistryKey, opts WalkKeyOptions, cfg model.Registry, filters Compiled, yield func(model.Entry, error) bool) bool {
-	walk := registryTraversal{ctx: ctx, cfg: cfg, filters: filters, hive: opts.Hive, view: opts.View, yield: yield}
-	return walk.walk(key, opts.KeyPath, opts.Depth)
+	walk := registryTraversal{cfg: cfg, filters: filters, hive: opts.Hive, view: opts.View, yield: yield}
+	return walk.walk(ctx, key, opts.KeyPath, opts.Depth)
 }
