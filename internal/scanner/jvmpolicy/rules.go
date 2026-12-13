@@ -7,7 +7,10 @@ import (
 	"time"
 )
 
-const maxConditionsPerRule = 16
+const (
+	maxConditionsPerRule = 16
+	rsaPSS               = "RSASSA-PSS"
+)
 
 type ConditionKind string
 
@@ -155,11 +158,12 @@ func (r Rule) MatchesAlgorithm(name string) bool {
 	if observed == r.Algorithm || r.Algorithm == "EC" && observed == "ECDSA" {
 		return true
 	}
-	if r.Property == CertPathDisabledAlgorithms {
-		digest, key, signature := strings.Cut(observed, "with")
-		if signature && (r.Algorithm == digest || r.Algorithm == key) {
-			return true
-		}
+	digest, key, signature := strings.Cut(observed, "with")
+	if signature && r.Algorithm == key && (key == rsaPSS || r.Property == CertPathDisabledAlgorithms) {
+		return true
+	}
+	if signature && r.Property == CertPathDisabledAlgorithms && r.Algorithm == digest {
+		return true
 	}
 
 	family, param, ok := strings.Cut(name, "-")
@@ -201,8 +205,8 @@ func algorithmName(name string) string {
 		return "SSLv3"
 	case "TLSV1", "TLSV1.1", "TLSV1.2", "TLSV1.3":
 		return "TLSv" + name[4:]
-	case "RSASSA-PSS", "RSA-PSS", "SHA256-RSAPSS", "SHA384-RSAPSS", "SHA512-RSAPSS":
-		return "RSASSA-PSS"
+	case rsaPSS, "RSA-PSS":
+		return rsaPSS
 	case "P-224", "SECP224R1":
 		return "secp224r1"
 	case "P-256", "SECP256R1", "PRIME256V1":
@@ -222,10 +226,16 @@ func algorithmName(name string) string {
 	if !java {
 		digest, key = signatureParts(name)
 	}
+	digest = digestName(digest)
 	switch key {
 	case "RSA", "DSA", "ECDSA":
-		if hash := digestName(digest); hash != "" {
-			return hash + "with" + key
+		if digest != "" {
+			return digest + "with" + key
+		}
+	case rsaPSS:
+		switch digest {
+		case "SHA-256", "SHA-384", "SHA-512":
+			return digest + "with" + key
 		}
 	}
 	return ""
@@ -250,6 +260,9 @@ func digestName(name string) string {
 }
 
 func signatureParts(name string) (string, string) {
+	if digest, ok := strings.CutSuffix(name, "-RSAPSS"); ok {
+		return digest, rsaPSS
+	}
 	if digest, ok := strings.CutSuffix(name, "-RSA"); ok {
 		return digest, "RSA"
 	}
