@@ -52,23 +52,33 @@ func (s *DetectorSelection) validate(field string, allowJVMPolicy bool) error {
 		return nil
 	}
 	for i, name := range *s {
-		if name == DetectorTLSConfig || name == "tls-config" {
-			return fmt.Errorf("%s[%d]: TLS configuration analysis uses filesystem.tls_config", field, i)
-		}
-		if name == DetectorJVMPolicy && !allowJVMPolicy {
-			return fmt.Errorf("%s[%d]: JVM policy analysis requires a filesystem or container source", field, i)
-		}
-		if name != DetectorJVMPolicy && !slices.Contains(ContentDetectorNames(), name) {
-			if allowJVMPolicy {
-				return fmt.Errorf("%s[%d]: unknown detector name; use x509, pem, leaks or jvm_policy", field, i)
-			}
-			return fmt.Errorf("%s[%d]: unknown detector name; use x509, pem or leaks", field, i)
+		if message := detectorNameError(name, allowJVMPolicy); message != "" {
+			return fmt.Errorf("%s[%d]: %s", field, i, message)
 		}
 		if slices.Contains((*s)[:i], name) {
 			return fmt.Errorf("%s[%d]: detector %q is selected more than once", field, i, name)
 		}
 	}
 	return nil
+}
+
+func detectorNameError(name DetectorName, allowJVMPolicy bool) string {
+	switch name {
+	case DetectorTLSConfig, "tls-config":
+		return "TLS configuration analysis uses filesystem.tls_config"
+	case DetectorJVMPolicy:
+		if !allowJVMPolicy {
+			return "JVM policy analysis requires a filesystem or container source"
+		}
+	default:
+		if !slices.Contains(ContentDetectorNames(), name) {
+			if allowJVMPolicy {
+				return "unknown detector name; use x509, pem, leaks or jvm_policy"
+			}
+			return "unknown detector name; use x509, pem or leaks"
+		}
+	}
+	return ""
 }
 
 // ValidateDetectorSelections checks source policies before scanner initialization.

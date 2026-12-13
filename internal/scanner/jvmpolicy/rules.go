@@ -89,38 +89,48 @@ func parseCondition(fields []string) (Condition, bool) {
 		}
 	case "denyafter":
 		if len(fields) == 2 {
-			date, err := time.Parse(time.DateOnly, fields[1])
-			if err == nil && date.Format(time.DateOnly) == fields[1] {
-				return Condition{Kind: DenyAfter, Date: fields[1]}, true
-			}
+			return parseDenyAfter(fields[1])
 		}
 	case "jdkca":
 		if len(fields) == 1 {
 			return Condition{Kind: JDKCA}, true
 		}
 	case "usage":
-		var usages []string
-		for _, raw := range fields[1:] {
-			var usage string
-			switch strings.ToLower(raw) {
-			case "tlsserver":
-				usage = "TLSServer"
-			case "tlsclient":
-				usage = "TLSClient"
-			case "signedjar":
-				usage = "SignedJAR"
-			default:
-				return Condition{}, false
-			}
-			if !slices.Contains(usages, usage) {
-				usages = append(usages, usage)
-			}
-		}
-		if len(usages) > 0 {
-			return Condition{Kind: Usage, Usage: usages}, true
-		}
+		return parseUsage(fields[1:])
 	}
 	return Condition{}, false
+}
+
+func parseDenyAfter(value string) (Condition, bool) {
+	date, err := time.Parse(time.DateOnly, value)
+	if err != nil || date.Format(time.DateOnly) != value {
+		return Condition{}, false
+	}
+	return Condition{Kind: DenyAfter, Date: value}, true
+}
+
+func parseUsage(values []string) (Condition, bool) {
+	var usages []string
+	for _, raw := range values {
+		var usage string
+		switch strings.ToLower(raw) {
+		case "tlsserver":
+			usage = "TLSServer"
+		case "tlsclient":
+			usage = "TLSClient"
+		case "signedjar":
+			usage = "SignedJAR"
+		default:
+			return Condition{}, false
+		}
+		if !slices.Contains(usages, usage) {
+			usages = append(usages, usage)
+		}
+	}
+	if len(usages) == 0 {
+		return Condition{}, false
+	}
+	return Condition{Kind: Usage, Usage: usages}, true
 }
 
 // MatchesKeySize reports whether a known observed bit length meets this
@@ -166,6 +176,10 @@ func (r Rule) MatchesAlgorithm(name string) bool {
 		return true
 	}
 
+	return r.matchesKeyParameter(name)
+}
+
+func (r Rule) matchesKeyParameter(name string) bool {
 	family, param, ok := strings.Cut(name, "-")
 	if !ok {
 		return false

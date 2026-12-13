@@ -75,14 +75,7 @@ func certificateCandidates(detection model.Detection) []candidate {
 	if !hasCertificate {
 		return nil
 	}
-	byRef := make(map[string]*cdx.CryptoProperties, len(detection.Components))
-	names := make(map[string]string, len(detection.Components))
-	for _, component := range detection.Components {
-		byRef[component.BOMRef] = component.CryptoProperties
-		if component.CryptoProperties != nil && component.CryptoProperties.AssetType == cdx.CryptoAssetTypeAlgorithm {
-			names[component.BOMRef] = component.Name
-		}
-	}
+	byRef, names := indexCryptoComponents(detection.Components)
 
 	var out []candidate
 	for _, observation := range detection.Observations {
@@ -102,6 +95,18 @@ func certificateCandidates(detection model.Detection) []candidate {
 		}
 	}
 	return out
+}
+
+func indexCryptoComponents(components []cdx.Component) (map[string]*cdx.CryptoProperties, map[string]string) {
+	byRef := make(map[string]*cdx.CryptoProperties, len(components))
+	names := make(map[string]string, len(components))
+	for _, component := range components {
+		byRef[component.BOMRef] = component.CryptoProperties
+		if component.CryptoProperties != nil && component.CryptoProperties.AssetType == cdx.CryptoAssetTypeAlgorithm {
+			names[component.BOMRef] = component.Name
+		}
+	}
+	return byRef, names
 }
 
 func trustStore(file string) bool {
@@ -156,24 +161,27 @@ func (i *Inventory) Properties() ([]cdx.Property, map[string][]cdx.Property) {
 	slices.SortFunc(files, compareProperty)
 	assets := make(map[string]map[cdx.Property]struct{})
 	for evidence := range i.candidates {
-		policyFiles := i.nearestPolicies(evidence.location)
-		for _, file := range policyFiles {
-			file.CompetingFiles = len(policyFiles) > 1
-			for _, rule := range file.Rules {
-				if property, ok := ruleAssociation(evidence, file, rule); ok {
-					if assets[evidence.ref] == nil {
-						assets[evidence.ref] = make(map[cdx.Property]struct{})
-					}
-					assets[evidence.ref][property] = struct{}{}
-				}
-			}
-		}
+		addEvidenceAssociations(assets, evidence, i.nearestPolicies(evidence.location))
 	}
 	algorithms := make(map[string][]cdx.Property, len(assets))
 	for ref, properties := range assets {
 		algorithms[ref] = slices.SortedFunc(maps.Keys(properties), compareProperty)
 	}
 	return files, algorithms
+}
+
+func addEvidenceAssociations(assets map[string]map[cdx.Property]struct{}, evidence candidate, policyFiles map[string]policyFile) {
+	for _, file := range policyFiles {
+		file.CompetingFiles = len(policyFiles) > 1
+		for _, rule := range file.Rules {
+			if property, ok := ruleAssociation(evidence, file, rule); ok {
+				if assets[evidence.ref] == nil {
+					assets[evidence.ref] = make(map[cdx.Property]struct{})
+				}
+				assets[evidence.ref][property] = struct{}{}
+			}
+		}
+	}
 }
 
 func (i *Inventory) nearestPolicies(loc location) map[string]policyFile {

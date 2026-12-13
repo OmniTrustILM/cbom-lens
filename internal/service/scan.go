@@ -176,19 +176,7 @@ func (s *Scan) scan(ctx context.Context, entry model.Entry) (scanResult, error) 
 		s.recordByteSkips(&result, DetectorSkipInputUnavailable)
 		return result, fmt.Errorf("scan Stat: %w", err)
 	}
-	var entryDetections []model.Detection
-	if s.entryDetector != nil {
-		var entryErr error
-		entryDetections, entryErr = s.entryDetector(ctx, entry)
-		var findings *int
-		if entryErr == nil || len(entryDetections) != 0 {
-			findings = new(len(entryDetections))
-		}
-		s.recordExecution(&result, model.DetectorTLSConfig, true, true, findings, "")
-		result.entry.Err = entryErr
-	} else {
-		s.recordTLSSkip(&result, DetectorSkipDisabled)
-	}
+	entryDetections := s.detectTLSConfig(ctx, entry, &result)
 	err = s.scanContents(ctx, entry, info, &result)
 	result.detections = append(result.detections, entryDetections...)
 	if s.sourceID != "" {
@@ -203,6 +191,21 @@ func (s *Scan) scan(ctx context.Context, entry model.Entry) (scanResult, error) 
 		s.runEntryAnalysis(ctx, entry, info, &result)
 	}
 	return result, err
+}
+
+func (s *Scan) detectTLSConfig(ctx context.Context, entry model.Entry, result *scanResult) []model.Detection {
+	if s.entryDetector == nil {
+		s.recordTLSSkip(result, DetectorSkipDisabled)
+		return nil
+	}
+	detections, err := s.entryDetector(ctx, entry)
+	var findings *int
+	if err == nil || len(detections) != 0 {
+		findings = new(len(detections))
+	}
+	s.recordExecution(result, model.DetectorTLSConfig, true, true, findings, "")
+	result.entry.Err = err
+	return detections
 }
 
 func (s *Scan) scanContents(ctx context.Context, entry model.Entry, info fs.FileInfo, result *scanResult) error {
