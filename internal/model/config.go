@@ -77,24 +77,53 @@ type Config struct {
 
 // Filesystem scanning settings.
 type Filesystem struct {
-	Enabled   bool     `json:"enabled"`
-	Paths     []string `json:"paths,omitempty"` // nil/empty => use CWD
-	TLSConfig bool     `json:"tls_config,omitempty" yaml:"tls_config,omitempty"`
+	Enabled   bool               `json:"enabled"`
+	Paths     []string           `json:"paths,omitempty"` // nil/empty => use CWD
+	Roots     []FilesystemRoot   `json:"roots,omitempty" yaml:"roots,omitempty"`
+	Detectors *DetectorSelection `json:"detectors,omitempty" yaml:"detectors,omitempty"`
+	TLSConfig bool               `json:"tls_config,omitempty" yaml:"tls_config,omitempty"`
+}
+
+type FilesystemRoot struct {
+	Path      string             `json:"path" yaml:"path"`
+	Detectors *DetectorSelection `json:"detectors,omitempty" yaml:"detectors,omitempty"`
+}
+
+// MarshalYAML keeps the legacy paths: [] for scan jobs and omits paths when
+// roots supplies the directories.
+func (f Filesystem) MarshalYAML() (any, error) {
+	var paths *[]string
+	if f.Roots == nil || f.Paths != nil {
+		paths = &f.Paths
+	}
+	var roots *[]FilesystemRoot
+	if f.Roots != nil {
+		roots = &f.Roots
+	}
+	return struct {
+		Enabled   bool               `yaml:"enabled"`
+		Paths     *[]string          `yaml:"paths,omitempty"`
+		Roots     *[]FilesystemRoot  `yaml:"roots,omitempty"`
+		Detectors *DetectorSelection `yaml:"detectors,omitempty"`
+		TLSConfig bool               `yaml:"tls_config,omitempty"`
+	}{Enabled: f.Enabled, Paths: paths, Roots: roots, Detectors: f.Detectors, TLSConfig: f.TLSConfig}, nil
 }
 
 type Containers struct {
-	Enabled bool `json:"enabled"`
-	Config  ContainersConfig
+	Enabled   bool `json:"enabled"`
+	Config    ContainersConfig
+	Detectors *DetectorSelection `json:"detectors,omitempty" yaml:"detectors,omitempty"`
 }
 
 type ContainersConfig []ContainerConfig
 
 // Container daemon configuration list element.
 type ContainerConfig struct {
-	Name   string   `json:"name,omitempty"`
-	Type   string   `json:"type"`             // "docker" | "podman"
-	Host   string   `json:"host,omitempty"`   // e.g. /var/run/docker.sock or ${DOCKER_HOST}
-	Images []string `json:"images,omitempty"` // explicit images (empty => discover)
+	Name      string             `json:"name,omitempty"`
+	Type      string             `json:"type"`             // "docker" | "podman"
+	Host      string             `json:"host,omitempty"`   // e.g. /var/run/docker.sock or ${DOCKER_HOST}
+	Images    []string           `json:"images,omitempty"` // explicit images (empty => discover)
+	Detectors *DetectorSelection `json:"detectors,omitempty" yaml:"detectors,omitempty"`
 }
 
 // TCP port scanning configuration.
@@ -109,13 +138,14 @@ type Ports struct {
 }
 
 type Registry struct {
-	Enabled      bool           `json:"enabled"        yaml:"enabled"`
-	Paths        []RegistryPath `json:"paths"          yaml:"paths,omitempty"`
-	MaxDepth     int            `json:"max_depth"      yaml:"max_depth"` // 0 = unlimited
-	MaxValueSize int            `json:"max_value_size" yaml:"max_value_size" default:"1048576"`
-	WOW64        bool           `json:"wow64"          yaml:"wow64"`
-	Include      RegistryFilter `json:"include"        yaml:"include,omitempty"`
-	Exclude      RegistryFilter `json:"exclude"        yaml:"exclude,omitempty"`
+	Enabled      bool               `json:"enabled"        yaml:"enabled"`
+	Paths        []RegistryPath     `json:"paths"          yaml:"paths,omitempty"`
+	MaxDepth     int                `json:"max_depth"      yaml:"max_depth"` // 0 = unlimited
+	MaxValueSize int                `json:"max_value_size" yaml:"max_value_size" default:"1048576"`
+	WOW64        bool               `json:"wow64"          yaml:"wow64"`
+	Include      RegistryFilter     `json:"include"        yaml:"include,omitempty"`
+	Exclude      RegistryFilter     `json:"exclude"        yaml:"exclude,omitempty"`
+	Detectors    *DetectorSelection `json:"detectors,omitempty" yaml:"detectors,omitempty"`
 }
 
 func (r Registry) IsZero() bool { return isZero(r) }
@@ -252,8 +282,12 @@ func expandEnv[PT configPT](pt PT) {
 }
 
 func postProcessRecursive(v reflect.Value) {
-	// Public BOM identifiers stay literal.
-	if !v.IsValid() || v.Type() == reflect.TypeFor[BOMSubject]() || v.Type() == reflect.TypeFor[SourceID]() {
+	if !v.IsValid() {
+		return
+	}
+	// Public BOM identifiers and detector names stay literal.
+	switch v.Type() {
+	case reflect.TypeFor[BOMSubject](), reflect.TypeFor[SourceID](), reflect.TypeFor[DetectorSelection]():
 		return
 	}
 	switch v.Kind() {
@@ -448,31 +482,33 @@ func loadConfigFromFile1[PT configPT](path string, pt PT, schema cue.Value) erro
 		return fmt.Errorf("parsing config: %w", err)
 	}
 
-	configRoot := filepath.Dir(path)
-
-	var paths []string
+	var filesystem *Filesystem
 	switch cfg := any(pt).(type) {
 	case *Scan:
-		paths = cfg.Filesystem.Paths
-		if paths == nil {
-			cfg.Filesystem.Paths = []string{configRoot}
-		}
+		filesystem = &cfg.Filesystem
 	case *Config:
-		paths = cfg.Filesystem.Paths
-		if paths == nil {
-			cfg.Filesystem.Paths = []string{configRoot}
-		}
+		filesystem = &cfg.Filesystem
 	default:
 		return fmt.Errorf("unsupported config type %T", any(pt))
 	}
+	filesystem.resolvePaths(filepath.Dir(path))
+	return nil
+}
 
-	for i, path := range paths {
+func (f *Filesystem) resolvePaths(configRoot string) {
+	if f.Paths == nil && f.Roots == nil {
+		f.Paths = []string{configRoot}
+	}
+	for i, path := range f.Paths {
 		if !filepath.IsAbs(path) {
-			paths[i] = filepath.Join(configRoot, path)
+			f.Paths[i] = filepath.Join(configRoot, path)
 		}
 	}
-
-	return nil
+	for i, root := range f.Roots {
+		if !filepath.IsAbs(root.Path) {
+			f.Roots[i].Path = filepath.Join(configRoot, root.Path)
+		}
+	}
 }
 
 func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
@@ -500,28 +536,36 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 		return err
 	}
 
-	var cbom CBOM
-	var ports *Ports
-	switch cfg := any(pt).(type) {
-	case *Config:
-		cbom, ports = cfg.CBOM, &cfg.Ports
-	case *Scan:
-		cbom, ports = cfg.CBOM, &cfg.Ports
-	}
-	if err := cbom.Validate(); err != nil {
-		return err
-	}
 	expandEnv(pt)
 	if err := defaults.Set(pt); err != nil {
 		return err
 	}
-	_, err = ports.TargetPrefixes()
+	var scan Scan
+	switch cfg := any(pt).(type) {
+	case *Config:
+		scan = Scan{CBOM: cfg.CBOM, Ports: cfg.Ports, Filesystem: cfg.Filesystem, Containers: cfg.Containers, Registry: cfg.Registry}
+	case *Scan:
+		scan = *cfg
+	}
+	if err := scan.CBOM.Validate(); err != nil {
+		return err
+	}
+	if err := scan.ValidateDetectorSelections(); err != nil {
+		return err
+	}
+	_, err = scan.Ports.TargetPrefixes()
 	return err
 }
 
 func configValidationError(err error, config, schema cue.Value) error {
 	for _, issue := range cueerrors.Errors(err) {
 		switch path := normalizePath(issue.Path()); {
+		case path == "ports.detectors":
+			return errors.New("ports.detectors is unsupported; select content detectors on filesystem, containers or registry sources")
+		case strings.HasSuffix(path, ".detectors"), strings.Contains(path, ".detectors."):
+			return fmt.Errorf("%s must be a list of detector names (x509, pem, leaks)", path)
+		case path == "filesystem.roots":
+			return errors.New("filesystem.roots must be a nonempty list of filesystem roots")
 		case path == "cbom.source_id":
 			return errors.New("cbom.source_id must be a string")
 		case path == "ports.network_id":

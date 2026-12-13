@@ -62,11 +62,13 @@ func (d *Scanner) Scan(ctx context.Context, b []byte, path string) (model.Leaks,
 			Secret:      r.Secret,
 		}
 		if r.RuleID == "private-key" {
-			bundle, err := pem.Scanner{}.Scan(ctx, b, path)
+			// The fragment scanner numbers lines from zero.
+			findings[i].StartLine++
+			bundle, err := pem.ParsePrivateKey([]byte(r.Secret), path)
 			if err == nil {
 				findings[i].PEMBundle = bundle
 			} else {
-				slog.WarnContext(ctx, "can't parse private-key", "error", err)
+				slog.DebugContext(ctx, "private-key match could not be parsed")
 			}
 		}
 	}

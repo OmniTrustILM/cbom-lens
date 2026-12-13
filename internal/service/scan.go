@@ -48,6 +48,9 @@ type Scan struct {
 	limit             int
 	skipIfBigger      int64
 	detectors         []Detector
+	detectorSteps     []detectorStep
+	policy            *DetectorPolicy
+	readBytes         bool
 	entryDetector     func(context.Context, model.Entry) []model.Detection
 	sourceID          string
 	counter           *stats.Stats
@@ -69,6 +72,10 @@ func New(limit int, counter *stats.Stats, detectors []Detector) *Scan {
 		limit:        limit,
 		skipIfBigger: model.MaxScanFileSize,
 		detectors:    detectors,
+		readBytes:    true,
+	}
+	for _, detector := range detectors {
+		s.detectorSteps = append(s.detectorSteps, detectorStep{detector: detector, requested: true})
 	}
 	s.pool = sync.Pool{
 		New: func() any {
@@ -95,43 +102,77 @@ func (s *Scan) WithSourceID(sourceID string) *Scan {
 
 // Do scans entries in parallel. It forwards input errors and skips entries
 // with stat errors. Byte detectors only read files within the scan size limit.
-// Entry detections can be returned with an error from content scanning.
+// Detections can be returned with an error from content scanning.
 func (s *Scan) Do(parentCtx context.Context, seq iter.Seq2[model.Entry, error]) iter.Seq2[[]model.Detection, error] {
-	return parallel.NewMap(parentCtx, s.limit, s.scan).Iter(seq)
+	mapped := parallel.NewMap(parentCtx, s.limit, s.scan).Iter(seq)
+	return func(yield func([]model.Detection, error) bool) {
+		for result, err := range mapped {
+			for _, execution := range result.executions {
+				s.policy.Observe(execution)
+			}
+			if !yield(result.detections, err) {
+				return
+			}
+		}
+	}
 }
 
-func (s *Scan) scan(ctx context.Context, entry model.Entry) ([]model.Detection, error) {
+type scanResult struct {
+	detections []model.Detection
+	executions []DetectorExecution
+}
+
+func (s *Scan) scan(ctx context.Context, entry model.Entry) (scanResult, error) {
+	var result scanResult
 	if r, ok := entry.(model.Releaser); ok {
 		defer r.Release()
 	}
 	ctx = log.ContextAttrs(ctx, slog.String("location", entry.Location()))
 	slog.DebugContext(ctx, "scanning")
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return result, ctx.Err()
 	}
 	info, err := entry.Stat()
 	if err != nil {
 		s.counter.IncErrFiles()
-		return nil, fmt.Errorf("scan Stat: %w", err)
+		s.recordTLSSkip(&result, DetectorSkipInputUnavailable)
+		s.recordByteSkips(&result, DetectorSkipInputUnavailable)
+		return result, fmt.Errorf("scan Stat: %w", err)
 	}
 	var entryDetections []model.Detection
 	if s.entryDetector != nil {
 		entryDetections = s.entryDetector(ctx, entry)
+		s.recordExecution(&result, model.DetectorTLSConfig, true, true, new(len(entryDetections)), "")
+	} else {
+		s.recordTLSSkip(&result, DetectorSkipDisabled)
 	}
-	detections, err := s.scanContents(ctx, entry, info)
-	detections = append(detections, entryDetections...)
+	err = s.scanContents(ctx, entry, info, &result)
+	result.detections = append(result.detections, entryDetections...)
 	if s.sourceID != "" {
-		for i := range detections {
-			for j := range detections[i].Observations {
-				origin := &detections[i].Observations[j].Context.Origin
+		for i := range result.detections {
+			for j := range result.detections[i].Observations {
+				origin := &result.detections[i].Observations[j].Context.Origin
 				origin.Source = cmp.Or(origin.Source, s.sourceID)
 			}
 		}
 	}
-	return detections, err
+	return result, err
 }
 
-func (s *Scan) scanContents(ctx context.Context, entry model.Entry, info fs.FileInfo) ([]model.Detection, error) {
+func (s *Scan) scanContents(ctx context.Context, entry model.Entry, info fs.FileInfo, result *scanResult) error {
+	if !s.readBytes {
+		s.recordByteSkips(result, DetectorSkipUnavailable)
+		return nil
+	}
+	buf, err := s.readContents(ctx, entry, info)
+	if err != nil {
+		s.recordByteSkips(result, DetectorSkipInputUnavailable)
+		return err
+	}
+	return s.detectContents(ctx, entry, buf, result)
+}
+
+func (s *Scan) readContents(ctx context.Context, entry model.Entry, info fs.FileInfo) ([]byte, error) {
 	if info.Size() > s.skipIfBigger {
 		slog.DebugContext(ctx, "excluded too big", "location", entry.Location(), "size", info.Size())
 		s.counter.IncExcludedFiles()
@@ -159,45 +200,59 @@ func (s *Scan) scanContents(ctx context.Context, entry model.Entry, info fs.File
 		s.pool.Put(bp)
 		return nil, fmt.Errorf("scan ReadAll: %w", err)
 	}
-	defer func() {
-		s.poolPutCounter.Add(1)
-		s.pool.Put(bp)
-	}()
+	s.poolPutCounter.Add(1)
+	s.pool.Put(bp)
+	return buf, nil
+}
 
+func (s *Scan) detectContents(ctx context.Context, entry model.Entry, buf []byte, result *scanResult) error {
+	explicit := s.policy != nil && s.policy.Explicit
 	var detectionErrors []error
-	res := make([]model.Detection, 0, 10)
-	for _, detector := range s.detectors {
-		var detectCtx = ctx
-		if ld, ok := detector.(interface{ LogAttrs() []slog.Attr }); ok {
-			detectCtx = log.ContextAttrs(ctx, ld.LogAttrs()...)
+	for _, step := range s.detectorSteps {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		d, err := detector.Detect(detectCtx, buf, entry.Location())
-
-		switch {
-		case err == nil:
-			if len(d) == 0 {
-				continue
-			}
-			addEntryEvidence(entry, d)
-			res = append(res, d...)
-			// file was detected, so no point in trying other detectors
-			goto detectionEnd
-		case errors.Is(err, model.ErrNoMatch):
-			// ignore ErrNoMatch
-		default:
+		var skip DetectorSkipReason
+		if !explicit && len(result.detections) != 0 {
+			skip = DetectorSkipEarlierMatch
+		}
+		if skip = step.skipReason(skip); skip != "" {
+			s.recordExecution(result, step.name, step.requested, false, nil, skip)
+			continue
+		}
+		if err := s.detectStep(ctx, step, entry, buf, result); err != nil {
 			detectionErrors = append(detectionErrors, err)
 		}
 	}
 
-detectionEnd:
-
-	if len(res) == 0 {
-		return nil, nil
-	} else if len(detectionErrors) > 0 {
-		return nil, errors.Join(detectionErrors...)
+	if !explicit && len(result.detections) == 0 {
+		return nil
 	}
+	if !explicit && len(detectionErrors) > 0 {
+		result.detections = nil
+	}
+	return errors.Join(detectionErrors...)
+}
 
-	return res, nil
+func (s *Scan) detectStep(ctx context.Context, step detectorStep, entry model.Entry, buf []byte, result *scanResult) error {
+	if ld, ok := step.detector.(interface{ LogAttrs() []slog.Attr }); ok {
+		ctx = log.ContextAttrs(ctx, ld.LogAttrs()...)
+	}
+	detections, err := step.detector.Detect(ctx, buf, entry.Location())
+	switch {
+	case err == nil:
+		s.recordExecution(result, step.name, true, true, new(len(detections)), "")
+		if len(detections) != 0 {
+			addEntryEvidence(entry, detections)
+			result.detections = append(result.detections, detections...)
+		}
+	case errors.Is(err, model.ErrNoMatch):
+		s.recordExecution(result, step.name, true, true, new(0), "")
+	default:
+		s.recordExecution(result, step.name, true, true, nil, "")
+		return err
+	}
+	return nil
 }
 
 func (s *Scan) Stats() Stats {

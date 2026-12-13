@@ -6,6 +6,25 @@ sidebar_position: 3
 
 Add the following source sections at the top level of a [scan configuration](configuration.md). You can combine enabled sources in one scan. Each source is disabled until you set its `enabled` field to `true`. The [evidence walkthrough](cbom-format.md#trace-an-occurrence) shows how to follow a finding back to its source.
 
+## Content detectors
+
+Select byte detectors for files, image files, and supported Windows Registry values using the case-sensitive names below.
+
+| Name | Supported content | Findings |
+| --- | --- | --- |
+| `x509` | Binary DER X.509 certificates, DER PKCS#7, PKCS#12, JKS and JCEKS | Certificates and associated public-key and algorithm information. |
+| `pem` | PEM blocks in text, including certificates, PKCS#7 and PKCS#12 containers, keys, certificate requests, and revocation lists | The cryptographic material represented by the blocks and the associated algorithms. |
+| `leaks` | Text examined with built-in rules for exposed secrets | Tokens, credentials, passwords, and other matching secret material. A matched private key can also yield its corresponding public key and algorithms. |
+
+These detectors can run independently. The PEM detector uses shared certificate and container parsers, and the leaks detector uses a shared private-key parser on the matching key. Calling a shared parser does not run another detector on the entry.
+
+- Omit `detectors` to use the enclosing source selection, if set. With both fields omitted, Lens uses the legacy sequence `x509`, `pem`, `leaks` and stops at the first detector that returns results for each entry.
+- Set `detectors` to a list to run every selected detector independently in that same sequence. List order has no effect. Identical assets share a component in the CBOM, and distinct positions and sources remain in its evidence.
+- Set `detectors: []` to disable byte analysis for the source. It overrides any enclosing selection.
+- Invalid names, duplicate names, and `null` fail validation before scanning. TCP endpoints have their own protocol discovery settings. Set [`filesystem.tls_config: true`](configuration.md#tls-configuration-files) to opt in to file-based TLS configuration analysis separately, including when `detectors: []` disables the byte detectors.
+
+Verbose logs show the effective selection per source and tally detector calls, results with unknown counts, and skip reasons. A call with zero detections counts as an execution. Selection and execution messages identify sources by their position in the configuration.
+
 ## Filesystem
 
 Give the scan user read access to files and permission to traverse the directories. Specify roots that contain the certificates, keys, or other artifacts you want to inventory. CBOM Lens walks regular files recursively and skips symbolic links. The scan pipeline skips entries larger than 10 MiB.
@@ -20,6 +39,18 @@ filesystem:
 
 In a configuration loaded from a file, relative paths start beside that file. Omit `paths` to scan its directory or use `paths: []` to scan from the working directory. See [filesystem path resolution](configuration.md#filesystem-paths) for details.
 
+Set `filesystem.detectors` to apply one selection to all configured paths. To configure each directory separately, supply a nonempty `roots` list in place of `paths`. Each root with an omitted `detectors` field inherits `filesystem.detectors`. Relative `roots[].path` values use the same path resolution as `paths`.
+
+```yaml
+filesystem:
+  enabled: true
+  detectors: [x509, pem]
+  roots:
+    - path: /opt/my-app/tls
+    - path: ./configuration
+      detectors: [leaks]
+```
+
 Current source builds also inspect selected signature members of ZIP archives on the filesystem and in images. Eligible members have `.RSA`, `.DSA`, `.EC`, or `.PK7` extensions. Evidence for a member uses an `!/` separator between the archive and member paths.
 
 ## Container images
@@ -33,6 +64,7 @@ This example scans two local engines.
 ```yaml
 containers:
   enabled: true
+  detectors: [x509, pem]
   config:
     - name: build-docker
       type: docker
@@ -42,11 +74,14 @@ containers:
     - name: release-podman
       type: podman
       host: unix:///run/user/1000/podman/podman.sock
+      detectors: [x509]
       images:
         - registry.example/team/app:1.0
 ```
 
 For Podman, set `host` to its Docker-compatible socket for your installation. Use image references that the engine recognizes. Omit `images` or use `images: []` to scan the images the daemon lists. The scan reads the image filesystem and can find the same types of artifacts as a filesystem scan. With multiple engines, resolved image identities are listed as components and there is no inferred subject.
+
+Each engine's `detectors` list applies to its selected images. Omit the list on an engine to inherit `containers.detectors`.
 
 ## TCP endpoints
 
@@ -97,9 +132,10 @@ Run CBOM Lens on Windows with read access to the Registry paths you want to inve
 ```yaml
 registry:
   enabled: true
+  detectors: [x509, pem]
   paths:
     - hive: HKLM
       key: 'SOFTWARE\Microsoft\SystemCertificates'
 ```
 
-The scanner passes Registry values to the file detectors. When `paths` is omitted or empty, it scans the `SystemCertificates` and `Cryptography` subtrees under `SOFTWARE\Microsoft` in both `HKLM` and `HKCU`. You can control recursion, the maximum value size, both Registry views on 64-bit Windows, and key and value filters. See the [Windows Registry scanning reference](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/registry-scanning.md).
+The selected detectors receive binary and string data from eligible Registry values. The selection applies to every configured Registry path. When `paths` is omitted or empty, it scans the `SystemCertificates` and `Cryptography` subtrees under `SOFTWARE\Microsoft` in both `HKLM` and `HKCU`. You can control recursion, the maximum value size, both Registry views on 64-bit Windows, and key and value filters. See the [Windows Registry scanning reference](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/registry-scanning.md).
