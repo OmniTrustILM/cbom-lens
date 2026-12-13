@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"net/netip"
 	"strconv"
@@ -129,7 +130,7 @@ func zeekCertificate(scope ImportScope, fuids, fingerprints []string) model.Sour
 
 func zeekTimestamp(value jsontext.Value) (time.Time, bool) {
 	var observed time.Time
-	var err error
+	var ok bool
 	switch value.Kind() {
 	case 0, 'n':
 		return time.Time{}, true
@@ -138,32 +139,63 @@ func zeekTimestamp(value jsontext.Value) (time.Time, bool) {
 		if err := json.Unmarshal(value, &timestamp); err != nil {
 			return time.Time{}, false
 		}
+		var err error
 		observed, err = time.Parse(time.RFC3339Nano, timestamp)
+		ok = err == nil
 	case '0':
-		raw := string(value)
-		if strings.ContainsAny(raw, "Ee") {
-			n, err := strconv.ParseFloat(raw, 64)
-			if err != nil || n < -62167219200 || n >= 253402300800 {
-				return time.Time{}, false
-			}
-			raw = strconv.FormatFloat(n, 'f', 9, 64)
-		}
-		whole, fraction, _ := strings.Cut(raw, ".")
-		seconds, err := strconv.ParseInt(whole, 10, 64)
-		if err != nil || seconds < -62167219200 || seconds >= 253402300800 {
-			return time.Time{}, false
-		}
-		nanos, _ := strconv.ParseInt((fraction + "000000000")[:9], 10, 64)
-		if strings.HasPrefix(whole, "-") {
-			nanos = -nanos
-		}
-		observed = time.Unix(seconds, nanos)
+		observed, ok = zeekEpoch(string(value))
 	default:
 		return time.Time{}, false
 	}
 	observed = observed.UTC()
-	if err != nil || observed.Year() < 0 || observed.Year() > 9999 {
+	if !ok || observed.Year() < 0 || observed.Year() > 9999 {
 		return time.Time{}, false
 	}
 	return observed, true
+}
+
+func zeekEpoch(number string) (time.Time, bool) {
+	var exponent int64
+	if e := strings.IndexAny(number, "eE"); e >= 0 {
+		var err error
+		// Exponents beyond 32 bits already exceed any useful shift of a bounded input row.
+		exponent, err = strconv.ParseInt(number[e+1:], 10, 32)
+		if err != nil && !errors.Is(err, strconv.ErrRange) {
+			return time.Time{}, false
+		}
+		number = number[:e]
+	}
+	mantissa, negative := strings.CutPrefix(number, "-")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := whole + fraction
+	significant := strings.TrimLeft(digits, "0")
+	point := int64(len(whole)) + exponent - int64(len(digits)-len(significant))
+	if significant == "" || point <= -9 {
+		return time.Unix(0, 0), true
+	}
+	if point > 12 {
+		return time.Time{}, false
+	}
+	seconds, nanos := epochParts(significant, int(point))
+	if negative {
+		seconds, nanos = -seconds, -nanos
+	}
+	return time.Unix(seconds, nanos), true
+}
+
+func epochParts(digits string, point int) (seconds, nanos int64) {
+	// Consume the seconds and exactly nine fractional digits, padding with zero
+	// on either side of the significant digits as the shifted point requires.
+	for i := min(point, 0); i < point+9; i++ {
+		var digit int64
+		if 0 <= i && i < len(digits) {
+			digit = int64(digits[i] - '0')
+		}
+		if i < point {
+			seconds = seconds*10 + digit
+		} else {
+			nanos = nanos*10 + digit
+		}
+	}
+	return seconds, nanos
 }

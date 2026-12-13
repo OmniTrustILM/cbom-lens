@@ -518,6 +518,32 @@ func TestServerHelloUnknownAndMalformedSelections(t *testing.T) {
 	}
 }
 
+func TestServerHelloTLS13RequiresSelectedVersionAndLegacyTLS12(t *testing.T) {
+	validTLS13 := testHello(0x0304, 0x1301, 29, false)
+	legacyOnly := testHello(0x0303, 0x1301, 0, false)
+	wrongLegacy := bytes.Clone(validTLS13)
+	binary.BigEndian.PutUint16(legacyOnly[tlsRecordHeaderSize+4:], 0x0304)
+	binary.BigEndian.PutUint16(wrongLegacy[tlsRecordHeaderSize+4:], 0x0302)
+	for _, test := range []struct {
+		name    string
+		input   []byte
+		version string
+		status  helloStatus
+	}{
+		{"TLS 1.2", testHello(0x0303, 0xc02f, 0, false), "1.2", helloFound},
+		{"TLS 1.3", validTLS13, "1.3", helloFound},
+		{"TLS 1.3 in legacy version only", legacyOnly, "", helloInvalid},
+		{"TLS 1.3 selected with an incompatible legacy version", wrongLegacy, "", helloInvalid},
+		{"unrecognized version with a known cipher", testHello(0x7f1c, 0x1301, 0, false), "", helloFound},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fields, status := serverNegotiation(test.input)
+			require.Equal(t, test.status, status)
+			require.Equal(t, test.version, fields.TLSVersion)
+		})
+	}
+}
+
 func TestServerHelloCompatibilityCCS(t *testing.T) {
 	hello := testHello(0x0304, 0x1301, 29, false)
 	ccs := []byte{20, 3, 3, 0, 1, 1}

@@ -84,6 +84,15 @@ func TestZeekTimeAndScopeValidation(t *testing.T) {
 		{"", time.Time{}, true}, {"null", time.Time{}, true},
 		{"-0.2500123456", time.Unix(-1, 749987655).UTC(), true},
 		{"1.25e2", time.Unix(125, 0).UTC(), true},
+		{"-1.700000000123456e9", time.Unix(-1700000000, -123456000).UTC(), true},
+		{"1E-9", time.Unix(0, 1).UTC(), true},
+		{"9e-10", time.Unix(0, 0).UTC(), true},
+		{"1e-" + strings.Repeat("9", 4096), time.Unix(0, 0).UTC(), true},
+		{"0e+999999999999999999999", time.Unix(0, 0).UTC(), true},
+		{"1e+999999999999999999999", time.Time{}, false},
+		{"2.53402300799999999999e11", time.Unix(253402300799, 999999999).UTC(), true},
+		{"-6.21672192e10", time.Unix(-62167219200, 0).UTC(), true},
+		{"-62167219200.000000001", time.Time{}, false},
 		{"1e1000", time.Time{}, false}, {"253402300800", time.Time{}, false},
 		{"true", time.Time{}, false}, {`"bad-time"`, time.Time{}, false},
 	} {
@@ -94,6 +103,20 @@ func TestZeekTimeAndScopeValidation(t *testing.T) {
 	_, report := ImportZeek(strings.NewReader(""), ImportScope{})
 	require.True(t, report.Incomplete)
 	require.Equal(t, []Issue{{Code: InvalidZeekScope}}, report.Issues)
+}
+
+func TestZeekEquivalentEpochNotationsDeduplicate(t *testing.T) {
+	const row = `{"ts":%s,"uid":"sample","id.resp_h":"192.0.2.20","id.resp_p":443,"version":"TLSv13"}`
+	var log strings.Builder
+	for _, timestamp := range []string{"1700000000.123456", "1.700000000123456e9", "1700000000123456e-6"} {
+		fmt.Fprintf(&log, row+"\n", timestamp)
+	}
+	found, report := ImportZeek(strings.NewReader(log.String()), captureScope("192.0.2.20"))
+	require.Empty(t, report.Issues)
+	require.Equal(t, 2, report.DuplicateObservations)
+	require.Equal(t, new(1), report.Connections)
+	require.Len(t, found, 1)
+	require.Equal(t, time.Unix(1700000000, 123456000).UTC(), found[0].Observations[0].Context.ObservedAt)
 }
 
 func TestTLS13BrainpoolGroupsAcrossInputs(t *testing.T) {

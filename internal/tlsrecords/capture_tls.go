@@ -126,10 +126,8 @@ func decodeServerHello(body cryptobyte.String) (negotiation, bool, bool) {
 	if !ok {
 		return negotiation{}, false, false
 	}
-	if selected != 0 {
-		version = selected
-	}
-	if version == 0x0304 && compression != 0 {
+	version, ok = serverHelloVersion(version, selected, compression)
+	if !ok {
 		return negotiation{}, false, false
 	}
 	info := negotiation{Outcome: "unknown", TLSVersion: wireTLSVersion(version)}
@@ -141,6 +139,17 @@ func decodeServerHello(body cryptobyte.String) (negotiation, bool, bool) {
 		info.Group = wireGroups[group]
 	}
 	return info, retry, info.TLSVersion != "" || info.Cipher != ""
+}
+
+func serverHelloVersion(legacy, selected uint16, compression uint8) (uint16, bool) {
+	switch selected {
+	case 0:
+		return legacy, legacy != 0x0304
+	case 0x0304:
+		return selected, legacy == 0x0303 && compression == 0
+	default:
+		return selected, true
+	}
 }
 
 func serverExtensions(extensions cryptobyte.String, retry bool) (version, group uint16, ok bool) {
