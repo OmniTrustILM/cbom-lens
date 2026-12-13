@@ -219,7 +219,8 @@ func ruleAssociation(evidence candidate, file policyFile, rule Rule) (cdx.Proper
 		if known && !matches {
 			return cdx.Property{}, false
 		}
-		if !known {
+		// A provider may expose an Ed25519 key as EdDSA during the JVM key-size check.
+		if !known || strings.EqualFold(evidence.algorithm, "Ed25519") {
 			applicability = "unresolved"
 		}
 	}

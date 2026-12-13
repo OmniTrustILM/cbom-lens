@@ -175,7 +175,7 @@ func TestJVMPolicyEd25519KeySize(t *testing.T) {
 	der, err := x509.CreateCertificate(rand.Reader, template, parent, subject, issuer)
 	require.NoError(t, err)
 	files := map[string][]byte{
-		jvmFileA: []byte("jdk.certpath.disabledAlgorithms=Ed25519 keySize < 256, Ed25519 keySize == 256"),
+		jvmFileA: []byte("jdk.certpath.disabledAlgorithms=Ed25519 keySize < 256, Ed25519 keySize == 256, Ed25519, EdDSA"),
 		jvmCertA: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
 	}
 	for name, content := range files {
@@ -195,21 +195,28 @@ func TestJVMPolicyEd25519KeySize(t *testing.T) {
 	require.NotEqual(t, -1, key)
 	require.Equal(t, new(256), assets[key].CryptoProperties.RelatedCryptoMaterialProperties.Size)
 
-	require.Len(t, links, 3)
+	require.Len(t, links, 7)
+	unconditional := make(map[string][]string)
 	subjectLinks := 0
 	for _, link := range links {
+		if len(link.Rule.Conditions) == 0 {
+			require.Equal(t, "matches", link.Applicability)
+			unconditional[link.EvidenceRole] = append(unconditional[link.EvidenceRole], link.Rule.Algorithm)
+			continue
+		}
+		require.Equal(t, "unresolved", link.Applicability)
 		if link.EvidenceRole == "certificate-signature" {
-			require.Equal(t, "unresolved", link.Applicability)
 			require.Zero(t, link.ObservedKeyBits)
 			continue
 		}
 		subjectLinks++
 		require.Equal(t, "certificate-subject-key", link.EvidenceRole)
-		require.Equal(t, "matches", link.Applicability)
 		require.Equal(t, 255, link.ObservedKeyBits)
 		require.Equal(t, []jvmWireCondition{{Kind: "keySize", Operator: "<", Bits: 256}}, link.Rule.Conditions)
 	}
 	require.Equal(t, 1, subjectLinks)
+	require.ElementsMatch(t, []string{"ED25519", "EDDSA"}, unconditional["certificate-signature"])
+	require.ElementsMatch(t, []string{"ED25519", "EDDSA"}, unconditional["certificate-subject-key"])
 }
 
 func jvmPolicyLeaf(t *testing.T) []byte {
