@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
@@ -99,6 +100,32 @@ func TestLensFilesystemCoverage(t *testing.T) {
 			require.Equal(t, stats.CoverageCounts{Considered: three, Inspected: two, Excluded: one, Failed: zero}, archive.Counts)
 		})
 	}
+}
+
+func TestLensFilesystemCoverageWithOnlySymlink(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(t.TempDir(), "outside-root")
+	require.NoError(t, os.WriteFile(target, nil, 0o600))
+	err := os.Symlink(target, filepath.Join(root, "link"))
+	if err != nil && runtime.GOOS == "windows" {
+		t.Skipf("symbolic links unavailable: %v", err)
+	}
+	require.NoError(t, err)
+
+	lens, err := NewLens(t.Context(), stats.New(t.Name()), model.Scan{
+		Filesystem: model.Filesystem{Enabled: true, Paths: []string{root}},
+		CBOM:       model.CBOM{Version: "1.7"},
+	})
+	require.NoError(t, err)
+	doc := doCoverageScan(t, t.Context(), lens)
+	report, _ := sourceCoverageProperty(t, doc)
+	require.Len(t, report.Sources, 1)
+	source := report.Sources[0]
+	zero := new(uint64(0))
+	require.Equal(t, stats.OutcomeComplete, source.Outcome)
+	require.Equal(t, stats.CoverageCounts{Considered: zero, Inspected: zero, Excluded: zero, Failed: zero}, source.Counts)
+	require.Contains(t, *doc.Metadata.Properties, cdx.Property{Name: t.Name() + "_files_total", Value: "1"})
+	require.Contains(t, *doc.Metadata.Properties, cdx.Property{Name: t.Name() + "_files_excluded", Value: "1"})
 }
 
 func TestLensFilesystemCoverageUnknownAnalysisResults(t *testing.T) {

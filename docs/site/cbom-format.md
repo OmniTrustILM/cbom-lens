@@ -197,14 +197,14 @@ Each record in `sources` describes a selected scope and has a report-local ident
 
 | Kind | Scope | Unit |
 | --- | --- | --- |
-| `filesystem` | `filesystem_root` | `filesystem_entries` counts non-directory paths and eligible archive members. |
+| `filesystem` | `filesystem_root` | `filesystem_entries` counts regular files and eligible archive members. |
 | `container_engine` | `explicit_images` or `discovered_images` | `images` counts selected images. An inspected image loaded successfully. Its own coverage record describes file inspection. |
 | `container_image` | `image` | `image_entries` counts entries in the merged image filesystem and eligible archive members. |
 | `network` | `network_target`, `local_interface`, or `loopback` | `tcp_endpoints` counts TCP address-port pairs. |
 | `registry` | `registry_subtree` | `registry_values` counts values in a selected subtree and view. |
 | `observation` | `observation_window` | `observation_records` counts input records. |
 
-Within each unit, `counts.considered` measures identified inputs, `inspected` measures processed inputs, `excluded` measures deliberately skipped inputs, and `failed` measures inputs that could not be processed. An integer zero is a measured value. JSON `null` means the count is unknown or inapplicable. Read the existing aggregate counters alongside coverage. Source counts have their own units and may describe overlapping selections, as when an engine counts images and each image counts entries.
+Within each unit, `counts.considered` measures identified inputs, `inspected` measures processed inputs, `excluded` measures deliberately skipped inputs, and `failed` measures inputs that could not be processed. An integer zero is a measured value. JSON `null` means the count is unknown or inapplicable. Read the existing aggregate counters alongside coverage. The aggregate excluded-file count includes symbolic links and special files skipped by the filesystem walker. Source counts have their own units and may describe overlapping selections, as when an engine counts images and each image counts entries.
 
 | Outcome | Meaning within the selected scope |
 | --- | --- |

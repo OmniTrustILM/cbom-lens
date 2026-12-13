@@ -253,8 +253,8 @@ func (c *Coverage) Report() CoverageReport {
 	return report
 }
 
-// Each unit is local to the selected scope. Filesystem entries are non-directory
-// paths and eligible archive members. An engine counts selected images and an
+// Each unit is local to the selected scope. Filesystem entries are regular files
+// and eligible archive members. An engine counts selected images and an
 // image counts entries in its merged filesystem and eligible archive members.
 // Network sources count TCP address-port pairs, registry subtrees count values,
 // and observation sources count input records.
