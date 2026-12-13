@@ -51,7 +51,7 @@ func TestParsePolicy(t *testing.T) {
 		{Property: TLSDisabledAlgorithms, Purpose: TLS, Algorithm: "TLSv1", Status: Unconditional, Line: 7},
 		{Property: TLSDisabledAlgorithms, Purpose: TLS, Algorithm: "RC4", Status: Unconditional, Line: 7},
 		{Property: TLSDisabledAlgorithms, Purpose: TLS, Algorithm: "DH", Status: Conditional, Line: 7, Conditions: []Condition{
-			{Kind: KeySize, Operator: "<=", Bits: 1024},
+			{Kind: KeySize, Operator: "<=", Bits: new(1024)},
 		}},
 		{Property: TLSDisabledAlgorithms, Purpose: TLS, Algorithm: "MD5withRSA", Status: Unconditional, Line: 7},
 		{Property: CertPathDisabledAlgorithms, Purpose: CertificateValidation, Algorithm: "SHA-1", Status: Conditional, Line: 4, Conditions: []Condition{
@@ -60,11 +60,76 @@ func TestParsePolicy(t *testing.T) {
 			{Kind: DenyAfter, Date: "2019-01-01"},
 		}},
 		{Property: CertPathDisabledAlgorithms, Purpose: CertificateValidation, Algorithm: "RSA", Status: Conditional, Line: 4, Conditions: []Condition{
-			{Kind: KeySize, Operator: "<", Bits: 2048},
+			{Kind: KeySize, Operator: "<", Bits: new(2048)},
 		}},
 	}
 	if policy.Incomplete || !reflect.DeepEqual(policy.Rules, want) {
 		t.Fatalf("Parse result = %+v, want rules %+v", policy, want)
+	}
+}
+
+func TestParseQuotedPolicies(t *testing.T) {
+	const input = `jdk.tls.disabledAlgorithms="TLSv1, ArcFour"
+jdk.certpath.disabledAlgorithms=\u0022 SHA1, RSA keySize < 2048 \u0022`
+	policy, err := Parse(strings.NewReader(input))
+	if err != nil || policy.Incomplete || len(policy.Rules) != 4 {
+		t.Fatalf("Parse result = %+v, %v, want four resolved rules", policy, err)
+	}
+	want := []struct {
+		property  Property
+		algorithm string
+		status    Status
+	}{
+		{TLSDisabledAlgorithms, "TLSv1", Unconditional},
+		{TLSDisabledAlgorithms, "RC4", Unconditional},
+		{CertPathDisabledAlgorithms, "SHA-1", Unconditional},
+		{CertPathDisabledAlgorithms, "RSA", Conditional},
+	}
+	for i, rule := range policy.Rules {
+		if rule.Property != want[i].property || rule.Algorithm != want[i].algorithm || rule.Status != want[i].status {
+			t.Errorf("Rules[%d] = %+v, want %+v", i, rule, want[i])
+		}
+	}
+}
+
+func TestParseQuotedPolicyWithUnresolvedClause(t *testing.T) {
+	const input = `jdk.tls.disabledAlgorithms="TLSv1, "RC4", SHA1"`
+	policy, err := Parse(strings.NewReader(input))
+	if err != nil || !policy.Incomplete || len(policy.Rules) != 3 {
+		t.Fatalf("Parse result = %+v, %v, want three rules with one unresolved clause", policy, err)
+	}
+	if !policy.Rules[0].MatchesAlgorithm("TLSv1") || policy.Rules[1].Status != Unresolved || !policy.Rules[2].MatchesAlgorithm("SHA1") {
+		t.Fatalf("Parse result = %+v, want only the interior quoted clause unresolved", policy)
+	}
+}
+
+func TestParseSeparatelyQuotedClauses(t *testing.T) {
+	const input = `jdk.certpath.disabledAlgorithms="SHA1", RSA, "EC"`
+	policy, err := Parse(strings.NewReader(input))
+	if err != nil || !policy.Incomplete || len(policy.Rules) != 3 {
+		t.Fatalf("Parse result = %+v, %v, want three rules with unresolved quoted clauses", policy, err)
+	}
+	if policy.Rules[0].Status != Unresolved || !policy.Rules[1].MatchesAlgorithm("RSA") || policy.Rules[2].Status != Unresolved {
+		t.Fatalf("Parse result = %+v, want only the unquoted rule resolved", policy)
+	}
+}
+
+func TestParseExplicitZeroKeySize(t *testing.T) {
+	const input = `jdk.certpath.disabledAlgorithms=RSA keySize > 0, RSA jdkCA`
+	policy, err := Parse(strings.NewReader(input))
+	if err != nil || policy.Incomplete || len(policy.Rules) != 2 || len(policy.Rules[0].Conditions) != 1 {
+		t.Fatalf("Parse result = %+v, %v, want a resolved key-size rule and a jdkCA rule", policy, err)
+	}
+	condition := policy.Rules[0].Conditions[0]
+	if matches, known := condition.MatchesKeySize(2048); !matches || !known {
+		t.Fatal("an observed 2048-bit key should match a threshold greater than zero")
+	}
+	if matches, known := condition.MatchesKeySize(0); matches || known {
+		t.Fatal("an unknown key size should remain unresolved")
+	}
+	encoded, err := json.Marshal(policy)
+	if err != nil || strings.Count(string(encoded), `"bits":`) != 1 || !strings.Contains(string(encoded), `"bits":0`) {
+		t.Fatalf("Encoded policy = %s, %v, want explicit zero bits only for the key-size condition", encoded, err)
 	}
 }
 
@@ -79,7 +144,7 @@ func TestParseEmptyOverrideAndWrongCase(t *testing.T) {
 
 func TestParseUnresolvedWithoutLeakingValues(t *testing.T) {
 	const input = `password.superUser=secret1
-jdk.tls.disabledAlgorithms=RSA keySize ~ 1024, include secret2, SHA1 weird secret3, TLS_RSA_*, RSA keySize < 0
+jdk.tls.disabledAlgorithms=RSA keySize ~ 1024, include secret2, SHA1 weird secret3, TLS_RSA_*, RSA keySize < -1
 jdk.certpath.disabledAlgorithms=MD2, SHA1 denyAfter 2020-02-31, MD5 jdkCA & jdkCA, RSA usage secret4, DH usage, EC keySize
 jdk.tls.disabledAlgorithms = RSA keySize > 2048, include secret5, SHA1 & denyAfter 2020-01-01, MD5 secret6
 include=/private/secret7
@@ -110,9 +175,10 @@ jdk.certpath.disabledAlgorithms=RSA keySize < 2048
 
 func TestParseMalformed(t *testing.T) {
 	for _, raw := range []string{
-		`RSA keySize ~ 2048`, `RSA keySize < 0`, `RSA keySize < 99999999999999`,
+		`RSA keySize ~ 2048`, `RSA keySize < -1`, `RSA keySize < 99999999999999`,
 		`SHA1 denyAfter 2020-02-31`, `SHA1 denyAfter 2020-01-01 & denyAfter 2020-01-02`,
 		`SHA1 keysize < 2048`, `SHA1 denyafter 2020-01-01`, `SHA1 Usage TLSClient`,
+		`"SHA1`, `SHA1"`, `""SHA1""`, `\u00a0"SHA1"`,
 		`MD5 jdkCA & jdkCA`, `MD5 jdkCA server`, `RSA usage codeSigning`, `DH usage`, `EC keySize`,
 		`MD5withRSA &`, `SHA1 denyAfter`, `SHA1 \u000Z`, `SHA1 \u00`, `SHA1\`,
 		"SHA1 " + strings.Repeat("jdkCA & ", maxConditionsPerRule) + "jdkCA",
@@ -133,6 +199,7 @@ func TestParseBoundsAndReadError(t *testing.T) {
 	for _, r := range []io.Reader{
 		strings.NewReader(strings.Repeat(" ", MaxFileSize+1)),
 		strings.NewReader(string(TLSDisabledAlgorithms) + "=" + strings.Repeat("MD5,", maxRulesPerProperty) + "MD5"),
+		strings.NewReader(string(TLSDisabledAlgorithms) + `="` + strings.Repeat("MD5,", maxRulesPerProperty) + `MD5"`),
 	} {
 		policy, err := Parse(r)
 		if !errors.Is(err, ErrLimit) || len(policy.Rules) != 0 {
@@ -251,10 +318,13 @@ func TestMatchKeySize(t *testing.T) {
 		{">=", 2048, true, true},
 		{"?", 2048, false, false},
 	} {
-		c := Condition{Kind: KeySize, Operator: tt.operator, Bits: 2048}
+		c := Condition{Kind: KeySize, Operator: tt.operator, Bits: new(2048)}
 		if got, known := c.MatchesKeySize(tt.observed); got != tt.want || known != tt.known {
 			t.Errorf("%d %s 2048 = %t, %t, want %t, %t", tt.observed, tt.operator, got, known, tt.want, tt.known)
 		}
+	}
+	if matched, known := (Condition{Kind: KeySize, Operator: ">"}).MatchesKeySize(2048); matched || known {
+		t.Fatal("an absent threshold should remain unresolved")
 	}
 	if matched, known := (Condition{Kind: JDKCA}).MatchesKeySize(2048); matched || known {
 		t.Errorf("jdkCA condition unexpectedly evaluated as a key size comparison")

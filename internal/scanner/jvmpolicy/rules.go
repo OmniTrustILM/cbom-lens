@@ -28,7 +28,7 @@ const (
 type Condition struct {
 	Kind     ConditionKind `json:"kind"`
 	Operator string        `json:"operator,omitempty"`
-	Bits     int           `json:"bits,omitempty"`
+	Bits     *int          `json:"bits,omitempty"`
 	Usage    []string      `json:"usage,omitempty"`
 	Date     string        `json:"date,omitempty"`
 }
@@ -86,9 +86,9 @@ func parseCondition(fields []string) (Condition, bool) {
 		if len(fields) != 3 || !slices.Contains([]string{"<", "<=", "==", "!=", ">=", ">"}, fields[1]) {
 			break
 		}
-		bits, err := strconv.ParseUint(fields[2], 10, 31)
-		if err == nil && bits > 0 {
-			return Condition{Kind: KeySize, Operator: fields[1], Bits: int(bits)}, true
+		bits, err := strconv.ParseInt(fields[2], 10, 32)
+		if err == nil && bits >= 0 {
+			return Condition{Kind: KeySize, Operator: fields[1], Bits: new(int(bits))}, true
 		}
 	case "denyAfter":
 		if len(fields) == 2 {
@@ -139,22 +139,23 @@ func parseUsage(values []string) (Condition, bool) {
 // MatchesKeySize reports whether a known observed bit length meets this
 // restriction. Unknown sizes and conditions of other kinds are unevaluated.
 func (c Condition) MatchesKeySize(bits int) (matches, known bool) {
-	if c.Kind != KeySize || bits <= 0 {
+	if c.Kind != KeySize || c.Bits == nil || bits <= 0 {
 		return false, false
 	}
+	threshold := *c.Bits
 	switch c.Operator {
 	case "<":
-		return bits < c.Bits, true
+		return bits < threshold, true
 	case "<=":
-		return bits <= c.Bits, true
+		return bits <= threshold, true
 	case "==":
-		return bits == c.Bits, true
+		return bits == threshold, true
 	case "!=":
-		return bits != c.Bits, true
+		return bits != threshold, true
 	case ">":
-		return bits > c.Bits, true
+		return bits > threshold, true
 	case ">=":
-		return bits >= c.Bits, true
+		return bits >= threshold, true
 	default:
 		return false, false
 	}

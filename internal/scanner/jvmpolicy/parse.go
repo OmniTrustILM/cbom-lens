@@ -97,11 +97,17 @@ func (p *Policy) readRules(property Property, item assignment, lastInclude int) 
 	if item.line > 0 && !item.valid {
 		p.addUnresolved(base)
 	}
-	for value := range strings.SplitSeq(item.value, ",") {
-		if strings.TrimSpace(value) == "" {
+	value := item.value
+	// Security.getProperty trims characters through ASCII space before checking for quotes.
+	trimmed := strings.TrimFunc(value, func(r rune) bool { return r <= ' ' })
+	if len(trimmed) >= 2 && trimmed[0] == '"' && trimmed[len(trimmed)-1] == '"' {
+		value = trimmed[1 : len(trimmed)-1]
+	}
+	for clause := range strings.SplitSeq(value, ",") {
+		if strings.TrimSpace(clause) == "" {
 			continue
 		}
-		rule := parseRule(base, value)
+		rule := parseRule(base, clause)
 		if lastInclude > item.line {
 			// A later file include may replace the whole property.
 			rule.Status = Unresolved
