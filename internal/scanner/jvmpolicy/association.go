@@ -133,11 +133,19 @@ func collectCertificate(out []candidate, loc location, crypto *cdx.CryptoPropert
 	if ref := string(material.AlgorithmRef); names[ref] != "" && material.Type == cdx.RelatedCryptoMaterialTypePublicKey {
 		evidence := candidate{location: loc, ref: ref, algorithm: names[ref], role: subjectPublicKeyRole}
 		if material.Size != nil {
-			evidence.bits = *material.Size
+			evidence.bits = jvmKeySize(evidence.algorithm, *material.Size)
 		}
 		out = append(out, evidence)
 	}
 	return out
+}
+
+func jvmKeySize(algorithm string, observedBits int) int {
+	// OpenJDK counts 255 key bits for Ed25519. CBOM records its 256-bit encoding.
+	if observedBits == 256 && strings.EqualFold(algorithm, "Ed25519") {
+		return 255
+	}
+	return observedBits
 }
 
 // Properties joins stored certificate evidence with scanned policies. The asset

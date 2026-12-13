@@ -1,6 +1,7 @@
 package lens_test
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -157,6 +158,58 @@ func TestJVMPolicyEntryPoints(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestJVMPolicyEd25519KeySize(t *testing.T) {
+	root := tmpDir(t)
+	subject, _, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	_, issuer, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	parent := &x509.Certificate{Subject: pkix.Name{CommonName: "Ed25519 issuer"}}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Ed25519 leaf"},
+		NotBefore: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), NotAfter: time.Date(2028, 1, 1, 0, 0, 0, 0, time.UTC),
+		SignatureAlgorithm: x509.PureEd25519,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, parent, subject, issuer)
+	require.NoError(t, err)
+	files := map[string][]byte{
+		jvmFileA: []byte("jdk.certpath.disabledAlgorithms=Ed25519 keySize < 256, Ed25519 keySize == 256"),
+		jvmCertA: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+	}
+	for name, content := range files {
+		path := filepath.Join(root, "fs", filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, content, 0o600))
+	}
+
+	enabled := scanJVMPolicyFixture(t, root, "filesystem", cdx.SpecVersion1_7, "ed25519-enabled", "[pem, jvm_policy]")
+	disabled := scanJVMPolicyFixture(t, root, "filesystem", cdx.SpecVersion1_7, "ed25519-disabled", "[pem]")
+	assets := jvmComponents(enabled, true)
+	links := jvmLinks(t, assets)["Ed25519"]
+	require.Equal(t, jvmComponents(disabled, true), assets, "policy enrichment must preserve the components and their occurrences")
+	key := slices.IndexFunc(assets, func(component cdx.Component) bool {
+		return component.CryptoProperties != nil && component.CryptoProperties.AssetType == cdx.CryptoAssetTypeRelatedCryptoMaterial
+	})
+	require.NotEqual(t, -1, key)
+	require.Equal(t, new(256), assets[key].CryptoProperties.RelatedCryptoMaterialProperties.Size)
+
+	require.Len(t, links, 3)
+	subjectLinks := 0
+	for _, link := range links {
+		if link.EvidenceRole == "certificate-signature" {
+			require.Equal(t, "unresolved", link.Applicability)
+			require.Zero(t, link.ObservedKeyBits)
+			continue
+		}
+		subjectLinks++
+		require.Equal(t, "certificate-subject-key", link.EvidenceRole)
+		require.Equal(t, "matches", link.Applicability)
+		require.Equal(t, 255, link.ObservedKeyBits)
+		require.Equal(t, []jvmWireCondition{{Kind: "keySize", Operator: "<", Bits: 256}}, link.Rule.Conditions)
+	}
+	require.Equal(t, 1, subjectLinks)
 }
 
 func jvmPolicyLeaf(t *testing.T) []byte {
