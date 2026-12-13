@@ -157,6 +157,74 @@ func TestScanTargetsDoesNotConsumeAddressesAfterCancellation(t *testing.T) {
 	require.ErrorIs(t, scanErrors[0], context.Canceled)
 }
 
+func TestScanTargetResultsRetainsConfirmedInventoryAfterCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		address := netip.MustParseAddr("192.0.2.1")
+		want := model.Nmap{
+			Address: address.String(), Source: model.NativeTCPScanSource,
+			Ports: []model.NmapPort{{PortNumber: 443, State: "open", Protocol: "tcp", DirectTLS: true}},
+		}
+		addresses := func(yield func(netip.Addr) bool) {
+			if yield(address) {
+				<-ctx.Done()
+				yield(netip.MustParseAddr("192.0.2.2"))
+			}
+		}
+
+		var results []model.Nmap
+		var scanErrors []error
+		scanTargetResults(ctx, addresses, func(ctx context.Context, addr netip.Addr) (model.Nmap, error) {
+			if addr != address {
+				t.Error("started another target after cancellation")
+			}
+			cancel()
+			return want, ctx.Err()
+		}, func(result model.Nmap, err error) bool {
+			results = append(results, result)
+			scanErrors = append(scanErrors, err)
+			return true
+		})
+
+		require.Equal(t, []model.Nmap{want}, results)
+		require.Len(t, scanErrors, 1)
+		require.ErrorIs(t, scanErrors[0], context.Canceled)
+	})
+}
+
+func TestScanTargetResultsCancelsWorkWhenConsumerStops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first := netip.MustParseAddr("192.0.2.1")
+		second := netip.MustParseAddr("192.0.2.2")
+		secondStarted := make(chan struct{})
+		secondDone := make(chan error, 1)
+
+		scanTargetResults(t.Context(), slices.Values([]netip.Addr{first, second}), func(ctx context.Context, addr netip.Addr) (model.Nmap, error) {
+			if addr == second {
+				close(secondStarted)
+				<-ctx.Done()
+				secondDone <- ctx.Err()
+				return model.Nmap{}, ctx.Err()
+			}
+			<-secondStarted
+			return model.Nmap{Address: addr.String()}, nil
+		}, func(result model.Nmap, err error) bool {
+			require.NoError(t, err)
+			require.Equal(t, first.String(), result.Address)
+			return false
+		})
+
+		synctest.Wait()
+		select {
+		case err := <-secondDone:
+			require.ErrorIs(t, err, context.Canceled)
+		default:
+			t.Fatal("outstanding work did not stop when the consumer returned")
+		}
+	})
+}
+
 func TestScanLinksDifferentLeavesByTLSVersion(t *testing.T) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
