@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"slices"
@@ -29,14 +30,15 @@ func (s Lens) scanTLSRecords(ctx context.Context, out chan<- model.Detection) (s
 	if report.Incomplete {
 		s.counter.IncErrSources()
 	}
+	const issueMessage = "TLS connection records issue"
 	for _, issue := range report.Issues {
 		switch {
 		case issue.Line == 0:
-			slog.WarnContext(ctx, "TLS connection records issue", "code", string(issue.Code))
+			slog.WarnContext(ctx, issueMessage, "code", string(issue.Code))
 		case report.Capture:
-			slog.WarnContext(ctx, "TLS connection records issue", "packet", issue.Line, "code", string(issue.Code))
+			slog.WarnContext(ctx, issueMessage, "packet", issue.Line, "code", string(issue.Code))
 		default:
-			slog.WarnContext(ctx, "TLS connection records issue", "line", issue.Line, "code", string(issue.Code))
+			slog.WarnContext(ctx, issueMessage, "line", issue.Line, "code", string(issue.Code))
 		}
 	}
 	slog.InfoContext(ctx, "TLS connection records import",
@@ -52,18 +54,7 @@ func (s Lens) scanTLSRecords(ctx context.Context, out chan<- model.Detection) (s
 func tlsRecordsCoverage(report tlsrecords.Report, observed int) stats.CoverageEvent {
 	event := stats.CoverageEvent{Outcome: stats.OutcomeUnknown}
 	if !report.Capture {
-		event.Outcome = stats.OutcomeComplete
-		event.Counts.Inspected, event.Counts.Excluded = new(report.RecordsInspected), new(report.RecordsExcluded)
-		if !report.Incomplete {
-			event.Counts.Considered = new(report.RecordsRead)
-			event.Counts.Failed = new(report.RecordsRead - report.RecordsInspected - report.RecordsExcluded)
-		}
-		if report.RecordsExcluded != 0 {
-			event.Reasons = append(event.Reasons, stats.ReasonFilter)
-			if report.RecordsInspected == 0 {
-				event.Outcome = stats.OutcomeExcluded
-			}
-		}
+		event = tlsRecordsRowCoverage(report)
 	}
 	if len(report.Issues) != 0 {
 		switch {
@@ -87,6 +78,22 @@ func tlsRecordsCoverage(report tlsrecords.Report, observed int) stats.CoverageEv
 		}
 		if !slices.Contains(event.Reasons, reason) {
 			event.Reasons = append(event.Reasons, reason)
+		}
+	}
+	return event
+}
+
+func tlsRecordsRowCoverage(report tlsrecords.Report) stats.CoverageEvent {
+	event := stats.CoverageEvent{Outcome: stats.OutcomeComplete}
+	event.Counts.Inspected, event.Counts.Excluded = new(report.RecordsInspected), new(report.RecordsExcluded)
+	if !report.Incomplete {
+		event.Counts.Considered = new(report.RecordsRead)
+		event.Counts.Failed = new(report.RecordsRead - report.RecordsInspected - report.RecordsExcluded)
+	}
+	if report.RecordsExcluded != 0 {
+		event.Reasons = []stats.CoverageReason{stats.ReasonFilter}
+		if report.RecordsInspected == 0 {
+			event.Outcome = stats.OutcomeExcluded
 		}
 	}
 	return event
@@ -116,14 +123,31 @@ func openTLSRecords(path string) (*os.File, stats.CoverageReason) {
 	return file, ""
 }
 
-func importTLSRecords(ctx context.Context, file *os.File, cfg model.TLSRecords) ([]model.Detection, tlsrecords.Report, error) {
-	format, err := tlsrecords.InputFormat(file, cfg.Path, cfg.Format)
-	if errors.Is(err, tlsrecords.ErrInputProbe) {
-		return nil, failedTLSRecordsRead(cfg.Format), nil
+type tlsRecordsInput interface {
+	io.Reader
+	io.ReaderAt
+}
+
+func importTLSRecords(ctx context.Context, file tlsRecordsInput, cfg model.TLSRecords) ([]model.Detection, tlsrecords.Report, error) {
+	format, probeErr := tlsrecords.InputFormat(file, cfg.Path, cfg.Format)
+	if probeErr != nil && !errors.Is(probeErr, tlsrecords.ErrInputProbe) {
+		return nil, tlsrecords.Report{}, probeErr
 	}
-	if err != nil {
+	if format == "" {
+		report := tlsrecords.Report{Capture: cfg.Format == model.TLSRecordsCapture}
+		return nil, withTLSRecordsReadFailure(report), nil
+	}
+	observed, report, err := importTLSRecordsFormat(ctx, file, cfg, format)
+	if err != nil && !errors.Is(err, tlsrecords.ErrInputProbe) {
 		return nil, tlsrecords.Report{}, err
 	}
+	if probeErr != nil || err != nil {
+		report = withTLSRecordsReadFailure(report)
+	}
+	return observed, report, nil
+}
+
+func importTLSRecordsFormat(ctx context.Context, file tlsRecordsInput, cfg model.TLSRecords, format model.TLSRecordsFormat) ([]model.Detection, tlsrecords.Report, error) {
 	if format == model.TLSRecordsJSONL {
 		if cfg.HasNativeSettings() {
 			return nil, tlsrecords.Report{}, errors.New("TLS records input has no recognized Zeek rows or capture header; check the input or set tls_records.format")
@@ -141,20 +165,24 @@ func importTLSRecords(ctx context.Context, file *os.File, cfg model.TLSRecords) 
 	}
 	if scope == "" {
 		scope, err = tlsrecords.DefaultScope(file, format)
-		if err != nil {
-			return nil, failedTLSRecordsRead(format), nil
+		if scope == "" {
+			return nil, tlsrecords.Report{Capture: format == model.TLSRecordsCapture}, err
 		}
 	}
 	attribution := tlsrecords.ImportScope{Source: source, Scope: scope, Listener: listener, Side: side}
 	if format == model.TLSRecordsCapture {
 		observed, report := tlsrecords.ImportCapture(ctx, file, attribution)
-		return observed, report, nil
+		return observed, report, err
 	}
 	observed, report := tlsrecords.ImportZeek(file, attribution)
-	return observed, report, nil
+	return observed, report, err
 }
 
-func failedTLSRecordsRead(format model.TLSRecordsFormat) tlsrecords.Report {
-	return tlsrecords.Report{Capture: format == model.TLSRecordsCapture, Incomplete: true,
-		Issues: []tlsrecords.Issue{{Code: tlsrecords.ReadFailure}}}
+func withTLSRecordsReadFailure(report tlsrecords.Report) tlsrecords.Report {
+	report.Incomplete = true
+	report.Connections = nil
+	if !slices.ContainsFunc(report.Issues, func(issue tlsrecords.Issue) bool { return issue.Code == tlsrecords.ReadFailure }) {
+		report.Issues = append(report.Issues, tlsrecords.Issue{Code: tlsrecords.ReadFailure})
+	}
+	return report
 }

@@ -18,66 +18,91 @@ const (
 )
 
 const helloRetryRandom = "\xcf\x21\xad\x74\xe5\x9a\x61\x11\xbe\x1d\x8c\x02\x1e\x65\xb8\x91\xc2\xa2\x11\x16\x7a\xbb\x8c\x5e\x07\x9e\x09\xe2\xc8\xa8\x33\x9c"
+const tlsRecordHeaderSize = 5
 
 // serverNegotiation reads the initial plaintext server flight. The capture
 // can show selected parameters even when it cannot establish the outcome.
 func serverNegotiation(stream []byte) (negotiation, helloStatus) {
-	var fragments []byte
-	retry := false
+	var flight serverFlight
 	for len(stream) > 0 {
-		if len(stream) < 5 {
-			return negotiation{}, helloPending
+		size, status := handshakeRecordSize(stream)
+		if size == 0 {
+			return negotiation{}, status
 		}
-		contentType, major, minor := stream[0], stream[1], stream[2]
-		if major != 3 || minor > 3 || (contentType != 22 && (!retry || contentType != 20)) {
-			return negotiation{}, helloNonTLS
-		}
-		length := int(binary.BigEndian.Uint16(stream[3:5]))
-		if length == 0 || length > 16<<10 {
-			return negotiation{}, helloInvalid
-		}
-		if len(stream)-5 < length {
-			return negotiation{}, helloPending
-		}
-		payload := stream[5 : 5+length]
-		stream = stream[5+length:]
+		contentType := stream[0]
+		payload := stream[tlsRecordHeaderSize:size]
+		stream = stream[size:]
 		if contentType == 20 {
-			if len(fragments) != 0 || !bytes.Equal(payload, []byte{1}) {
+			if len(flight.fragments) != 0 || !bytes.Equal(payload, []byte{1}) {
 				return negotiation{}, helloInvalid
 			}
 			continue
 		}
-		if len(fragments) != 0 {
-			fragments = append(fragments, payload...)
-			payload = fragments
+		fields, status := flight.read(payload)
+		if status != helloPending {
+			return fields, status
 		}
-		message := cryptobyte.String(payload)
-		var messageType uint8
-		var body cryptobyte.String
-		if !message.ReadUint8(&messageType) {
-			return negotiation{}, helloInvalid
+	}
+	return negotiation{}, helloPending
+}
+
+// handshakeRecordSize returns the framed size or the parser status when it
+// cannot read a complete plaintext handshake or compatibility record.
+func handshakeRecordSize(stream []byte) (int, helloStatus) {
+	if len(stream) < tlsRecordHeaderSize {
+		return 0, helloPending
+	}
+	contentType, major, minor := stream[0], stream[1], stream[2]
+	if major != 3 || minor > 3 || (contentType != 22 && contentType != 20) {
+		return 0, helloNonTLS
+	}
+	length := int(binary.BigEndian.Uint16(stream[3:tlsRecordHeaderSize]))
+	if length == 0 || length > 16<<10 {
+		return 0, helloInvalid
+	}
+	size := tlsRecordHeaderSize + length
+	if len(stream) < size {
+		return 0, helloPending
+	}
+	return size, helloPending
+}
+
+type serverFlight struct {
+	fragments []byte
+	retry     bool
+}
+
+func (f *serverFlight) read(payload []byte) (negotiation, helloStatus) {
+	if len(f.fragments) != 0 {
+		f.fragments = append(f.fragments, payload...)
+		payload = f.fragments
+	}
+	message := cryptobyte.String(payload)
+	var messageType uint8
+	var body cryptobyte.String
+	if !message.ReadUint8(&messageType) {
+		return negotiation{}, helloInvalid
+	}
+	if messageType != 2 {
+		return negotiation{}, helloNonTLS
+	}
+	if !message.ReadUint24LengthPrefixed(&body) {
+		if len(f.fragments) == 0 {
+			f.fragments = bytes.Clone(payload)
 		}
-		if messageType != 2 {
-			return negotiation{}, helloNonTLS
-		}
-		if !message.ReadUint24LengthPrefixed(&body) {
-			if len(fragments) == 0 {
-				fragments = bytes.Clone(payload)
-			}
-			continue
-		}
-		fields, isRetry, ok := decodeServerHello(body)
-		if !ok || (isRetry && retry) {
-			return negotiation{}, helloInvalid
-		}
-		if !isRetry {
-			return fields, helloFound
-		}
-		retry = true
-		fragments = nil
-		if !message.Empty() {
-			return negotiation{}, helloInvalid
-		}
+		return negotiation{}, helloPending
+	}
+	fields, isRetry, ok := decodeServerHello(body)
+	if !ok || (isRetry && f.retry) {
+		return negotiation{}, helloInvalid
+	}
+	if !isRetry {
+		return fields, helloFound
+	}
+	f.retry = true
+	f.fragments = nil
+	if !message.Empty() {
+		return negotiation{}, helloInvalid
 	}
 	return negotiation{}, helloPending
 }
@@ -133,22 +158,25 @@ func serverExtensions(extensions cryptobyte.String, retry bool) (version, group 
 			}
 			hasVersion = true
 		case 51:
-			if hasGroup || !value.ReadUint16(&group) {
+			if group, ok = serverKeyShareGroup(value, retry); hasGroup || !ok {
 				return 0, 0, false
 			}
 			hasGroup = true
-			if !retry {
-				var key cryptobyte.String
-				if !value.ReadUint16LengthPrefixed(&key) || key.Empty() {
-					return 0, 0, false
-				}
-			}
-			if !value.Empty() {
-				return 0, 0, false
-			}
 		}
 	}
 	return version, group, true
+}
+
+func serverKeyShareGroup(value cryptobyte.String, retry bool) (uint16, bool) {
+	var group uint16
+	if !value.ReadUint16(&group) {
+		return 0, false
+	}
+	if retry {
+		return group, value.Empty()
+	}
+	var key cryptobyte.String
+	return group, value.ReadUint16LengthPrefixed(&key) && !key.Empty() && value.Empty()
 }
 
 func wireTLSVersion(code uint16) string {
@@ -170,8 +198,8 @@ func wireTLSVersion(code uint16) string {
 var wireGroups = map[uint16]string{
 	22: "secp256k1", 23: "secp256r1", 24: "secp384r1", 25: "secp521r1",
 	26: "brainpoolp256r1", 27: "brainpoolp384r1", 28: "brainpoolp512r1",
-	29: "x25519", 30: "x448", 31: "brainpoolp256r1", 32: "brainpoolp384r1",
-	33: "brainpoolp512r1", 41: "curvesm2",
+	29: "x25519", 30: "x448", 31: "brainpoolP256r1tls13", 32: "brainpoolP384r1tls13",
+	33: "brainpoolP512r1tls13", 41: "curvesm2",
 	256: "ffdhe2048", 257: "ffdhe3072", 258: "ffdhe4096", 259: "ffdhe6144", 260: "ffdhe8192",
 	512: "MLKEM512", 513: "MLKEM768", 514: "MLKEM1024",
 	4587: "SecP256r1MLKEM768", 4588: "X25519MLKEM768", 4589: "SecP384r1MLKEM1024",

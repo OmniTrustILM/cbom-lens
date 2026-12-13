@@ -81,60 +81,25 @@ func (d *captureDecoder) serverPacket(link layers.LinkType, data []byte, listene
 		return serverPacket{}, UnsupportedCapture
 	}
 	err := parser.DecodeLayers(data, &d.decoded)
-	var src, dst netip.Addr
-	var ips int
-	var ipv6, fragment bool
-	var protocol layers.IPProtocol
-	var transport []byte
-	for _, layer := range d.decoded {
-		switch layer {
-		case layers.LayerTypeIPv4:
-			src, _ = netip.AddrFromSlice(d.ip4.SrcIP)
-			dst, _ = netip.AddrFromSlice(d.ip4.DstIP)
-			ips++
-			ipv6 = false
-			fragment = d.ip4.FragOffset != 0 || d.ip4.Flags&layers.IPv4MoreFragments != 0
-			protocol, transport = d.ip4.Protocol, d.ip4.Payload
-			if d.ip4.FragOffset != 0 {
-				transport = nil
-			}
-		case layers.LayerTypeIPv6:
-			src, _ = netip.AddrFromSlice(d.ip6.SrcIP)
-			dst, _ = netip.AddrFromSlice(d.ip6.DstIP)
-			ips++
-			ipv6, fragment = true, false
-			protocol, transport = d.ip6.NextHeader, d.ip6.Payload
-			if d.ip6.HopByHop != nil {
-				protocol = d.ip6.HopByHop.NextHeader
-			}
-		case layers.LayerTypeIPv6HopByHop, layers.LayerTypeIPv6Routing, layers.LayerTypeIPv6Destination:
-			protocol, transport = d.extension.NextHeader, d.extension.Payload
-		case layers.LayerTypeIPv6Fragment:
-			fragment = true
-			protocol, transport = d.fragment.NextHeader, d.fragment.Payload
-			if d.fragment.FragmentOffset != 0 {
-				transport = nil
-			}
-		}
-	}
-	if src.Unmap() != listener.Addr() {
+	network := d.networkFields()
+	if network.src.Unmap() != listener.Addr() {
 		return serverPacket{}, ""
 	}
-	if protocol != layers.IPProtocolTCP {
-		if !ipv6 || !layers.LayerClassIPv6Extension.Contains(protocol.LayerType()) {
+	if network.protocol != layers.IPProtocolTCP {
+		if !network.ipv6 || !layers.LayerClassIPv6Extension.Contains(network.protocol.LayerType()) {
 			return serverPacket{}, ""
 		}
-	} else if len(transport) >= 2 && binary.BigEndian.Uint16(transport[:2]) != listener.Port() {
+	} else if len(network.transport) >= 2 && binary.BigEndian.Uint16(network.transport[:2]) != listener.Port() {
 		return serverPacket{}, ""
 	}
-	if ips != 1 || fragment || err != nil {
+	if network.headers != 1 || network.fragment || err != nil {
 		return serverPacket{}, CaptureGap
 	}
 	if !slices.Contains(d.decoded, layers.LayerTypeTCP) {
 		return serverPacket{}, CaptureGap
 	}
 	packet := serverPacket{
-		peer: netip.AddrPortFrom(dst.Unmap(), uint16(d.tcp.DstPort)),
+		peer: netip.AddrPortFrom(network.dst.Unmap(), uint16(d.tcp.DstPort)),
 		seq:  d.tcp.Seq, syn: d.tcp.SYN, closed: d.tcp.FIN || d.tcp.RST,
 		payload: d.tcp.Payload,
 	}
@@ -143,6 +108,50 @@ func (d *captureDecoder) serverPacket(link layers.LinkType, data []byte, listene
 		return packet, CaptureGap
 	}
 	return packet, ""
+}
+
+type captureNetwork struct {
+	src, dst       netip.Addr
+	headers        int
+	ipv6, fragment bool
+	protocol       layers.IPProtocol
+	transport      []byte
+}
+
+func (d *captureDecoder) networkFields() captureNetwork {
+	var network captureNetwork
+	for _, layer := range d.decoded {
+		switch layer {
+		case layers.LayerTypeIPv4:
+			network.src, _ = netip.AddrFromSlice(d.ip4.SrcIP)
+			network.dst, _ = netip.AddrFromSlice(d.ip4.DstIP)
+			network.headers++
+			network.ipv6 = false
+			network.fragment = d.ip4.FragOffset != 0 || d.ip4.Flags&layers.IPv4MoreFragments != 0
+			network.protocol, network.transport = d.ip4.Protocol, d.ip4.Payload
+			if d.ip4.FragOffset != 0 {
+				network.transport = nil
+			}
+		case layers.LayerTypeIPv6:
+			network.src, _ = netip.AddrFromSlice(d.ip6.SrcIP)
+			network.dst, _ = netip.AddrFromSlice(d.ip6.DstIP)
+			network.headers++
+			network.ipv6, network.fragment = true, false
+			network.protocol, network.transport = d.ip6.NextHeader, d.ip6.Payload
+			if d.ip6.HopByHop != nil {
+				network.protocol = d.ip6.HopByHop.NextHeader
+			}
+		case layers.LayerTypeIPv6HopByHop, layers.LayerTypeIPv6Routing, layers.LayerTypeIPv6Destination:
+			network.protocol, network.transport = d.extension.NextHeader, d.extension.Payload
+		case layers.LayerTypeIPv6Fragment:
+			network.fragment = network.fragment || d.fragment.FragmentOffset != 0 || d.fragment.MoreFragments
+			network.protocol, network.transport = d.fragment.NextHeader, d.fragment.Payload
+			if d.fragment.FragmentOffset != 0 {
+				network.transport = nil
+			}
+		}
+	}
+	return network
 }
 
 // captureStream retains only a bounded server prefix until a final

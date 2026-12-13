@@ -57,6 +57,11 @@ type limits struct {
 	bytes, lineBytes, lines int
 }
 
+func (l limits) exceeded(raw []byte, err error, line, bytesRead int) bool {
+	lineSize := len(bytes.TrimSuffix(raw, []byte{'\n'}))
+	return bytesRead > l.bytes || lineSize > l.lineBytes || err == bufio.ErrBufferFull || (len(raw) > 0 && line > l.lines)
+}
+
 var connectionRecordLimits = limits{bytes: 8 << 20, lineBytes: 32 << 10, lines: 10000}
 
 // Import reads one bounded export. Usable observations preceding malformed
@@ -77,37 +82,30 @@ func importRows(reader io.Reader, limit limits, read func(*importer, int, []byte
 	for line := 1; ; line++ {
 		raw, err := buffer.ReadSlice('\n')
 		bytesRead += len(raw)
-		lineSize := len(bytes.TrimSuffix(raw, []byte{'\n'}))
+		var issue IssueCode
 		switch {
-		case bytesRead > limit.bytes || lineSize > limit.lineBytes || err == bufio.ErrBufferFull ||
-			(len(raw) > 0 && line > limit.lines):
-			importer.report.Incomplete = true
-			importer.addIssue(line, InputLimit)
+		case limit.exceeded(raw, err, line, bytesRead):
+			issue = InputLimit
 		case err != nil && err != io.EOF:
+			issue = ReadFailure
+		}
+		if issue != "" {
 			importer.report.Incomplete = true
-			importer.addIssue(line, ReadFailure)
-		default:
-			if record := bytes.TrimSpace(raw); len(record) > 0 {
-				importer.report.RecordsRead++
-				if read(&importer, line, record) {
-					importer.report.RecordsInspected++
-				}
-			}
-			if err == nil {
-				continue
+			importer.addIssue(line, issue)
+			break
+		}
+		if record := bytes.TrimSpace(raw); len(record) > 0 {
+			importer.report.RecordsRead++
+			if read(&importer, line, record) {
+				importer.report.RecordsInspected++
 			}
 		}
-		break
+		if err == io.EOF {
+			break
+		}
 	}
 
-	for _, request := range importer.requests {
-		if len(importer.byKey[request.key]) == 1 {
-			importer.report.MatchedRequests++
-		} else {
-			importer.report.UnmatchedRequests++
-			importer.addIssue(request.line, UnmatchedRequest)
-		}
-	}
+	importer.matchRequests()
 	if len(importer.report.Issues) == 0 {
 		importer.report.Connections = new(len(importer.detections))
 	}
@@ -135,6 +133,17 @@ type importer struct {
 type request struct {
 	key  connectionKey
 	line int
+}
+
+func (i *importer) matchRequests() {
+	for _, request := range i.requests {
+		if len(i.byKey[request.key]) == 1 {
+			i.report.MatchedRequests++
+		} else {
+			i.report.UnmatchedRequests++
+			i.addIssue(request.line, UnmatchedRequest)
+		}
+	}
 }
 
 func (i *importer) read(line int, raw []byte) bool {

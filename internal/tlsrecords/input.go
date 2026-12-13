@@ -19,13 +19,23 @@ const inputProbeBytes = 64 << 10
 var ErrInputProbe = errors.New("could not read TLS records input")
 
 // InputFormat recognizes capture magic or complete text rows in a bounded prefix.
+// A format returned with ErrInputProbe was inferred from a partial read.
 func InputFormat(reader io.ReaderAt, name string, explicit model.TLSRecordsFormat) (model.TLSRecordsFormat, error) {
 	var probe [inputProbeBytes]byte
 	n, err := reader.ReadAt(probe[:], 0)
-	if err != nil && err != io.EOF {
+	failed := err != nil && !errors.Is(err, io.EOF)
+	if failed && n == 0 {
 		return "", ErrInputProbe
 	}
-	if IsCaptureMagic(probe[:n]) {
+	format, err := probeInputFormat(probe[:n], name, explicit, failed || n == len(probe))
+	if failed && err == nil {
+		err = ErrInputProbe
+	}
+	return format, err
+}
+
+func probeInputFormat(prefix []byte, name string, explicit model.TLSRecordsFormat, truncated bool) (model.TLSRecordsFormat, error) {
+	if IsCaptureMagic(prefix) {
 		if explicit != "" && explicit != model.TLSRecordsCapture {
 			return "", errors.New("tls_records.format conflicts with the packet capture header")
 		}
@@ -34,9 +44,17 @@ func InputFormat(reader io.ReaderAt, name string, explicit model.TLSRecordsForma
 	if explicit != "" {
 		return explicit, nil
 	}
+	format, err := probeTextFormat(prefix, truncated)
+	if err != nil || format != "" {
+		return format, err
+	}
+	return formatByFilename(name), nil
+}
+
+func probeTextFormat(prefix []byte, truncated bool) (model.TLSRecordsFormat, error) {
 	var format model.TLSRecordsFormat
-	for line := range bytes.Lines(probe[:n]) {
-		if n == len(probe) && !bytes.HasSuffix(line, []byte{'\n'}) {
+	for line := range bytes.Lines(prefix) {
+		if truncated && !bytes.HasSuffix(line, []byte{'\n'}) {
 			break
 		}
 		candidate := textRecordFormat(line)
@@ -48,18 +66,19 @@ func InputFormat(reader io.ReaderAt, name string, explicit model.TLSRecordsForma
 		}
 		format = candidate
 	}
-	if format != "" {
-		return format, nil
-	}
+	return format, nil
+}
+
+func formatByFilename(name string) model.TLSRecordsFormat {
 	switch strings.ToLower(filepath.Base(name)) {
 	case "ssl.log", "ssl.json", "ssl.jsonl":
-		return model.TLSRecordsZeek, nil
+		return model.TLSRecordsZeek
 	}
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".pcap", ".pcapng":
-		return model.TLSRecordsCapture, nil
+		return model.TLSRecordsCapture
 	default:
-		return model.TLSRecordsJSONL, nil
+		return model.TLSRecordsJSONL
 	}
 }
 
@@ -84,6 +103,7 @@ func textRecordFormat(raw []byte) model.TLSRecordsFormat {
 }
 
 // DefaultScope derives an opaque namespace from the bounded input prefix.
+// An alias returned with ErrInputProbe covers only the readable prefix.
 func DefaultScope(reader io.ReaderAt, format model.TLSRecordsFormat) (model.SourceID, error) {
 	limit := connectionRecordLimits.bytes
 	if format == model.TLSRecordsCapture {
@@ -91,8 +111,14 @@ func DefaultScope(reader io.ReaderAt, format model.TLSRecordsFormat) (model.Sour
 	}
 	digest := sha256.New()
 	_, _ = io.WriteString(digest, string(format)+"\x00")
-	if _, err := io.Copy(digest, io.NewSectionReader(reader, 0, int64(limit)+1)); err != nil {
-		return "", err
+	n, err := io.Copy(digest, io.NewSectionReader(reader, 0, int64(limit)+1))
+	sum := digest.Sum(nil)
+	if err != nil {
+		if n == 0 {
+			return "", ErrInputProbe
+		}
+		partial := sha256.Sum256(append([]byte("read-failure\x00"), sum...))
+		return model.SourceID("input-" + hex.EncodeToString(partial[:])), ErrInputProbe
 	}
-	return model.SourceID("input-" + hex.EncodeToString(digest.Sum(nil))), nil
+	return model.SourceID("input-" + hex.EncodeToString(sum)), nil
 }

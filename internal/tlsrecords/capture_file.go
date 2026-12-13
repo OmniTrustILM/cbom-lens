@@ -43,29 +43,31 @@ func IsCaptureMagic(header []byte) bool {
 	}
 }
 
-type captureInput struct {
-	ctx context.Context
-	r   io.Reader
-	n   int64
+type captureReaderFunc func([]byte) (int, error)
+
+func (f captureReaderFunc) Read(p []byte) (int, error) {
+	return f(p)
 }
 
-func (r *captureInput) Read(p []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	if len(p) == 0 {
-		return 0, nil
-	}
-	if r.n == 0 {
-		var extra [1]byte
-		if n, err := r.r.Read(extra[:]); n == 0 {
-			return 0, captureReadError(err)
+func captureInput(ctx context.Context, reader io.Reader, remaining int64) io.Reader {
+	return captureReaderFunc(func(p []byte) (int, error) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
 		}
-		return 0, errCaptureLimit
-	}
-	n, err := r.r.Read(p[:min(int64(len(p)), r.n)])
-	r.n -= int64(n)
-	return n, captureReadError(err)
+		if len(p) == 0 {
+			return 0, nil
+		}
+		if remaining == 0 {
+			var extra [1]byte
+			if n, err := reader.Read(extra[:]); n == 0 {
+				return 0, captureReadError(err)
+			}
+			return 0, errCaptureLimit
+		}
+		n, err := reader.Read(p[:min(int64(len(p)), remaining)])
+		remaining -= int64(n)
+		return n, captureReadError(err)
+	})
 }
 
 func captureReadError(err error) error {

@@ -39,7 +39,7 @@ func (s ImportScope) valid() bool {
 func (s ImportScope) key(id model.SourceID) connectionKey {
 	return connectionKey{
 		Source: s.Source, Scope: s.Scope, Side: s.Side,
-		Listener: "tcp://" + s.Listener.String(), ID: id,
+		Listener: listenerScheme + s.Listener.String(), ID: id,
 	}
 }
 
@@ -57,7 +57,7 @@ func ImportCapture(ctx context.Context, reader io.Reader, scope ImportScope) ([]
 		return nil, scan.report
 	}
 	scan.scope.Listener = netip.AddrPortFrom(scope.Listener.Addr().Unmap(), scope.Listener.Port())
-	r := &captureInput{ctx: ctx, r: reader, n: maxCaptureBytes}
+	r := captureInput(ctx, reader, maxCaptureBytes)
 	file, err := openCapture(r)
 	if err != nil {
 		scan.stop(0, err)
@@ -125,23 +125,10 @@ func (c *captureScan) observe(key captureFlow, packet serverPacket, timestamp ti
 	if packet.syn {
 		seq++
 	}
-	if stream == nil || (packet.syn && (stream.base != seq || (!stream.syn && stream.done))) {
-		if len(packet.payload) == 0 && !packet.syn {
-			return
-		}
-		if stream != nil {
-			c.closeStream(stream, ordinal)
-		}
-		if c.active == maxCaptureStreams || c.identities == maxCaptureIdentities {
-			c.issue(ordinal, InputLimit)
-			return
-		}
-		stream = &captureStream{base: seq, id: ordinal, syn: packet.syn}
-		c.streams[key] = stream
-		c.active++
-		c.identities++
+	if stream == nil || (packet.syn && stream.base != seq) {
+		stream = c.startStream(key, stream, packet, seq, ordinal)
 	}
-	if stream.done {
+	if stream == nil || stream.done {
 		return
 	}
 	if len(packet.payload) > 0 {
@@ -154,6 +141,24 @@ func (c *captureScan) observe(key captureFlow, packet serverPacket, timestamp ti
 	if !stream.done && stream.syn && stream.ending && end >= 0 && end <= int32(len(stream.contiguous())) {
 		c.closeStream(stream, ordinal)
 	}
+}
+
+func (c *captureScan) startStream(key captureFlow, previous *captureStream, packet serverPacket, seq uint32, ordinal int) *captureStream {
+	if len(packet.payload) == 0 && !packet.syn {
+		return nil
+	}
+	if previous != nil {
+		c.closeStream(previous, ordinal)
+	}
+	if c.active == maxCaptureStreams || c.identities == maxCaptureIdentities {
+		c.issue(ordinal, InputLimit)
+		return nil
+	}
+	stream := &captureStream{base: seq, id: ordinal, syn: packet.syn}
+	c.streams[key] = stream
+	c.active++
+	c.identities++
+	return stream
 }
 
 func (c *captureScan) inspect(stream *captureStream, packet serverPacket, seq uint32, timestamp time.Time, ordinal int) {
@@ -173,31 +178,35 @@ func (c *captureScan) inspect(stream *captureStream, packet serverPacket, seq ui
 	}
 	prefix := stream.contiguous()
 	if stream.base != base || len(prefix) != length {
-		fields, status := serverNegotiation(prefix)
-		stream.status = status
-		switch status {
-		case helloFound:
-			at := stream.at
-			if at.Year() < 0 || at.Year() > 9999 {
-				at = time.Time{}
-			}
-			id := model.SourceID("capture-" + strconv.Itoa(stream.id))
-			detection := claim{Negotiation: fields, ObservedAt: at}.detection(c.scope.key(id), 0)
-			detection.Observations[0].Context.Method = "offline-packet-capture"
-			c.detections = append(c.detections, detection)
-			c.finish(stream)
-		case helloInvalid:
-			c.issue(ordinal, InvalidCapture)
-			c.finish(stream)
-		case helloNonTLS:
-			if stream.syn {
-				c.finish(stream)
-			}
-		}
+		c.parsePrefix(stream, prefix, ordinal)
 	}
 	if !stream.done && (issue == InputLimit || len(prefix) == maxStreamBytes) {
 		c.issue(ordinal, InputLimit)
 		c.finish(stream)
+	}
+}
+
+func (c *captureScan) parsePrefix(stream *captureStream, prefix []byte, ordinal int) {
+	fields, status := serverNegotiation(prefix)
+	stream.status = status
+	switch status {
+	case helloFound:
+		at := stream.at
+		if at.Year() < 0 || at.Year() > 9999 {
+			at = time.Time{}
+		}
+		id := model.SourceID("capture-" + strconv.Itoa(stream.id))
+		detection := claim{Negotiation: fields, ObservedAt: at}.detection(c.scope.key(id), 0)
+		detection.Observations[0].Context.Method = "offline-packet-capture"
+		c.detections = append(c.detections, detection)
+		c.finish(stream)
+	case helloInvalid:
+		c.issue(ordinal, InvalidCapture)
+		c.finish(stream)
+	case helloNonTLS:
+		if stream.syn {
+			c.finish(stream)
+		}
 	}
 }
 

@@ -3,17 +3,21 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 	"github.com/OmniTrustILM/cbom-lens/internal/stats"
+	"github.com/OmniTrustILM/cbom-lens/internal/tlsrecords"
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 	"github.com/gopacket/gopacket/pcapgo"
@@ -116,6 +120,87 @@ func TestLensTLSRecordsNativeAttributionRequired(t *testing.T) {
 			require.Empty(t, output.String())
 		})
 	}
+}
+
+func TestTLSRecordsRecoversAfterPartialPreRead(t *testing.T) {
+	const jsonl = `{"version":1,"kind":"connection","source":"edge","scope":"export","side":"backend","connection":{"listener":"tcp://192.0.2.20:443","id":"sample"}}` + "\n"
+	const zeek = `{"uid":"sample","id.resp_h":"192.0.2.20","id.resp_p":443,"version":"TLSv13","curve":"x25519"}` + "\n"
+	capture := lensTestCapture(t, false)
+	native := model.TLSRecords{Path: "records.data", Listener: "tcp://192.0.2.20:443", Side: "backend"}
+	for _, test := range []struct {
+		name          string
+		data          []byte
+		cfg           model.TLSRecords
+		failAt, bytes int
+		streamFails   bool
+		capture       bool
+		want          int
+		line          int
+	}{
+		{"JSONL probe", []byte(jsonl), model.TLSRecords{Path: "records.data"}, 1, len(jsonl), true, false, 1, 2},
+		{"Zeek probe", []byte(zeek), native, 1, len(zeek), false, false, 1, 0},
+		{"capture probe", capture, native, 1, 4, false, true, 1, 0},
+		{"Zeek scope", []byte(zeek), native, 2, len(zeek) - 1, false, false, 1, 0},
+		{"capture scope", capture, native, 2, len(capture) - 1, false, true, 1, 0},
+		{"no probe bytes", []byte(jsonl), model.TLSRecords{Path: "records.data"}, 1, 0, false, false, 0, 0},
+		{"no scope bytes", capture, native, 2, 0, false, true, 0, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var stream io.Reader = bytes.NewReader(test.data)
+			if test.streamFails {
+				stream = io.MultiReader(stream, iotest.ErrReader(errors.New("CANARY-sequential-read")))
+			}
+			input := &tlsRecordsReadAtFault{Reader: stream, at: bytes.NewReader(test.data), call: test.failAt, prefix: test.bytes}
+			found, report, err := importTLSRecords(t.Context(), input, test.cfg)
+			require.NoError(t, err)
+			require.Len(t, found, test.want)
+			require.Equal(t, test.capture, report.Capture)
+			require.True(t, report.Incomplete)
+			require.Nil(t, report.Connections)
+			require.Equal(t, []tlsrecords.Issue{{Line: test.line, Code: tlsrecords.ReadFailure}}, report.Issues)
+			if test.failAt == 2 && test.bytes != 0 {
+				partialScope := found[0].Observations[0].Context.Origin.Scope
+				require.True(t, model.SourceID(partialScope).Valid())
+				// The same prefix read successfully belongs to a different namespace.
+				format := model.TLSRecordsZeek
+				if test.capture {
+					format = model.TLSRecordsCapture
+				}
+				cleanScope, err := tlsrecords.DefaultScope(bytes.NewReader(test.data[:test.bytes]), format)
+				require.NoError(t, err)
+				require.NotEqual(t, string(cleanScope), partialScope)
+			}
+			coverage := tlsRecordsCoverage(report, len(found))
+			if test.want != 0 {
+				require.Equal(t, stats.OutcomePartial, coverage.Outcome)
+			} else {
+				require.Equal(t, stats.OutcomeFailed, coverage.Outcome)
+			}
+			require.Equal(t, []stats.CoverageReason{stats.ReasonReadError}, coverage.Reasons)
+		})
+	}
+
+	conflict := &tlsRecordsReadAtFault{Reader: bytes.NewReader(capture), at: bytes.NewReader(capture), call: 1, prefix: 4}
+	found, _, err := importTLSRecords(t.Context(), conflict, model.TLSRecords{Path: "capture.pcap", Format: model.TLSRecordsJSONL})
+	require.ErrorContains(t, err, "conflicts with the packet capture header")
+	require.NotContains(t, err.Error(), "CANARY")
+	require.Empty(t, found)
+}
+
+type tlsRecordsReadAtFault struct {
+	io.Reader
+	at           io.ReaderAt
+	call, prefix int
+	seen         int
+}
+
+func (r *tlsRecordsReadAtFault) ReadAt(buf []byte, off int64) (int, error) {
+	r.seen++
+	if r.seen != r.call {
+		return r.at.ReadAt(buf, off)
+	}
+	n, _ := r.at.ReadAt(buf[:min(r.prefix, len(buf))], off)
+	return n, errors.New("CANARY-read-at")
 }
 
 func TestLensTLSRecordsReportsPartialCaptureByPacket(t *testing.T) {

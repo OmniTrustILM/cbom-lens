@@ -121,6 +121,24 @@ func TestScopeAndUncertainCount(t *testing.T) {
 	}
 }
 
+func TestIPv4MappedJSONLJoinsAndDeduplicates(t *testing.T) {
+	const paired = `{"version":1,"kind":"paired","source":"edge","scope":"capture","clientFacing":{"listener":"tcp://192.0.2.20:443","id":"id"},"backend":{"listener":"tcp://[::ffff:192.0.2.20]:443","id":"id"}}`
+	const connection = `{"version":1,"kind":"connection","source":"edge","scope":"capture","side":"backend","connection":{"listener":"tcp://192.0.2.20:443","id":"id"}}`
+	const request = `{"version":1,"kind":"request","source":"edge","scope":"capture","side":"client-facing","connection":{"listener":"tcp://[::ffff:192.0.2.20]:443","id":"id"}}`
+	input := strings.Join([]string{paired, connection, request}, "\n")
+	detections, report := Import(strings.NewReader(input))
+	require.Len(t, detections, 2)
+	require.Empty(t, report.Issues)
+	require.Equal(t, new(2), report.Connections)
+	require.Equal(t, 1, report.DuplicateObservations)
+	require.Equal(t, 1, report.MatchedRequests)
+	for i, side := range []model.ConnectionSide{model.ConnectionClientFacing, model.ConnectionServerFacing} {
+		observation := detections[i].Observations[0]
+		require.Equal(t, side, observation.Context.Side)
+		require.Equal(t, "tcp://192.0.2.20:443", observation.Context.Target.Endpoint)
+	}
+}
+
 func TestPartialAndMalformedRows(t *testing.T) {
 	const input = `{"version":1,"kind":"paired","source":"edge","scope":"capture","clientFacing":{"listener":"tcp://192.0.2.10:443","id":"front","outcome":"success","tlsVersion":"1.2","cipher":"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"}}
 {"version":1,"kind":"paired","source":"edge","scope":"capture","clientFacing":{"listener":"tcp://192.0.2.10:8443","id":"front"},"backend":{"listener":"tcp://user:CANARY-password@192.0.2.20:443/path"}}

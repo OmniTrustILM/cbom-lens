@@ -103,6 +103,25 @@ func TestCaptureReassemblesRetryRetransmitsAndReuse(t *testing.T) {
 	require.NotEqual(t, detections[0].Components[0].BOMRef, detections[1].Components[0].BOMRef)
 }
 
+func TestCaptureKeepsFinishedIdentityOnDelayedSYN(t *testing.T) {
+	scope := captureScope("192.0.2.10")
+	frame := testFrame{link: layers.LinkTypeEthernet, src: scope.Listener.Addr()}
+	first := testHello(0x0304, 0x1301, 29, false)
+	second := testHello(0x0304, 0x1302, 29, false)
+	packets := [][]byte{
+		frame.packet(t, 100, false, false, first),
+		frame.packet(t, 99, true, false, nil),
+		frame.packet(t, 100, false, false, first),
+		frame.packet(t, 199, true, false, nil),
+		frame.packet(t, 200, false, false, second),
+	}
+	found, report := ImportCapture(t.Context(), bytes.NewReader(testCapture(t, frame.link, false, packets...)), scope)
+	require.Empty(t, report.Issues)
+	require.Len(t, found, 2)
+	require.Equal(t, "TLS_AES_128_GCM_SHA256", details(t, found[0].Components[0]).Cipher)
+	require.Equal(t, "TLS_AES_256_GCM_SHA384", details(t, found[1].Components[0]).Cipher)
+}
+
 func TestCaptureRetainsEarlierDataAfterFIN(t *testing.T) {
 	scope := captureScope("192.0.2.10")
 	frame := testFrame{link: layers.LinkTypeEthernet, src: scope.Listener.Addr()}
@@ -301,6 +320,26 @@ func TestCaptureFiltersUnrelatedTrafficBeforeReportingGaps(t *testing.T) {
 	}
 }
 
+func TestCaptureIPv6AtomicFragment(t *testing.T) {
+	scope := captureScope("2001:db8::10")
+	frame := testFrame{link: layers.LinkTypeRaw, src: scope.Listener.Addr()}
+	packet := frame.packet(t, 100, false, false, testHello(0x0304, 0x1301, 29, false))
+	ip := bytes.Clone(packet[:40])
+	ip[6] = byte(layers.IPProtocolIPv6Fragment)
+	binary.BigEndian.PutUint16(ip[4:6], binary.BigEndian.Uint16(ip[4:6])+8)
+	fragment := []byte{byte(layers.IPProtocolTCP), 0, 0, 0, 0, 0, 0, 1}
+	input := bytes.Join([][]byte{ip, fragment, packet[40:]}, nil)
+	found, report := ImportCapture(t.Context(), bytes.NewReader(testCapture(t, frame.link, true, input)), scope)
+	require.Empty(t, report.Issues)
+	require.Len(t, found, 1)
+	require.Equal(t, "x25519", details(t, found[0].Components[0]).Group)
+
+	input[43] = 1 // More fragments follow.
+	found, report = ImportCapture(t.Context(), bytes.NewReader(testCapture(t, frame.link, true, input)), scope)
+	require.Empty(t, found)
+	require.Equal(t, []Issue{{1, CaptureGap}}, report.Issues)
+}
+
 func TestCaptureInputAndFramingLimits(t *testing.T) {
 	scope := captureScope("192.0.2.10")
 	frame := testFrame{link: layers.LinkTypeEthernet, src: scope.Listener.Addr()}
@@ -343,8 +382,8 @@ func TestCaptureInputAndFramingLimits(t *testing.T) {
 	_, report = ImportCapture(ctx, bytes.NewReader(valid), scope)
 	require.Equal(t, []Issue{{0, CaptureCancelled}}, report.Issues)
 
-	size := captureInput{ctx: t.Context(), r: bytes.NewReader([]byte("abcd")), n: 3}
-	data, err := io.ReadAll(&size)
+	size := captureInput(t.Context(), bytes.NewReader([]byte("abcd")), 3)
+	data, err := io.ReadAll(size)
 	require.Equal(t, "abc", string(data))
 	require.ErrorIs(t, err, errCaptureLimit)
 
@@ -433,6 +472,32 @@ func TestServerHelloUnknownAndMalformedSelections(t *testing.T) {
 			require.Equal(t, tc.status, status)
 			if status == helloFound {
 				require.Equal(t, negotiation{Outcome: "unknown", TLSVersion: "1.3"}, selected)
+			}
+		})
+	}
+}
+
+func TestServerHelloCompatibilityCCS(t *testing.T) {
+	hello := testHello(0x0304, 0x1301, 29, false)
+	ccs := []byte{20, 3, 3, 0, 1, 1}
+	for _, test := range []struct {
+		name   string
+		input  []byte
+		status helloStatus
+	}{
+		{"before ServerHello", bytes.Join([][]byte{ccs, hello}, nil), helloFound},
+		{"after retry", bytes.Join([][]byte{testHello(0x0304, 0x1301, 29, true), ccs, hello}, nil), helloFound},
+		{"CCS alone", ccs, helloPending},
+		{"invalid value", bytes.Join([][]byte{{20, 3, 3, 0, 1, 2}, hello}, nil), helloInvalid},
+		{"interleaved handshake", bytes.Join([][]byte{tlsRecord(hello[5:15]), ccs, tlsRecord(hello[15:])}, nil), helloInvalid},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			selected, status := serverNegotiation(test.input)
+			require.Equal(t, test.status, status)
+			if status == helloFound {
+				require.Equal(t, negotiation{Outcome: "unknown", TLSVersion: "1.3", Cipher: "TLS_AES_128_GCM_SHA256", Group: "x25519"}, selected)
+			} else {
+				require.Empty(t, selected)
 			}
 		})
 	}

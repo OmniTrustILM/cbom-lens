@@ -95,3 +95,34 @@ func TestZeekTimeAndScopeValidation(t *testing.T) {
 	require.True(t, report.Incomplete)
 	require.Equal(t, []Issue{{Code: InvalidZeekScope}}, report.Issues)
 }
+
+func TestTLS13BrainpoolGroupsAcrossInputs(t *testing.T) {
+	scope := captureScope("192.0.2.20")
+	for _, test := range []struct {
+		id           uint16
+		name, legacy string
+	}{
+		{31, "brainpoolP256r1tls13", "brainpoolp256r1"},
+		{32, "brainpoolP384r1tls13", "brainpoolp384r1"},
+		{33, "brainpoolP512r1tls13", "brainpoolp512r1"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			hello := testHello(0x0304, 0x1301, test.id, false)
+			fields, status := serverNegotiation(hello)
+			require.Equal(t, helloFound, status)
+			require.Equal(t, test.name, fields.Group)
+			require.Equal(t, test.legacy, wireGroups[test.id-5])
+
+			jsonl := fmt.Sprintf(`{"version":1,"kind":"connection","source":"edge","scope":"capture","side":"backend","connection":{"listener":"tcp://192.0.2.20:443","id":"sample","tlsVersion":"1.3","group":%q}}`, strings.ToLower(test.name))
+			zeek := fmt.Sprintf(`{"uid":"sample","id.resp_h":"192.0.2.20","id.resp_p":443,"version":"TLSv13","curve":%q}`, strings.ToLower(test.name))
+			jsonlDetections, jsonlReport := Import(strings.NewReader(jsonl))
+			zeekDetections, zeekReport := ImportZeek(strings.NewReader(zeek), scope)
+			require.Empty(t, jsonlReport.Issues)
+			require.Empty(t, zeekReport.Issues)
+			for _, detections := range [][]model.Detection{jsonlDetections, zeekDetections} {
+				require.Len(t, detections, 1)
+				require.Equal(t, test.name, details(t, detections[0].Components[0]).Group)
+			}
+		})
+	}
+}

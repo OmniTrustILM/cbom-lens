@@ -13,13 +13,15 @@ import (
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 )
 
+const listenerScheme = "tcp://"
+
 type connectionIdentity struct {
 	ID       model.SourceID `json:"id"`
 	Listener string         `json:"listener"`
 }
 
 func (i connectionIdentity) valid() bool {
-	host, tcp := strings.CutPrefix(i.Listener, "tcp://")
+	host, tcp := strings.CutPrefix(i.Listener, listenerScheme)
 	address, err := netip.ParseAddrPort(host)
 	return tcp && err == nil && address.Port() > 0 && address.Addr().Zone() == "" &&
 		(i.ID == "" || i.ID.Valid())
@@ -34,10 +36,11 @@ type connectionKey struct {
 }
 
 func (k connectionKey) with(i connectionIdentity) connectionKey {
-	// valid has already checked the address. Canonical spelling lets equivalent
-	// IPv6 listener addresses join and yield the same scoped ref.
-	address, _ := netip.ParseAddrPort(strings.TrimPrefix(i.Listener, "tcp://"))
-	k.ID, k.Listener = i.ID, "tcp://"+address.String()
+	// Canonical addresses let equivalent IPv6 spellings and IPv4-mapped
+	// listeners join and yield the same scoped ref.
+	address, _ := netip.ParseAddrPort(strings.TrimPrefix(i.Listener, listenerScheme))
+	address = netip.AddrPortFrom(address.Addr().Unmap(), address.Port())
+	k.ID, k.Listener = i.ID, listenerScheme+address.String()
 	return k
 }
 
@@ -102,18 +105,20 @@ func (r connectionRecord) claim() (claim, bool) {
 			return claim{}, false
 		}
 	}
-	var observedAt time.Time
-	if r.ObservedAt != "" {
-		at, err := time.Parse(time.RFC3339Nano, r.ObservedAt)
-		if err != nil {
-			return claim{}, false
-		}
-		observedAt = at.UTC()
-		if observedAt.Year() < 0 || observedAt.Year() > 9999 {
-			return claim{}, false
-		}
+	observedAt, ok := connectionTime(r.ObservedAt)
+	if !ok {
+		return claim{}, false
 	}
 	return claim{Negotiation: r.negotiation, ObservedAt: observedAt}, true
+}
+
+func connectionTime(value string) (time.Time, bool) {
+	if value == "" {
+		return time.Time{}, true
+	}
+	at, err := time.Parse(time.RFC3339Nano, value)
+	at = at.UTC()
+	return at, err == nil && at.Year() >= 0 && at.Year() <= 9999
 }
 
 func connectionCipher(value string) string {
@@ -127,6 +132,7 @@ func connectionCipher(value string) string {
 var knownGroups = []string{
 	"x25519", "x448", "secp256k1", "secp256r1", "secp384r1", "secp521r1",
 	"brainpoolp256r1", "brainpoolp384r1", "brainpoolp512r1", "curvesm2",
+	"brainpoolP256r1tls13", "brainpoolP384r1tls13", "brainpoolP512r1tls13",
 	"ffdhe2048", "ffdhe3072", "ffdhe4096", "ffdhe6144", "ffdhe8192",
 	"MLKEM512", "MLKEM768", "MLKEM1024", "X25519MLKEM768",
 	"SecP256r1MLKEM768", "SecP384r1MLKEM1024", "X25519Kyber768Draft00", "curveSM2MLKEM768",
