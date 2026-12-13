@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 )
@@ -25,9 +24,9 @@ type registryReader struct {
 }
 
 func newRegistryReader(ctx context.Context, repository name.Repository, base http.RoundTripper) (registryReader, error) {
-	credentials, err := authn.Resolve(ctx, authn.DefaultKeychain, repository)
+	credentials, err := registryCredentials(ctx, repository)
 	if err != nil {
-		return registryReader{}, errors.New("load registry credentials")
+		return registryReader{}, registryRequestError(ctx, "load registry credentials", err)
 	}
 	secure := registryHTTPS{base: base}
 	authenticated, err := transport.NewWithContext(ctx, repository.Registry, credentials, secure, []string{repository.Scope("pull")})
@@ -60,23 +59,22 @@ func (t registryHTTPS) RoundTrip(request *http.Request) (*http.Response, error) 
 		return nil, errRegistryHTTPS
 	}
 	response, err := t.base.RoundTrip(request)
-	if err == nil {
-		response.Body = registryBody{ReadCloser: response.Body, ctx: request.Context()}
+	if err != nil {
+		return response, err
 	}
-	return response, err
-}
-
-type registryBody struct {
-	io.ReadCloser
-	ctx context.Context
-}
-
-func (b registryBody) Read(buffer []byte) (int, error) {
-	n, err := b.ReadCloser.Read(buffer)
-	if err == nil || err == io.EOF {
+	ctx, body := request.Context(), response.Body
+	read := readerFunc(func(buffer []byte) (int, error) {
+		n, err := body.Read(buffer)
+		if err != nil && err != io.EOF {
+			err = registryRequestError(ctx, "read registry response body", err)
+		}
 		return n, err
-	}
-	return n, registryRequestError(b.ctx, "read registry response body", err)
+	})
+	response.Body = struct {
+		io.Reader
+		io.Closer
+	}{Reader: read, Closer: body}
+	return response, nil
 }
 
 func (r registryReader) get(ctx context.Context, kind, identifier string) (*http.Response, error) {

@@ -162,9 +162,9 @@ func (s Lens) scanImageSnapshot(ctx context.Context, source containerScanSource,
 	if registry {
 		entries := walk.RegistryImageWithCoverage(ctx, s.counter, source.config.Reference, source.config.Platform, observeImage, coverage.recordExcluded, archive)
 		err := goScan(ctx, scanner, entries, out)
-		// The parallel iterator can stop before it forwards a caller deadline error.
-		if err == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return fmt.Errorf("%w: %w", walk.ErrRegistryImageInput, context.DeadlineExceeded)
+		// The parallel iterator can stop before it forwards a caller context error.
+		if contextErr := ctx.Err(); err == nil && contextErr != nil {
+			return fmt.Errorf("%w: %w", walk.ErrRegistryImageInput, contextErr)
 		}
 		return err
 	}

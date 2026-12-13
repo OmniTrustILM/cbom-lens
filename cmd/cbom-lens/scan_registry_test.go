@@ -189,6 +189,7 @@ func clearRegistryTestCredentials(t *testing.T) string {
 	t.Helper()
 	config := t.TempDir()
 	t.Setenv("DOCKER_CONFIG", config)
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("REGISTRY_AUTH_FILE", "")
 	require.NoError(t, os.WriteFile(filepath.Join(config, "config.json"), []byte("{}"), 0o600))
 	return config
@@ -498,7 +499,21 @@ func TestRegistryImageCredentialsAndSignedRedirect(t *testing.T) {
 	require.NotContains(t, err.Error(), registryToken)
 }
 
-func TestRegistryImageCallerDeadline(t *testing.T) {
+func TestRegistryImageCallerContext(t *testing.T) {
+	t.Run("deadline", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		testRegistryImageCallerContext(t, ctx, nil, context.DeadlineExceeded)
+	})
+	t.Run("cancellation", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		testRegistryImageCallerContext(t, ctx, cancel, context.Canceled)
+	})
+}
+
+func testRegistryImageCallerContext(t *testing.T, ctx context.Context, cancelOnManifest context.CancelFunc, want error) {
+	t.Helper()
 	clearRegistryTestCredentials(t)
 	var requested atomic.Bool
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -506,6 +521,9 @@ func TestRegistryImageCallerDeadline(t *testing.T) {
 			return
 		}
 		requested.Store(true)
+		if cancelOnManifest != nil {
+			cancelOnManifest()
+		}
 		select {
 		case <-r.Context().Done():
 		case <-time.After(5 * time.Second):
@@ -527,12 +545,10 @@ func TestRegistryImageCallerDeadline(t *testing.T) {
 	lens, err := NewLens(t.Context(), stats.New(t.Name()), config)
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
 	var output bytes.Buffer
 	err = lens.Do(ctx, &output)
 	require.True(t, requested.Load(), "the registry must receive the delayed manifest request")
-	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, want)
 	require.ErrorContains(t, err, "opening registry image")
 	require.NotContains(t, err.Error(), server.URL)
 	require.Empty(t, output.Bytes())
