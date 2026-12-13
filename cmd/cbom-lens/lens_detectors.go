@@ -138,8 +138,8 @@ func (s Lens) scanFilesystem(ctx context.Context, source filesystemScanSource, d
 func (s Lens) scanContainers(ctx context.Context, out chan<- model.Detection) error {
 	observeImage := func(identity model.ImageIdentity) { out <- model.Detection{Image: identity} }
 	for _, source := range s.containers {
-		if source.config.Type == model.ContainerTypeLocal {
-			if err := s.scanLocalImage(ctx, source, observeImage, out); err != nil {
+		if source.config.Type == model.ContainerTypeLocal || source.config.Type == model.ContainerTypeRegistry {
+			if err := s.scanImageSnapshot(ctx, source, observeImage, out); err != nil {
 				return fmt.Errorf("%s: %w", source.policy.Source, err)
 			}
 			continue
@@ -149,16 +149,26 @@ func (s Lens) scanContainers(ctx context.Context, out chan<- model.Detection) er
 	return nil
 }
 
-func (s Lens) scanLocalImage(ctx context.Context, source containerScanSource, observeImage func(model.ImageIdentity), out chan<- model.Detection) error {
+func (s Lens) scanImageSnapshot(ctx context.Context, source containerScanSource, observeImage func(model.ImageIdentity), out chan<- model.Detection) error {
 	coverage := newSourceCoverage(stats.SourceContainerImage, stats.ScopeImage, source.policy, false)
 	defer func() { s.coverage.Add(coverage.finish(ctx)) }()
-	if ctx.Err() != nil {
+	registry := source.config.Type == model.ContainerTypeRegistry
+	if ctx.Err() != nil && !registry {
 		return nil
 	}
 	scanner, report := s.sourceScanner(ctx, 2, source.policy, "", func() *sourceCoverage { return coverage })
 	defer report()
-	entries := walk.LocalImageWithCoverage(ctx, s.counter, source.config.LocalImageConfig, observeImage, coverage.recordExcluded,
-		walk.WithArchiveCoverage(coverage.recordArchive))
+	archive := walk.WithArchiveCoverage(coverage.recordArchive)
+	if registry {
+		entries := walk.RegistryImageWithCoverage(ctx, s.counter, source.config.Reference, source.config.Platform, observeImage, coverage.recordExcluded, archive)
+		err := goScan(ctx, scanner, entries, out)
+		// The parallel iterator can stop before it forwards a caller context error.
+		if contextErr := ctx.Err(); err == nil && contextErr != nil {
+			return fmt.Errorf("%w: %w", walk.ErrRegistryImageInput, contextErr)
+		}
+		return err
+	}
+	entries := walk.LocalImageWithCoverage(ctx, s.counter, source.config.LocalImageConfig, observeImage, coverage.recordExcluded, archive)
 	return goScan(ctx, scanner, entries, out)
 }
 

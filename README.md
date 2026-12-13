@@ -1,6 +1,6 @@
 # CBOM Lens
 
-CBOM Lens scans host filesystems, Docker and Podman images, TCP endpoints, and the Windows Registry for cryptographic assets. It emits a CycloneDX 1.6 or 1.7 Cryptographic Bill of Materials (CBOM) with evidence showing where assets were observed.
+CBOM Lens scans host filesystems, container images, TCP endpoints, and the Windows Registry for cryptographic assets. It reads [container images](docs/site/scanning-sources.md#container-images) from Docker and Podman engines, local layouts or archives, and OCI registries. It emits a CycloneDX 1.6 or 1.7 Cryptographic Bill of Materials (CBOM) with evidence showing where assets were observed.
 
 [Install CBOM Lens and run your first scan](docs/site/quickstart.md).
 
