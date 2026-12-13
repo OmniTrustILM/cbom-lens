@@ -90,7 +90,7 @@ func (e *networkEvidence) recordCertificates(components []cdx.Component, row mod
 	if row.STARTTLS != "" {
 		method = "starttls-certificate-probe"
 	}
-	e.record(components, cmp.Or(row.STARTTLS, "tls"), "", method, detector, role, native)
+	e.record(components, cmp.Or(row.STARTTLS, "tls"), row.Name, method, detector, role, native)
 }
 
 func (e *networkEvidence) recordTLSAlgorithms(components []cdx.Component, row model.SSLEnumCiphers, detectors []string) {

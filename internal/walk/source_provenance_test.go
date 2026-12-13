@@ -130,8 +130,8 @@ func TestStandaloneMixedCollectorProvenance(t *testing.T) {
 			require.Nil(t, document.Metadata.Component)
 			require.Equal(t, exported.Format(time.RFC3339), document.Metadata.Timestamp)
 			ref, details := certificateProvenance(t, document, fingerprint)
-			require.Len(t, details, 4)
-			fileOccurrence := details[fileURI.String()]
+			require.Len(t, details, 5)
+			fileOccurrence := details[certificateClaim{location: fileURI.String()}]
 			require.Equal(t, model.ObservationContext{
 				Origin: model.ObservationOrigin{Kind: model.OriginFile, Scope: filepath.ToSlash(root)},
 				Method: "file-parse", Detector: "pem", Role: model.EvidenceStoredArtifact,
@@ -140,7 +140,7 @@ func TestStandaloneMixedCollectorProvenance(t *testing.T) {
 			require.Empty(t, fileOccurrence.ComponentRef)
 
 			imageLocation := "container://fixture/" + firstImage + "/app/leaf.der"
-			imageOccurrence := details[imageLocation]
+			imageOccurrence := details[certificateClaim{location: imageLocation}]
 			require.Equal(t, model.ObservationContext{
 				Origin: model.ObservationOrigin{Kind: model.OriginImage, Scope: firstImage, Digest: firstDigest, LayerDiffID: firstLayer},
 				Method: "artifact-parse", Detector: "der", Role: model.EvidenceStoredArtifact,
@@ -150,14 +150,17 @@ func TestStandaloneMixedCollectorProvenance(t *testing.T) {
 
 			require.NotNil(t, document.Services)
 			require.Len(t, *document.Services, 2)
-			for _, listener := range []struct{ endpoint, scope, detector string }{
-				{front, "192.0.2.10", "nmap:ssl-cert"}, {back, "192.0.2.11", "go-tls"},
+			for _, listener := range []struct{ endpoint, scope, detector, protocol string }{
+				{front, "192.0.2.10", "nmap:ssl-cert", ""},
+				{back, "192.0.2.11", "go-tls", "TLSv1.2"},
+				{back, "192.0.2.11", "go-tls", "TLSv1.3"},
 			} {
-				detail := details[listener.endpoint]
+				detail := details[certificateClaim{location: listener.endpoint, protocol: listener.protocol}]
 				require.Equal(t, model.ObservationContext{
 					Origin: model.ObservationOrigin{Kind: model.OriginNetwork, Scope: listener.scope},
 					Target: model.ObservationTarget{Endpoint: listener.endpoint, Service: "tls"},
 					Method: "tls-certificate-probe", Detector: listener.detector, Role: model.EvidenceSuccessfulProbe,
+					Protocol:   listener.protocol,
 					ObservedAt: observedAt, ObservedUntil: completed,
 				}, detail.ObservationContext)
 				require.NotEmpty(t, detail.ServiceRef)
@@ -166,8 +169,11 @@ func TestStandaloneMixedCollectorProvenance(t *testing.T) {
 					BOMRef: detail.ServiceRef, Name: "tls", Endpoints: &[]string{listener.endpoint},
 				})
 			}
-			require.NotEqual(t, details[front].ServiceRef, details[back].ServiceRef)
-			verifyNetworkClaims(t, document, front, details[front].ServiceRef, observedAt, completed)
+			frontRef := details[certificateClaim{location: front}].ServiceRef
+			backRef := details[certificateClaim{location: back, protocol: "TLSv1.2"}].ServiceRef
+			require.Equal(t, backRef, details[certificateClaim{location: back, protocol: "TLSv1.3"}].ServiceRef)
+			require.NotEqual(t, frontRef, backRef)
+			verifyNetworkClaims(t, document, front, frontRef, observedAt, completed)
 
 			images, err := bom.NewBuilder(model.CBOM{Version: spec.String()})
 			require.NoError(t, err)
@@ -177,15 +183,17 @@ func TestStandaloneMixedCollectorProvenance(t *testing.T) {
 			imageRef, details := certificateProvenance(t, imageDocument, fingerprint)
 			require.Equal(t, ref, imageRef, "certificate identity is stable across origins")
 			require.Len(t, details, 2, "same-tag images in different repositories are distinct origins")
-			require.Equal(t, firstImage, details[imageLocation].Origin.Scope)
-			require.Equal(t, imageOccurrence.ComponentRef, details[imageLocation].ComponentRef)
-			requireProvenanceContainer(t, imageDocument, details[imageLocation].ComponentRef, firstIdentity)
+			firstOccurrence := details[certificateClaim{location: imageLocation}]
+			require.Equal(t, firstImage, firstOccurrence.Origin.Scope)
+			require.Equal(t, imageOccurrence.ComponentRef, firstOccurrence.ComponentRef)
+			requireProvenanceContainer(t, imageDocument, firstOccurrence.ComponentRef, firstIdentity)
 			secondLocation := "container://fixture/" + secondImage + "/app/leaf.der"
-			require.Equal(t, secondImage, details[secondLocation].Origin.Scope)
-			require.Equal(t, secondDigest, details[secondLocation].Origin.Digest)
-			require.Equal(t, secondLayer, details[secondLocation].Origin.LayerDiffID)
-			require.NotEqual(t, details[imageLocation].ComponentRef, details[secondLocation].ComponentRef)
-			requireProvenanceContainer(t, imageDocument, details[secondLocation].ComponentRef, secondIdentity)
+			secondOccurrence := details[certificateClaim{location: secondLocation}]
+			require.Equal(t, secondImage, secondOccurrence.Origin.Scope)
+			require.Equal(t, secondDigest, secondOccurrence.Origin.Digest)
+			require.Equal(t, secondLayer, secondOccurrence.Origin.LayerDiffID)
+			require.NotEqual(t, firstOccurrence.ComponentRef, secondOccurrence.ComponentRef)
+			requireProvenanceContainer(t, imageDocument, secondOccurrence.ComponentRef, secondIdentity)
 			requireInferredSubjectProvenance(t, spec, firstIdentity, imageA, fingerprint, imageLocation, imageOccurrence.ComponentRef)
 		})
 	}
@@ -218,7 +226,7 @@ func requireInferredSubjectProvenance(t *testing.T, spec cdx.SpecVersion, identi
 	require.NotNil(t, document.Metadata.Component)
 	require.Equal(t, ref, document.Metadata.Component.BOMRef)
 	_, occurrences := certificateProvenance(t, document, fingerprint)
-	require.Equal(t, ref, occurrences[location].ComponentRef)
+	require.Equal(t, ref, occurrences[certificateClaim{location: location}].ComponentRef)
 }
 
 type provenanceDetector struct{}
@@ -266,7 +274,11 @@ type occurrenceProvenance struct {
 	ComponentRef string `json:"componentRef"`
 }
 
-func certificateProvenance(t *testing.T, document cdx.BOM, fingerprint string) (string, map[string]occurrenceProvenance) {
+type certificateClaim struct {
+	location, protocol string
+}
+
+func certificateProvenance(t *testing.T, document cdx.BOM, fingerprint string) (string, map[certificateClaim]occurrenceProvenance) {
 	t.Helper()
 	require.NotNil(t, document.Components)
 	var certs []cdx.Component
@@ -281,12 +293,13 @@ func certificateProvenance(t *testing.T, document cdx.BOM, fingerprint string) (
 	require.Contains(t, *certs[0].Hashes, cdx.Hash{Algorithm: cdx.HashAlgoSHA256, Value: fingerprint})
 	require.NotNil(t, certs[0].Evidence)
 	require.NotNil(t, certs[0].Evidence.Occurrences)
-	result := make(map[string]occurrenceProvenance)
+	result := make(map[certificateClaim]occurrenceProvenance)
 	for _, occurrence := range *certs[0].Evidence.Occurrences {
-		require.NotContains(t, result, occurrence.Location, "duplicate occurrence for the same claim")
 		var details occurrenceProvenance
 		require.NoError(t, json.Unmarshal([]byte(occurrence.AdditionalContext), &details))
-		result[occurrence.Location] = details
+		claim := certificateClaim{location: occurrence.Location, protocol: details.Protocol}
+		require.NotContains(t, result, claim, "duplicate occurrence for the same claim")
+		result[claim] = details
 	}
 	return certs[0].BOMRef, result
 }
