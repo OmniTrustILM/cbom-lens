@@ -165,11 +165,11 @@ func (r Rule) MatchesAlgorithm(name string) bool {
 	}
 	name = strings.ToUpper(name)
 	observed := algorithmName(name)
-	if observed == r.Algorithm || r.Algorithm == "EC" && observed == "ECDSA" {
+	if matchesSelector(r.Algorithm, observed) {
 		return true
 	}
 	digest, key, signature := strings.Cut(observed, "with")
-	if signature && r.Algorithm == key && (key == rsaPSS || r.Property == CertPathDisabledAlgorithms) {
+	if signature && (key == rsaPSS || r.Property == CertPathDisabledAlgorithms) && matchesSelector(r.Algorithm, key) {
 		return true
 	}
 	if signature && r.Property == CertPathDisabledAlgorithms && r.Algorithm == digest {
@@ -177,6 +177,20 @@ func (r Rule) MatchesAlgorithm(name string) bool {
 	}
 
 	return r.matchesKeyParameter(name)
+}
+
+func matchesSelector(selector, observed string) bool {
+	if selector == observed {
+		return true
+	}
+	switch selector {
+	case "EC":
+		return observed == "ECDSA"
+	case "EDDSA":
+		return observed == "ED25519" || observed == "ED448"
+	default:
+		return false
+	}
 }
 
 func (r Rule) matchesKeyParameter(name string) bool {
@@ -188,7 +202,7 @@ func (r Rule) matchesKeyParameter(name string) bool {
 	case "ECDSA":
 		curve := algorithmName(param)
 		if strings.HasPrefix(curve, "secp") {
-			return r.Algorithm == "EC" || r.Algorithm == "ECDSA" || r.Algorithm == curve
+			return matchesSelector(r.Algorithm, family) || r.Algorithm == curve
 		}
 	case "RSA", "DSA", "DH":
 		bits, err := strconv.ParseUint(param, 10, 31)

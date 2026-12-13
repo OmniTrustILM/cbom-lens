@@ -173,6 +173,13 @@ func TestMatchAlgorithm(t *testing.T) {
 		{"SHA1", "ECDSA-SHA1", true},
 		{"SHA1", "SHA1withRSA", true},
 		{"SHA-512", "Ed25519", false},
+		{"EdDSA", "Ed25519", true},
+		{"EdDSA", "Ed448", true},
+		{"EdDSA", "X25519", false},
+		{"EdDSA", "EdUnknown", false},
+		{"Ed25519", "Ed448", false},
+		{"Ed448", "Ed25519", false},
+		{"Ed25519", "EdDSA", false},
 		{"SHA1withDSA", "DSA-SHA1", true},
 		{"DSA", "ECDSA", false},
 		{"DSA", "ECDSA-SHA1", false},
@@ -185,6 +192,10 @@ func TestMatchAlgorithm(t *testing.T) {
 		{"DiffieHellman", "DH", true},
 		{"DH", "ECDH", false},
 		{"EC", "ECDSA-P-256", true},
+		{"EC", "ECDSA-SHA256", true},
+		{"EC", "SHA384withECDSA", true},
+		{"EC", "ECDH", false},
+		{"ECDSA", "EC", false},
 		{"prime256v1", "ECDSA-P-256", true},
 		{"secp256k1", "ECDSA-P-256", false},
 		{"secp256k1", "ECDSA-secp256k1", true},
@@ -206,6 +217,10 @@ func TestTLSDoesNotUseCertPathSignatureDecomposition(t *testing.T) {
 	rule := parseRule(Rule{Property: TLSDisabledAlgorithms}, "SHA1")
 	if rule.MatchesAlgorithm("ECDSA-SHA1") {
 		t.Fatal("TLS rule matched a CertPath signature sub-element")
+	}
+	rule = parseRule(Rule{Property: TLSDisabledAlgorithms}, "EC")
+	if rule.MatchesAlgorithm("ECDSA-SHA256") {
+		t.Fatal("TLS EC rule matched a CertPath signature sub-element")
 	}
 	rule = parseRule(Rule{Property: TLSDisabledAlgorithms}, "SHA256")
 	if rule.MatchesAlgorithm("SHA256-RSAPSS") {

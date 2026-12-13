@@ -66,6 +66,20 @@ func TestInventoryBindsCertificateMaterialByInstallation(t *testing.T) {
 	require.Equal(t, "filesystem:///workspace/a/lib/site.pem", rules[0].EvidenceLocation)
 }
 
+func TestECSignatureAssociationLeavesIssuerKeySizeUnknown(t *testing.T) {
+	policy, err := Parse(strings.NewReader("jdk.certpath.disabledAlgorithms=EC keySize < 256"))
+	require.NoError(t, err)
+	require.Len(t, policy.Rules, 1)
+
+	evidence := candidate{algorithm: "ECDSA-SHA256", role: signatureRole}
+	property, ok := ruleAssociation(evidence, policyFile{Activity: "unknown"}, policy.Rules[0])
+	require.True(t, ok)
+	match := unmarshalProperty[association](t, property)
+	require.Equal(t, signatureRole, match.EvidenceRole)
+	require.Equal(t, "unresolved", match.Applicability)
+	require.Zero(t, match.ObservedKeyBits)
+}
+
 func TestInventoryKeepsFinalImageScopeAndNestedJavaHome(t *testing.T) {
 	var inventory Inventory
 	policy := inventory.EntryAnalysis("")
