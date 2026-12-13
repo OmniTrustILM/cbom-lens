@@ -36,8 +36,10 @@ func TestKeyAuthenticationAlgorithm_info(t *testing.T) {
 	algo := KeyAuthenticationAlgorithm(KauthECDSA)
 	info, ok := algo.info("secp384r1")
 	require.True(t, ok)
-	require.Equal(t, "ECDSA-secp384r1", info.name)
-	require.Equal(t, 192, *info.classicalSecurityLevel)
+	require.Equal(t, "ECDSA", info.name)
+	require.Empty(t, info.oid)
+	require.Empty(t, info.paramSetID)
+	require.Nil(t, info.classicalSecurityLevel)
 	require.Contains(t, info.cryptoFunctions, cdx.CryptoFunctionSign)
 
 	algo = KeyAuthenticationAlgorithm(KauthRSA)

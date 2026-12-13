@@ -95,23 +95,23 @@ func (c Converter) sshToCompos(_ context.Context, port model.NmapPort) []cdx.Com
 func (c Converter) tlsToCompos(ctx context.Context, address string, port model.NmapPort, evidence *networkEvidence) []cdx.Component {
 	compos := c.tlsCertificates(ctx, port.TLSCerts)
 	evidence.recordCertificates(compos, model.SSLEnumCiphers{}, "nmap:ssl-cert")
-	portRefs, portAuthSize := tlsCertificateReference(compos)
+	portRefs, portAuth := tlsCertificateReference(compos)
 	var endpoint string
 	if c.tlsCapabilities || evidence != nil && evidence.origin.NetworkID != "" {
 		endpoint = tlsProtocolEndpoint(address, port, evidence)
 	}
 	for _, cipher := range port.Ciphers {
-		refs, authSize := portRefs, portAuthSize
+		refs, auth := portRefs, portAuth
 		if cipher.DirectProbe || cipher.LegacyProbe || cipher.STARTTLS != "" {
-			refs, authSize = nil, ""
+			refs, auth = nil, tlsAuthKey{}
 		}
 		if cipher.Certificate != nil {
 			certificates := c.tlsCertificates(ctx, []model.CertHit{*cipher.Certificate})
-			refs, authSize = tlsCertificateReference(certificates)
+			refs, auth = tlsCertificateReference(certificates)
 			compos = append(compos, certificates...)
 			evidence.recordCertificates(certificates, cipher, cipher.Certificate.Source)
 		}
-		compos = append(compos, c.tlsCipherToCompos(ctx, cipher, refs, authSize, endpoint, evidence)...)
+		compos = append(compos, c.tlsCipherToCompos(ctx, cipher, refs, auth, endpoint, evidence)...)
 	}
 	return compos
 }
@@ -143,18 +143,46 @@ func (c Converter) tlsCertificates(ctx context.Context, hits []model.CertHit) []
 	return compos
 }
 
-func tlsCertificateReference(compos []cdx.Component) (*[]cdx.BOMReference, string) {
+type tlsAuthKey struct {
+	size  string
+	ecdsa *cdx.Component
+}
+
+func tlsCertificateReference(compos []cdx.Component) (*[]cdx.BOMReference, tlsAuthKey) {
 	for _, compo := range compos {
 		if compo.CryptoProperties == nil || compo.CryptoProperties.AssetType != cdx.CryptoAssetTypeCertificate {
 			continue
 		}
-		var authSize string
+		var key tlsAuthKey
 		if cert := compo.CryptoProperties.CertificateProperties; cert != nil {
-			authSize = publicKeySizeFromPkeyRef(string(cert.SubjectPublicKeyRef))
+			keyRef := string(cert.SubjectPublicKeyRef)
+			key.size = publicKeySizeFromPkeyRef(keyRef)
+			key.ecdsa = tlsECDSAKeyAlgorithm(compos, keyRef)
 		}
-		return &[]cdx.BOMReference{cdx.BOMReference(compo.BOMRef)}, authSize
+		return &[]cdx.BOMReference{cdx.BOMReference(compo.BOMRef)}, key
 	}
-	return nil, ""
+	return nil, tlsAuthKey{}
+}
+
+// The TLS suite names an authentication family. Its certificate's subject key
+// can identify a curve, independently of the algorithm that signed the certificate.
+func tlsECDSAKeyAlgorithm(components []cdx.Component, keyRef string) *cdx.Component {
+	key := slices.IndexFunc(components, func(component cdx.Component) bool {
+		return component.BOMRef == keyRef && component.CryptoProperties != nil &&
+			component.CryptoProperties.RelatedCryptoMaterialProperties != nil
+	})
+	if key < 0 {
+		return nil
+	}
+	ref := string(components[key].CryptoProperties.RelatedCryptoMaterialProperties.AlgorithmRef)
+	if !strings.HasPrefix(ref, algorithmRefPrefix+"ecdsa-") {
+		return nil
+	}
+	index := slices.IndexFunc(components, func(component cdx.Component) bool { return component.BOMRef == ref })
+	if index < 0 {
+		return nil
+	}
+	return &components[index]
 }
 
 func publicKeySizeFromPkeyRef(ref string) string {
@@ -202,7 +230,7 @@ func ParseTLSInfo(input string) TLSInfo {
 	return TLSInfo{Name: "n/a", Version: "n/a", OID: "n/a"}
 }
 
-func (cv Converter) parseTLSCiphers(ctx context.Context, row model.SSLEnumCiphers, authKeyLen string) []cipherSuite {
+func (cv Converter) parseTLSCiphers(ctx context.Context, row model.SSLEnumCiphers, key tlsAuthKey) []cipherSuite {
 	useWireEvidence := row.LegacyProbe || row.STARTTLS != "" || row.DirectProbe
 	ret := make([]cipherSuite, 0, len(row.Ciphers))
 	for _, c := range row.Ciphers {
@@ -228,19 +256,19 @@ func (cv Converter) parseTLSCiphers(ctx context.Context, row model.SSLEnumCipher
 		if useWireEvidence && len(c.Identifiers) != 0 {
 			s.identifiers = c.Identifiers
 		}
-		cv.addTLSCipherAlgorithms(&s, c, suite, authKeyLen, row)
+		cv.addTLSCipherAlgorithms(&s, c, suite, key, row)
 		ret = append(ret, s)
 	}
 	return ret
 }
 
-func (cv Converter) tlsCipherAlgorithms(suite CipherSuite, authKeyLen string, observedOnly bool, row model.SSLEnumCiphers) []cdx.Component {
+func (cv Converter) tlsCipherAlgorithms(suite CipherSuite, key tlsAuthKey, observedOnly bool, row model.SSLEnumCiphers) []cdx.Component {
 	// Only the suite that negotiated the leaf can reuse its key parameters.
 	if row.DirectProbe && (row.CertificateCipherSuite == 0 || uint16(suite.Code) != row.CertificateCipherSuite) {
-		authKeyLen = ""
+		key = tlsAuthKey{}
 	}
 	compos := make([]cdx.Component, 0, 4)
-	info, ok := tlsExchangeInfo(suite, authKeyLen, observedOnly, row.DirectProbe)
+	info, ok := tlsExchangeInfo(suite, key.size, observedOnly, row.DirectProbe)
 	if ok {
 		compo := info.componentWOBomRef(cv.ilm)
 		setAlgorithmPrimitive(&compo, cdx.CryptoPrimitiveKeyAgree)
@@ -249,14 +277,15 @@ func (cv Converter) tlsCipherAlgorithms(suite CipherSuite, authKeyLen string, ob
 	}
 
 	auth := suite.KeyExchange.Auth
-	info, ok = auth.info(authKeyLen)
-	if ok && !observedOnly && (!row.DirectProbe || authKeyLen != "" && tlsAuthMatchesLeaf(auth, row.Certificate)) {
-		compo := info.componentWOBomRef(cv.ilm)
-		if auth != "" {
+	if !observedOnly && (!row.DirectProbe || key.size != "" && tlsAuthMatchesLeaf(auth, row.Certificate)) {
+		if auth == KauthECDSA && key.ecdsa != nil {
+			compos = append(compos, *key.ecdsa)
+		} else if info, ok := auth.info(key.size); ok {
+			compo := info.componentWOBomRef(cv.ilm)
 			setAlgorithmPrimitive(&compo, cdx.CryptoPrimitiveSignature)
+			cv.BOMRefHash(&compo, info.algorithmName)
+			compos = append(compos, compo)
 		}
-		cv.BOMRefHash(&compo, info.algorithmName)
-		compos = append(compos, compo)
 	}
 
 	info, ok = suite.Cipher.info(suite.KeyLen, suite.Mode)
@@ -268,9 +297,7 @@ func (cv Converter) tlsCipherAlgorithms(suite CipherSuite, authKeyLen string, ob
 	}
 
 	if suite.Hash != "" {
-		compo := cv.hashAlgorithmCompo(string(suite.Hash))
-		cv.BOMRefHash(&compo, algorithmRefPrefix+string(suite.Hash))
-		compos = append(compos, compo)
+		compos = append(compos, cv.hashAlgorithmCompo(string(suite.Hash)))
 	}
 	return compos
 }
@@ -361,13 +388,13 @@ func (c cipherSuite) cdx() cdx.CipherSuite {
 	}
 }
 
-func (c Converter) tlsCipherToCompos(ctx context.Context, cipher model.SSLEnumCiphers, cryptoRefArray *[]cdx.BOMReference, authKeyLen, endpoint string, evidence *networkEvidence) []cdx.Component {
+func (c Converter) tlsCipherToCompos(ctx context.Context, cipher model.SSLEnumCiphers, cryptoRefArray *[]cdx.BOMReference, key tlsAuthKey, endpoint string, evidence *networkEvidence) []cdx.Component {
 	info := ParseTLSInfo(cipher.Name)
 
 	var compos []cdx.Component
 	var suites []cdx.CipherSuite
 
-	for _, cs := range c.parseTLSCiphers(ctx, cipher, authKeyLen) {
+	for _, cs := range c.parseTLSCiphers(ctx, cipher, key) {
 		compos = append(compos, cs.compos...)
 		suites = append(suites, cs.cdx())
 		cs.recordAlgorithms(evidence, cipher)

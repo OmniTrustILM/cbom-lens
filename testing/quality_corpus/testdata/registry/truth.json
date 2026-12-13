@@ -1,0 +1,160 @@
+{
+  "version": 1,
+  "profiles": {
+    "native-registry": [
+      "registry"
+    ]
+  },
+  "fixtures": [
+    {
+      "path": "certificate.p7b",
+      "sha256": "3cf9859eec6442ef53ee9266ab43e3e6dca4010839a237e4fbc6b543691ece16",
+      "provenance": "OpenSSL 4.1.1 crl2pkcs7 packaged the synthetic Phase 2 expanded-filesystem/same-name.der public certificate (serial 4102, generated with OpenSSL 3.6.2) as a DER PKCS#7 certificate bag. Only public certificate bytes.",
+      "license": "Apache-2.0"
+    }
+  ],
+  "assets": [
+    {
+      "id": "shared-certificate",
+      "kind": "certificate",
+      "sha256": "692b5634a2da898028ae0062bfe4c31c0d20b1171e73a15c40820e4afd16dd81",
+      "sources": [
+        "registry"
+      ]
+    },
+    {
+      "id": "ecdsa-sha256",
+      "kind": "algorithm",
+      "oid": "1.2.840.10045.4.3.2",
+      "sources": [
+        "registry"
+      ]
+    },
+    {
+      "id": "sha256",
+      "kind": "algorithm",
+      "oid": "2.16.840.1.101.3.4.2.1",
+      "sources": [
+        "registry"
+      ]
+    },
+    {
+      "id": "p256",
+      "kind": "algorithm",
+      "oid": "1.2.840.10045.3.1.7",
+      "sources": [
+        "registry"
+      ]
+    },
+    {
+      "id": "shared-public-key",
+      "kind": "related-crypto-material",
+      "materialType": "public-key",
+      "sha256": "45ad4a64903e6594cba2ffdf8f6dde4c413e27d2d837f394579f6c160fd0111d",
+      "sources": [
+        "registry"
+      ]
+    }
+  ],
+  "occurrences": [
+    {
+      "asset": "shared-certificate",
+      "source": "registry",
+      "location": "registry://HKCU:64/Software/CBOMLensCorpus-reference/CorpusCertificate.p7b",
+      "method": "pkcs7-parse",
+      "target": "CorpusCertificate.p7b"
+    },
+    {
+      "asset": "ecdsa-sha256",
+      "source": "registry",
+      "location": "registry://HKCU:64/Software/CBOMLensCorpus-reference/CorpusCertificate.p7b",
+      "method": "pkcs7-parse",
+      "target": "CorpusCertificate.p7b"
+    },
+    {
+      "asset": "sha256",
+      "source": "registry",
+      "location": "registry://HKCU:64/Software/CBOMLensCorpus-reference/CorpusCertificate.p7b",
+      "method": "pkcs7-parse",
+      "target": "CorpusCertificate.p7b"
+    },
+    {
+      "asset": "p256",
+      "source": "registry",
+      "location": "registry://HKCU:64/Software/CBOMLensCorpus-reference/CorpusCertificate.p7b",
+      "method": "pkcs7-parse",
+      "target": "CorpusCertificate.p7b"
+    },
+    {
+      "asset": "shared-public-key",
+      "source": "registry",
+      "location": "registry://HKCU:64/Software/CBOMLensCorpus-reference/CorpusCertificate.p7b",
+      "method": "pkcs7-parse",
+      "target": "CorpusCertificate.p7b"
+    }
+  ],
+  "relationships": [
+    {
+      "type": "signature-algorithm",
+      "from": "shared-certificate",
+      "to": "ecdsa-sha256",
+      "source": "registry"
+    },
+    {
+      "type": "subject-public-key",
+      "from": "shared-certificate",
+      "to": "shared-public-key",
+      "source": "registry"
+    },
+    {
+      "type": "material-algorithm",
+      "from": "shared-public-key",
+      "to": "p256",
+      "source": "registry"
+    },
+    {
+      "type": "depends-on",
+      "from": "ecdsa-sha256",
+      "to": "sha256",
+      "source": "registry"
+    },
+    {
+      "type": "depends-on",
+      "from": "ecdsa-sha256",
+      "to": "p256",
+      "source": "registry"
+    }
+  ],
+  "prohibited": [
+    {
+      "type": "unsupported-platform",
+      "asset": "ecdsa-sha256",
+      "fields": [
+        "implementationPlatform",
+        "executionEnvironment"
+      ],
+      "source": "registry",
+      "reason": "The fixture bytes establish the algorithm identity and give no evidence of where or how it was implemented."
+    },
+    {
+      "type": "unsupported-platform",
+      "asset": "sha256",
+      "fields": [
+        "implementationPlatform",
+        "executionEnvironment"
+      ],
+      "source": "registry",
+      "reason": "The fixture bytes establish the algorithm identity and give no evidence of where or how it was implemented."
+    },
+    {
+      "type": "unsupported-platform",
+      "asset": "p256",
+      "fields": [
+        "implementationPlatform",
+        "executionEnvironment"
+      ],
+      "source": "registry",
+      "reason": "The fixture bytes establish the algorithm identity and give no evidence of where or how it was implemented."
+    }
+  ]
+}

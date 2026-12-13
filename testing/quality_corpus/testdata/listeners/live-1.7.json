@@ -1,0 +1,377 @@
+{
+  "version": 1,
+  "specVersion": "1.7",
+  "profiles": {
+    "ports": [
+      "ports"
+    ]
+  },
+  "fixtures": [
+    {
+      "path": "scenario.json",
+      "sha256": "@scenario-sha256@",
+      "provenance": "Frozen direct TLS 1.2 listener specification.",
+      "license": "Apache-2.0"
+    },
+    {
+      "path": "shared.der",
+      "sha256": "@certificate-sha256@",
+      "provenance": "Go crypto/x509 synthetic server certificate shared by both listeners. The retained DER is public.",
+      "license": "Apache-2.0"
+    }
+  ],
+  "assets": [
+    {
+      "id": "shared-certificate",
+      "kind": "certificate",
+      "sha256": "@certificate-sha256@",
+      "sources": [
+        "ports"
+      ]
+    },
+    {
+      "id": "shared-public-key",
+      "kind": "related-crypto-material",
+      "materialType": "public-key",
+      "sha256": "@spki-sha256@",
+      "sources": [
+        "ports"
+      ]
+    },
+    {
+      "id": "ecdsa-sha256",
+      "kind": "algorithm",
+      "oid": "1.2.840.10045.4.3.2",
+      "sources": [
+        "ports"
+      ]
+    },
+    {
+      "id": "p256",
+      "kind": "algorithm",
+      "oid": "1.2.840.10045.3.1.7",
+      "sources": [
+        "ports"
+      ]
+    },
+    {
+      "id": "ecdh",
+      "kind": "algorithm",
+      "oid": "1.3.132.1.12",
+      "sources": [
+        "ports"
+      ]
+    },
+    {
+      "id": "sha256",
+      "kind": "algorithm",
+      "oid": "2.16.840.1.101.3.4.2.1",
+      "sources": [
+        "ports"
+      ]
+    },
+    {
+      "id": "sha384",
+      "kind": "algorithm",
+      "oid": "2.16.840.1.101.3.4.2.2",
+      "sources": [
+        "ports"
+      ]
+    },
+    {
+      "id": "aes128gcm",
+      "kind": "algorithm",
+      "oid": "2.16.840.1.101.3.4.1.6",
+      "sources": [
+        "ports"
+      ]
+    },
+    {
+      "id": "aes256gcm",
+      "kind": "algorithm",
+      "oid": "2.16.840.1.101.3.4.1.46",
+      "sources": [
+        "ports"
+      ]
+    },
+    {
+      "id": "tls-a",
+      "kind": "protocol",
+      "protocol": "tls",
+      "version": "1.2",
+      "target": "@listener-a@",
+      "sources": [
+        "ports"
+      ]
+    },
+    {
+      "id": "tls-b",
+      "kind": "protocol",
+      "protocol": "tls",
+      "version": "1.2",
+      "target": "@listener-b@",
+      "sources": [
+        "ports"
+      ]
+    }
+  ],
+  "occurrences": [
+    {
+      "asset": "tls-a",
+      "source": "ports",
+      "location": "@listener-a@",
+      "method": "tls-endpoint-inventory",
+      "target": "@listener-a@"
+    },
+    {
+      "asset": "shared-certificate",
+      "source": "ports",
+      "location": "@listener-a@",
+      "method": "tls-client-probe",
+      "target": "@listener-a@"
+    },
+    {
+      "asset": "shared-public-key",
+      "source": "ports",
+      "location": "@listener-a@",
+      "method": "tls-endpoint-inventory",
+      "target": "@listener-a@"
+    },
+    {
+      "asset": "ecdsa-sha256",
+      "source": "ports",
+      "location": "@listener-a@",
+      "method": "tls-endpoint-inventory",
+      "target": "@listener-a@"
+    },
+    {
+      "asset": "p256",
+      "source": "ports",
+      "location": "@listener-a@",
+      "method": "tls-endpoint-inventory",
+      "target": "@listener-a@"
+    },
+    {
+      "asset": "ecdh",
+      "source": "ports",
+      "location": "@listener-a@",
+      "method": "tls-endpoint-inventory",
+      "target": "@listener-a@"
+    },
+    {
+      "asset": "aes128gcm",
+      "source": "ports",
+      "location": "@listener-a@",
+      "method": "tls-endpoint-inventory",
+      "target": "@listener-a@"
+    },
+    {
+      "asset": "sha256",
+      "source": "ports",
+      "location": "@listener-a@",
+      "method": "certificate-signature",
+      "target": "@listener-a@"
+    },
+    {
+      "asset": "tls-b",
+      "source": "ports",
+      "location": "@listener-b@",
+      "method": "tls-endpoint-inventory",
+      "target": "@listener-b@"
+    },
+    {
+      "asset": "shared-certificate",
+      "source": "ports",
+      "location": "@listener-b@",
+      "method": "tls-client-probe",
+      "target": "@listener-b@"
+    },
+    {
+      "asset": "shared-public-key",
+      "source": "ports",
+      "location": "@listener-b@",
+      "method": "tls-endpoint-inventory",
+      "target": "@listener-b@"
+    },
+    {
+      "asset": "ecdsa-sha256",
+      "source": "ports",
+      "location": "@listener-b@",
+      "method": "tls-endpoint-inventory",
+      "target": "@listener-b@"
+    },
+    {
+      "asset": "p256",
+      "source": "ports",
+      "location": "@listener-b@",
+      "method": "tls-endpoint-inventory",
+      "target": "@listener-b@"
+    },
+    {
+      "asset": "ecdh",
+      "source": "ports",
+      "location": "@listener-b@",
+      "method": "tls-endpoint-inventory",
+      "target": "@listener-b@"
+    },
+    {
+      "asset": "aes256gcm",
+      "source": "ports",
+      "location": "@listener-b@",
+      "method": "tls-endpoint-inventory",
+      "target": "@listener-b@"
+    },
+    {
+      "asset": "sha384",
+      "source": "ports",
+      "location": "@listener-b@",
+      "method": "tls-endpoint-inventory",
+      "target": "@listener-b@"
+    },
+    {
+      "asset": "sha256",
+      "source": "ports",
+      "location": "@listener-b@",
+      "method": "certificate-signature",
+      "target": "@listener-b@"
+    }
+  ],
+  "relationships": [
+    {
+      "type": "signature-algorithm",
+      "from": "shared-certificate",
+      "source": "ports",
+      "to": "ecdsa-sha256"
+    },
+    {
+      "type": "subject-public-key",
+      "from": "shared-certificate",
+      "source": "ports",
+      "to": "shared-public-key"
+    },
+    {
+      "type": "material-algorithm",
+      "from": "shared-public-key",
+      "source": "ports",
+      "to": "p256"
+    },
+    {
+      "type": "protocol-certificate",
+      "from": "tls-a",
+      "source": "ports",
+      "to": "shared-certificate",
+      "target": "@listener-a@"
+    },
+    {
+      "type": "protocol-certificate",
+      "from": "tls-b",
+      "source": "ports",
+      "to": "shared-certificate",
+      "target": "@listener-b@"
+    },
+    {
+      "type": "cipher-suite",
+      "from": "tls-a",
+      "source": "ports",
+      "target": "@listener-a@",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+    },
+    {
+      "type": "suite-algorithm",
+      "from": "tls-a",
+      "source": "ports",
+      "to": "ecdh",
+      "target": "@listener-a@",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+    },
+    {
+      "type": "suite-algorithm",
+      "from": "tls-a",
+      "source": "ports",
+      "to": "p256",
+      "target": "@listener-a@",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+    },
+    {
+      "type": "suite-algorithm",
+      "from": "tls-a",
+      "source": "ports",
+      "to": "aes128gcm",
+      "target": "@listener-a@",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+    },
+    {
+      "type": "suite-algorithm",
+      "from": "tls-a",
+      "source": "ports",
+      "to": "sha256",
+      "target": "@listener-a@",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+    },
+    {
+      "type": "cipher-suite",
+      "from": "tls-b",
+      "source": "ports",
+      "target": "@listener-b@",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+    },
+    {
+      "type": "suite-algorithm",
+      "from": "tls-b",
+      "source": "ports",
+      "to": "ecdh",
+      "target": "@listener-b@",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+    },
+    {
+      "type": "suite-algorithm",
+      "from": "tls-b",
+      "source": "ports",
+      "to": "p256",
+      "target": "@listener-b@",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+    },
+    {
+      "type": "suite-algorithm",
+      "from": "tls-b",
+      "source": "ports",
+      "to": "aes256gcm",
+      "target": "@listener-b@",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+    },
+    {
+      "type": "suite-algorithm",
+      "from": "tls-b",
+      "source": "ports",
+      "to": "sha384",
+      "target": "@listener-b@",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+    }
+  ],
+  "prohibited": [
+    {
+      "type": "cipher-suite",
+      "from": "tls-a",
+      "source": "ports",
+      "target": "@listener-a@",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+      "reason": "The independent TLS 1.2 handshake with the other listener's suite was rejected."
+    },
+    {
+      "type": "cipher-suite",
+      "from": "tls-b",
+      "source": "ports",
+      "target": "@listener-b@",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+      "reason": "The independent TLS 1.2 handshake with the other listener's suite was rejected."
+    }
+  ],
+  "skips": [
+    {
+      "source": "ports",
+      "status": "unsupported",
+      "case": "scanner-connection-negotiation",
+      "reason": "The document reports endpoint capabilities. Independent client handshakes, method, side and time are retained in the runner evidence."
+    }
+  ]
+}

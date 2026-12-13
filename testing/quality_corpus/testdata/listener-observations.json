@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "description": "Synthetic listener reports. The certificate is presented in a handshake observation. The suite list comes from configuration enumeration.",
+  "observations": [
+    {
+      "target": "tcp://frontend.fixture.test:443",
+      "side": "client-facing",
+      "protocol": "tls",
+      "version": "1.3",
+      "observedAt": "2026-12-13T08:30:00Z",
+      "presentedCertificate": "filesystem/shared.pem",
+      "configuredCipherSuites": [
+        "TLS_AES_128_GCM_SHA256"
+      ]
+    },
+    {
+      "target": "tcp://backend.fixture.test:8443",
+      "side": "backend",
+      "protocol": "tls",
+      "version": "1.3",
+      "observedAt": "2026-12-13T08:30:00Z",
+      "presentedCertificate": "filesystem/shared.pem",
+      "configuredCipherSuites": [
+        "TLS_AES_256_GCM_SHA384"
+      ]
+    }
+  ]
+}

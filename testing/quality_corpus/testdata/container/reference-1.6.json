@@ -1,0 +1,125 @@
+{
+  "$schema": "https://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "name": "expanded-shared.fixture.test",
+      "bom-ref": "shared-certificate",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "container://corpus-image/phase6-v1/certificate.p7b"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "CN=expanded-shared.fixture.test",
+          "issuerName": "CN=expanded-shared.fixture.test",
+          "certificateFormat": "X.509",
+          "signatureAlgorithmRef": "ecdsa-sha256",
+          "subjectPublicKeyRef": "shared-public-key"
+        }
+      },
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f8b165f183a0b365e7abc3429beb8bee057522464b1282869df9499ccec9597c"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "ECDSA with SHA-256",
+      "bom-ref": "ecdsa-sha256",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "container://corpus-image/phase6-v1/certificate.p7b"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        },
+        "oid": "1.2.840.10045.4.3.2"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "SHA-256",
+      "bom-ref": "sha256",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "container://corpus-image/phase6-v1/certificate.p7b"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        },
+        "oid": "2.16.840.1.101.3.4.2.1"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "ECDSA P-256",
+      "bom-ref": "p256",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "container://corpus-image/phase6-v1/certificate.p7b"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "parameterSetIdentifier": "P-256"
+        },
+        "oid": "1.2.840.10045.3.1.7"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "ECDSA P-256 public key",
+      "bom-ref": "shared-public-key",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "container://corpus-image/phase6-v1/certificate.p7b"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "public-key",
+          "value": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE76+KZ6xOln3PvWDV4epsla49ODQvm49Ec5HQioy8U29r6JjL0fCbGuZ0P2wGfFH8CU+jsAYA5FQDqrBTaGZIqw==",
+          "size": 256,
+          "algorithmRef": "p256"
+        },
+        "oid": "1.2.840.10045.3.1.7"
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "ecdsa-sha256",
+      "dependsOn": [
+        "sha256",
+        "p256"
+      ]
+    }
+  ]
+}

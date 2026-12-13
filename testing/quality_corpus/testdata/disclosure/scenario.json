@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "provenance": "Generated per run using Go crypto/rand and crypto/x509. The credential has no account and is embedded in inert text for example.invalid. The key is ephemeral and is never used.",
+  "license": "Apache-2.0",
+  "fixtures": [
+    {"id": "synthetic-credential", "file": "credential.txt", "rule": "curl-auth-user", "material": "credential", "line": 2},
+    {"id": "synthetic-private-key", "file": "key.pem", "rule": "private-key", "material": "private-key", "line": 2}
+  ]
+}

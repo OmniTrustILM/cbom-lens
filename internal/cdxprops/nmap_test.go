@@ -168,7 +168,7 @@ func TestDirectProbeAuthUsesMatchingLeafKeyFamily(t *testing.T) {
 		authSize       string
 	}{
 		{name: "RSA leaf negotiated RSA", leafSignature: x509.SHA256WithRSA, leafCipherCode: TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, matchingSuite: rsaSuite, authSize: "2048"},
-		{name: "ECDSA leaf negotiated ECDSA", leafSignature: x509.ECDSAWithSHA256, leafCipherCode: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, matchingSuite: ecdsaSuite, authSize: "p-256"},
+		{name: "ECDSA leaf negotiated ECDSA", leafSignature: x509.ECDSAWithSHA256, leafCipherCode: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, matchingSuite: ecdsaSuite, authSize: "P-256"},
 		{name: "RSA leaf mismatches negotiated ECDSA", leafSignature: x509.SHA256WithRSA, leafCipherCode: TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
 		{name: "ECDSA leaf mismatches negotiated RSA", leafSignature: x509.ECDSAWithSHA256, leafCipherCode: TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256},
 	} {
@@ -241,7 +241,7 @@ func TestDirectProbeDHEUsesObservedSize(t *testing.T) {
 			compos := cv.tlsCipherToCompos(t.Context(), model.SSLEnumCiphers{
 				Name: "TLSv1.2", DirectProbe: tc.direct,
 				Ciphers: []model.SSLCipher{{Name: "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256", KexInfo: tc.kex}},
-			}, nil, "", "", nil)
+			}, nil, tlsAuthKey{}, "", nil)
 			require.NotNil(t, compos[0].CryptoProperties.ProtocolProperties.CipherSuites)
 			var names []string
 			for _, algorithm := range compos[1:] {
@@ -340,7 +340,7 @@ func TestDirectProbeRetainsKnownCamelliaSuite(t *testing.T) {
 	compos := cv.tlsCipherToCompos(t.Context(), model.SSLEnumCiphers{
 		Name: "TLSv1.2", DirectProbe: true,
 		Ciphers: []model.SSLCipher{{Name: "TLS_DHE_RSA_WITH_CAMELLIA_128_GCM_SHA256"}},
-	}, nil, "", "", nil)
+	}, nil, tlsAuthKey{}, "", nil)
 	protocol := compos[0].CryptoProperties.ProtocolProperties
 	require.NotNil(t, protocol.CipherSuites)
 	require.Equal(t, []cdx.CipherSuite{{Name: "TLS_DHE_RSA_WITH_CAMELLIA_128_GCM_SHA256", Identifiers: &[]string{"0xC0", "0x7C"}}}, *protocol.CipherSuites)
@@ -363,7 +363,7 @@ func TestLegacyWireCipherIdentifiers(t *testing.T) {
 		t.Run(row.wantName, func(t *testing.T) {
 			compos := cv.tlsCipherToCompos(t.Context(), model.SSLEnumCiphers{
 				Name: row.name, LegacyProbe: true, Ciphers: []model.SSLCipher{SSLWireCipher(row.code)},
-			}, nil, "", "", nil)
+			}, nil, tlsAuthKey{}, "", nil)
 			protocol := compos[0].CryptoProperties.ProtocolProperties
 			require.NotNil(t, protocol.CipherSuites)
 			require.Len(t, *protocol.CipherSuites, 1)
@@ -499,7 +499,7 @@ func TestParseTLSCiphers(t *testing.T) {
 		{Name: "TLS_AES_128_GCM_SHA256"},
 		{Name: "TLS_RSA_WITH_AES_128_CBC_SHA"},
 	}
-	suites := cv.parseTLSCiphers(t.Context(), model.SSLEnumCiphers{Ciphers: ciphers}, "")
+	suites := cv.parseTLSCiphers(t.Context(), model.SSLEnumCiphers{Ciphers: ciphers}, tlsAuthKey{})
 	require.Len(t, suites, 2)
 	require.Equal(t, "TLS_AES_128_GCM_SHA256", suites[0].name)
 	require.Equal(t, "TLS_RSA_WITH_AES_128_CBC_SHA", suites[1].name)
@@ -534,7 +534,7 @@ func TestTlsCipherToCompos(t *testing.T) {
 			{Name: "TLS_AES_256_GCM_SHA384"},
 		},
 	}
-	compos := cv.tlsCipherToCompos(t.Context(), cipherEnum, nil, "", "", nil)
+	compos := cv.tlsCipherToCompos(t.Context(), cipherEnum, nil, tlsAuthKey{}, "", nil)
 	require.NotEmpty(t, compos)
 	require.Equal(t, "TLSv1.3", compos[0].Name)
 	require.Equal(t, cdx.ComponentTypeCryptographicAsset, compos[0].Type)

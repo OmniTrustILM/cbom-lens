@@ -1,0 +1,110 @@
+{
+  "$schema": "https://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "certificate-a",
+      "name": "expanded-shared.fixture.test",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "tcp://127.0.0.1:18443"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "certificateFormat": "X.509"
+        }
+      },
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f8b165f183a0b365e7abc3429beb8bee057522464b1282869df9499ccec9597c"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "certificate-b",
+      "name": "expanded-shared.fixture.test",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "tcp://127.0.0.1:19443"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "certificateFormat": "X.509"
+        }
+      },
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "692b5634a2da898028ae0062bfe4c31c0d20b1171e73a15c40820e4afd16dd81"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "tls-a",
+      "name": "TLS 1.2",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "tcp://127.0.0.1:18443"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.2",
+          "cipherSuites": [
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+            }
+          ],
+          "cryptoRefArray": [
+            "certificate-b"
+          ]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "tls-b",
+      "name": "TLS 1.2",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "tcp://127.0.0.1:19443"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.2",
+          "cipherSuites": [
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+            }
+          ],
+          "cryptoRefArray": [
+            "certificate-a"
+          ]
+        }
+      }
+    }
+  ]
+}

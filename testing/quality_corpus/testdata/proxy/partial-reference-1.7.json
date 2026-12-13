@@ -1,0 +1,62 @@
+{
+  "$schema": "https://cyclonedx.org/schema/bom-1.7.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "version": 1,
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "shared-certificate",
+      "name": "expanded-shared.fixture.test",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "tcp://192.0.2.10:24443"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "certificateFormat": "X.509"
+        }
+      },
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f8b165f183a0b365e7abc3429beb8bee057522464b1282869df9499ccec9597c"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "tls-client-facing",
+      "name": "TLS 1.2",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "tcp://192.0.2.10:24443"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.2",
+          "cipherSuites": [
+            {
+              "name": "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+            }
+          ],
+          "relatedCryptographicAssets": [
+            {
+              "type": "certificate",
+              "ref": "shared-certificate"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

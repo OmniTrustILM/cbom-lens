@@ -11,6 +11,84 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestTLSUsesCanonicalCertificateAndSuiteAlgorithms(t *testing.T) {
+	const (
+		suite        = "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+		p256OID      = "1.2.840.10045.3.1.7"
+		signatureOID = "1.2.840.10045.4.3.2"
+		sha256OID    = "2.16.840.1.101.3.4.2.1"
+		nmapTarget   = "tcp://127.0.0.1:8443"
+		directTarget = "tcp://127.0.0.1:9443"
+	)
+	cert := certFromPEMFixture(t, "testdata/fixtures/ec-p256-cert.pem")
+	nmapLeaf := model.CertHit{Cert: cert, Source: "NMAP", Location: nmapTarget}
+	directLeaf := model.CertHit{Cert: cert, Source: "TLS", Location: directTarget}
+	scan := model.Nmap{Address: "127.0.0.1", Ports: []model.NmapPort{
+		{
+			PortNumber: 8443, Protocol: "tcp", Service: model.NmapService{Name: "https"},
+			TLSCerts: []model.CertHit{nmapLeaf},
+			Ciphers:  []model.SSLEnumCiphers{{Name: "TLSv1.2", Ciphers: []model.SSLCipher{{Name: suite}}}},
+		},
+		{
+			PortNumber: 9443, Protocol: "tcp", Service: model.NmapService{Name: "https"},
+			Ciphers: []model.SSLEnumCiphers{{
+				Name: "TLSv1.2", DirectProbe: true, Certificate: &directLeaf, CertificateCipherSuite: 0xc02b,
+				Ciphers: []model.SSLCipher{{Name: suite, Detectors: []string{model.GoTLSCipherDetector}}},
+			}},
+		},
+	}}
+	for _, version := range []string{"1.6", "1.7"} {
+		t.Run(version, func(t *testing.T) {
+			protocols, raw := nmapTLSBOM(t, version, scan)
+			var doc cdx.BOM
+			require.NoError(t, json.Unmarshal([]byte(raw), &doc))
+			assets := make(map[string]cdx.Component)
+			var certificate *cdx.CertificateProperties
+			for _, component := range *doc.Components {
+				crypto := component.CryptoProperties
+				if crypto == nil {
+					continue
+				}
+				if crypto.AssetType == cdx.CryptoAssetTypeCertificate {
+					certificate = crypto.CertificateProperties
+				}
+				if crypto.AssetType == cdx.CryptoAssetTypeAlgorithm &&
+					(crypto.OID == p256OID || crypto.OID == signatureOID || crypto.OID == sha256OID) {
+					require.NotContains(t, assets, crypto.OID)
+					assets[crypto.OID] = component
+				}
+			}
+			require.Len(t, assets, 3)
+			require.NotNil(t, certificate)
+			signatureRef := cdx.BOMReference(assets[signatureOID].BOMRef)
+			if version == "1.6" {
+				require.Equal(t, signatureRef, certificate.SignatureAlgorithmRef)
+			} else {
+				require.Contains(t, *certificate.RelatedCryptographicAssets, cdx.RelatedCryptographicAsset{Type: "algorithm", Ref: string(signatureRef)})
+			}
+			for _, protocol := range protocols {
+				require.Len(t, *protocol.CipherSuites, 1)
+				refs := *(*protocol.CipherSuites)[0].Algorithms
+				require.Contains(t, refs, cdx.BOMReference(assets[p256OID].BOMRef))
+				require.Contains(t, refs, cdx.BOMReference(assets[sha256OID].BOMRef))
+				require.NotContains(t, refs, signatureRef)
+			}
+			for _, oid := range []string{p256OID, sha256OID} {
+				var evidence []string
+				for _, occurrence := range *assets[oid].Evidence.Occurrences {
+					var context observationContext
+					require.NoError(t, json.Unmarshal([]byte(occurrence.AdditionalContext), &context))
+					evidence = append(evidence, occurrence.Location+" "+context.Method)
+				}
+				require.ElementsMatch(t, []string{
+					nmapTarget + " tls-enumeration", nmapTarget + " tls-certificate-probe",
+					directTarget + " tls-capability-probe", directTarget + " tls-certificate-probe",
+				}, evidence)
+			}
+		})
+	}
+}
+
 func TestNmapTLSCapabilitiesByEndpoint(t *testing.T) {
 	scan := model.Nmap{
 		Address: "127.0.0.1",

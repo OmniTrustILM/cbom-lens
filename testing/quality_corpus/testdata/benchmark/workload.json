@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "fileCount": 9,
+  "totalBytes": 13233,
+  "truthSha256": "3c298b199e6dc9cc94e7084f1bdd260877f846a47afefd611ab4de50d1856f29",
+  "certificateEvidenceSha256": "6a496b5268871f51385499f8d79d42061f7ec2125301b6294c085d9580afecf5",
+  "files": [
+    {
+      "path": "ml-dsa-65.pem",
+      "sha256": "4189f0de1585faf6acca8d2d1272264d9762a666bab7564ccfb42caf3e5756d4",
+      "bytes": 7538
+    },
+    {
+      "path": "repeated.pem",
+      "sha256": "9ffcef544408397b6ab881c404a85a864674692dfa7ff7220c3a343170c2575f",
+      "bytes": 1258
+    },
+    {
+      "path": "same-name.der",
+      "sha256": "692b5634a2da898028ae0062bfe4c31c0d20b1171e73a15c40820e4afd16dd81",
+      "bytes": 405
+    },
+    {
+      "path": "shared-copy.pem",
+      "sha256": "ef97509faa63544c20b1a9de017ea4ed83e5c2850bd586aa3ef3a6dc153afb83",
+      "bytes": 636
+    },
+    {
+      "path": "shared.pem",
+      "sha256": "c66fc46ba7aca593f86eec81e72aa221da16fda6d916f9ec33221fd9674f2e10",
+      "bytes": 607
+    },
+    {
+      "path": "signed.zip",
+      "sha256": "e950a8e9f4c7f489d55a0b29f4fe69fc325782625809b616c54571ee7601b60b",
+      "bytes": 1077
+    },
+    {
+      "path": "standalone.p7b",
+      "sha256": "5312088e160ae1e9e749a09ea37eae48a85db1230009a8fce0e9ab5a421c3eb0",
+      "bytes": 453
+    },
+    {
+      "path": "trust.jks",
+      "sha256": "30b8ea9240ff56fb51a7a724f3292afd36e623338986333a9ed8ce221b979071",
+      "bytes": 469
+    },
+    {
+      "path": "trust.p12",
+      "sha256": "13875b842d58b3f26af71472506ab6dfd6dcdee7492d2c2397265256819788d8",
+      "bytes": 790
+    }
+  ]
+}

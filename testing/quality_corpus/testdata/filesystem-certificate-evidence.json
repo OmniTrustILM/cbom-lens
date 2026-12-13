@@ -1,0 +1,7 @@
+[
+  {
+    "certificate": "shared-certificate",
+    "locations": ["shared.pem", "shared-copy.pem"],
+    "assets": ["shared-public-key", "ecdsa-sha256", "p256", "sha256"]
+  }
+]

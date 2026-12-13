@@ -1,0 +1,353 @@
+{
+  "version": 1,
+  "profiles": {
+    "reference": [
+      "filesystem",
+      "listener"
+    ],
+    "filesystem": [
+      "filesystem"
+    ]
+  },
+  "fixtures": [
+    {
+      "path": "filesystem/shared.pem",
+      "sha256": "1edf59971ba0ed4eb5a2a645d6644de6a3e42dd3e76d1a2ffbc7fc427e250aab",
+      "provenance": "Synthetic self-signed P-256 certificate for the reserved shared.fixture.test name. Only the public certificate was retained.",
+      "license": "Apache-2.0"
+    },
+    {
+      "path": "filesystem/shared-copy.pem",
+      "sha256": "917437c454caa689d3876456034064e491cbd7cf8b1bdcaa80381037577ea133",
+      "provenance": "The same synthetic certificate with an introductory comment to exercise a nonzero offset.",
+      "license": "Apache-2.0"
+    },
+    {
+      "path": "listener-observations.json",
+      "sha256": "f4a38bdd7dcb46c3535c1f7e3fb8062c4f9fceb3954684aef6a14d8eb1428446",
+      "provenance": "Independently authored synthetic observations for two reserved listener names.",
+      "license": "Apache-2.0"
+    }
+  ],
+  "assets": [
+    {
+      "id": "shared-certificate",
+      "kind": "certificate",
+      "sha256": "3d98446b062fc0a2f6ca6f10e963a3898f0c399bc6602d1f395baa78b9f1ecf6",
+      "sources": [
+        "filesystem",
+        "listener"
+      ]
+    },
+    {
+      "id": "ecdsa-sha256",
+      "kind": "algorithm",
+      "oid": "1.2.840.10045.4.3.2",
+      "sources": [
+        "filesystem"
+      ]
+    },
+    {
+      "id": "sha256",
+      "kind": "algorithm",
+      "oid": "2.16.840.1.101.3.4.2.1",
+      "sources": [
+        "filesystem"
+      ]
+    },
+    {
+      "id": "p256",
+      "kind": "algorithm",
+      "oid": "1.2.840.10045.3.1.7",
+      "sources": [
+        "filesystem"
+      ]
+    },
+    {
+      "id": "shared-public-key",
+      "kind": "related-crypto-material",
+      "materialType": "public-key",
+      "sha256": "3b3dd0c4f1d6598c8e79ca55beb4902d35e7e06228f54b34ac3c0c59b65e22a8",
+      "sources": [
+        "filesystem"
+      ]
+    },
+    {
+      "id": "frontend-tls",
+      "kind": "protocol",
+      "protocol": "tls",
+      "version": "1.3",
+      "target": "tcp://frontend.fixture.test:443",
+      "sources": [
+        "listener"
+      ]
+    },
+    {
+      "id": "backend-tls",
+      "kind": "protocol",
+      "protocol": "tls",
+      "version": "1.3",
+      "target": "tcp://backend.fixture.test:8443",
+      "sources": [
+        "listener"
+      ]
+    }
+  ],
+  "occurrences": [
+    {
+      "asset": "shared-certificate",
+      "source": "filesystem",
+      "location": "shared.pem",
+      "method": "pem-parse",
+      "target": "shared.pem",
+      "line": 1,
+      "offset": 0
+    },
+    {
+      "asset": "shared-certificate",
+      "source": "filesystem",
+      "location": "shared-copy.pem",
+      "method": "pem-parse",
+      "target": "shared-copy.pem",
+      "line": 2,
+      "offset": 32
+    },
+    {
+      "asset": "shared-certificate",
+      "source": "listener",
+      "location": "tcp://frontend.fixture.test:443",
+      "method": "tls-handshake",
+      "target": "tcp://frontend.fixture.test:443",
+      "side": "client-facing",
+      "observedAt": "2026-12-13T08:30:00Z"
+    },
+    {
+      "asset": "shared-certificate",
+      "source": "listener",
+      "location": "tcp://backend.fixture.test:8443",
+      "method": "tls-handshake",
+      "target": "tcp://backend.fixture.test:8443",
+      "side": "backend",
+      "observedAt": "2026-12-13T08:30:00Z"
+    },
+    {
+      "asset": "frontend-tls",
+      "source": "listener",
+      "location": "tcp://frontend.fixture.test:443",
+      "method": "tls-configuration-enumeration",
+      "target": "tcp://frontend.fixture.test:443",
+      "side": "client-facing",
+      "observedAt": "2026-12-13T08:30:00Z"
+    },
+    {
+      "asset": "backend-tls",
+      "source": "listener",
+      "location": "tcp://backend.fixture.test:8443",
+      "method": "tls-configuration-enumeration",
+      "target": "tcp://backend.fixture.test:8443",
+      "side": "backend",
+      "observedAt": "2026-12-13T08:30:00Z"
+    },
+    {
+      "asset": "ecdsa-sha256",
+      "source": "filesystem",
+      "location": "shared.pem",
+      "method": "pem-parse",
+      "target": "shared.pem"
+    },
+    {
+      "asset": "ecdsa-sha256",
+      "source": "filesystem",
+      "location": "shared-copy.pem",
+      "method": "pem-parse",
+      "target": "shared-copy.pem"
+    },
+    {
+      "asset": "sha256",
+      "source": "filesystem",
+      "location": "shared.pem",
+      "method": "pem-parse",
+      "target": "shared.pem"
+    },
+    {
+      "asset": "sha256",
+      "source": "filesystem",
+      "location": "shared-copy.pem",
+      "method": "pem-parse",
+      "target": "shared-copy.pem"
+    },
+    {
+      "asset": "p256",
+      "source": "filesystem",
+      "location": "shared.pem",
+      "method": "pem-parse",
+      "target": "shared.pem"
+    },
+    {
+      "asset": "p256",
+      "source": "filesystem",
+      "location": "shared-copy.pem",
+      "method": "pem-parse",
+      "target": "shared-copy.pem"
+    },
+    {
+      "asset": "shared-public-key",
+      "source": "filesystem",
+      "location": "shared.pem",
+      "method": "pem-parse",
+      "target": "shared.pem"
+    },
+    {
+      "asset": "shared-public-key",
+      "source": "filesystem",
+      "location": "shared-copy.pem",
+      "method": "pem-parse",
+      "target": "shared-copy.pem"
+    }
+  ],
+  "relationships": [
+    {
+      "type": "signature-algorithm",
+      "from": "shared-certificate",
+      "to": "ecdsa-sha256",
+      "source": "filesystem"
+    },
+    {
+      "type": "subject-public-key",
+      "from": "shared-certificate",
+      "to": "shared-public-key",
+      "source": "filesystem"
+    },
+    {
+      "type": "material-algorithm",
+      "from": "shared-public-key",
+      "to": "p256",
+      "source": "filesystem"
+    },
+    {
+      "type": "depends-on",
+      "from": "ecdsa-sha256",
+      "to": "sha256",
+      "source": "filesystem"
+    },
+    {
+      "type": "depends-on",
+      "from": "ecdsa-sha256",
+      "to": "p256",
+      "source": "filesystem"
+    },
+    {
+      "type": "protocol-certificate",
+      "from": "frontend-tls",
+      "to": "shared-certificate",
+      "target": "tcp://frontend.fixture.test:443",
+      "source": "listener"
+    },
+    {
+      "type": "protocol-certificate",
+      "from": "backend-tls",
+      "to": "shared-certificate",
+      "target": "tcp://backend.fixture.test:8443",
+      "source": "listener"
+    },
+    {
+      "type": "cipher-suite",
+      "from": "frontend-tls",
+      "suite": "TLS_AES_128_GCM_SHA256",
+      "target": "tcp://frontend.fixture.test:443",
+      "source": "listener"
+    },
+    {
+      "type": "cipher-suite",
+      "from": "backend-tls",
+      "suite": "TLS_AES_256_GCM_SHA384",
+      "target": "tcp://backend.fixture.test:8443",
+      "source": "listener"
+    }
+  ],
+  "prohibited": [
+    {
+      "type": "cipher-suite",
+      "from": "frontend-tls",
+      "suite": "TLS_AES_256_GCM_SHA384",
+      "target": "tcp://frontend.fixture.test:443",
+      "source": "listener",
+      "reason": "The backend's configured cipher suite does not belong to the frontend."
+    },
+    {
+      "type": "cipher-suite",
+      "from": "backend-tls",
+      "suite": "TLS_AES_128_GCM_SHA256",
+      "target": "tcp://backend.fixture.test:8443",
+      "source": "listener",
+      "reason": "The frontend's configured cipher suite does not belong to the backend."
+    },
+    {
+      "type": "unsupported-platform",
+      "asset": "ecdsa-sha256",
+      "fields": [
+        "implementationPlatform",
+        "executionEnvironment"
+      ],
+      "source": "filesystem",
+      "reason": "Certificate bytes establish algorithm identities and give no evidence of where or how they are implemented."
+    },
+    {
+      "type": "unsupported-platform",
+      "asset": "sha256",
+      "fields": [
+        "implementationPlatform",
+        "executionEnvironment"
+      ],
+      "source": "filesystem",
+      "reason": "Certificate bytes establish algorithm identities and give no evidence of where or how they are implemented."
+    },
+    {
+      "type": "unsupported-platform",
+      "asset": "p256",
+      "fields": [
+        "implementationPlatform",
+        "executionEnvironment"
+      ],
+      "source": "filesystem",
+      "reason": "Certificate bytes establish algorithm identities and give no evidence of where or how they are implemented."
+    }
+  ],
+  "skips": [
+    {
+      "source": "listener",
+      "case": "live-listener-scan",
+      "reason": "Listener associations are checked in offline reference documents. This run does not initiate listener discovery."
+    },
+    {
+      "source": "listener",
+      "case": "observation-method-side-and-time",
+      "reason": "The source record preserves these dimensions. The standalone occurrence fields used here do not encode them."
+    },
+    {
+      "source": "listener",
+      "case": "negotiation-and-partial-visibility",
+      "reason": "Configuration enumeration supplies suite lists. A handshake selecting a cipher suite and a missing backend observation are outside this first corpus."
+    },
+    {
+      "source": "filesystem",
+      "case": "additional-certificate-formats",
+      "reason": "Signed archives, post-quantum certificates, distinct certificates with matching names, and multiple PEM blocks in one file are outside this first corpus."
+    },
+    {
+      "source": "containers",
+      "case": "container-scan",
+      "reason": "A container image fixture is outside this first corpus."
+    },
+    {
+      "source": "registry",
+      "case": "registry-scan",
+      "reason": "A registry fixture is outside this first corpus."
+    },
+    {
+      "source": "mixed",
+      "case": "mixed-source-scan",
+      "reason": "The combined reference documents are tested offline. A mixed scanner run is outside this first corpus."
+    }
+  ]
+}
