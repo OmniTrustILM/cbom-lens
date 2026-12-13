@@ -207,6 +207,18 @@ func TestRegistryCredentialHelperLookup(t *testing.T) {
 	require.Equal(t, "private", config.Password)
 }
 
+func TestRegistryCredentialEnvOnly(t *testing.T) {
+	repository, _, _, _ := registryCredentialTestEnv(t)
+	t.Setenv("DOCKER_AUTH_CONFIG", `{"auths":{"registry.example":{"auth":"ZW52OnByaXZhdGU="}}}`)
+
+	creds, err := registryCredentials(t.Context(), repository)
+	require.NoError(t, err)
+	config, err := authn.Authorization(t.Context(), creds)
+	require.NoError(t, err)
+	require.Equal(t, "env", config.Username)
+	require.Equal(t, "private", config.Password)
+}
+
 func TestRegistryCredentialFileOrder(t *testing.T) {
 	repository, home, runtimeDir, configDir := registryCredentialTestEnv(t)
 	requireUsername := func(want string) {

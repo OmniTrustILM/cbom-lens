@@ -29,7 +29,7 @@ func registryCredentials(ctx context.Context, repository name.Repository) (authn
 		return nil, err
 	}
 	if file == nil {
-		return authn.Anonymous, nil
+		file = configfile.New("")
 	}
 
 	env := registryEnvAuth()
