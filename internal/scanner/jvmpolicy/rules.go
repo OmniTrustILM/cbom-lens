@@ -78,8 +78,8 @@ func parseCondition(fields []string) (Condition, bool) {
 	if len(fields) == 0 {
 		return Condition{}, false
 	}
-	switch strings.ToLower(fields[0]) {
-	case "keysize":
+	switch fields[0] {
+	case "keySize":
 		if len(fields) != 3 || !slices.Contains([]string{"<", "<=", "==", "!=", ">=", ">"}, fields[1]) {
 			break
 		}
@@ -87,16 +87,16 @@ func parseCondition(fields []string) (Condition, bool) {
 		if err == nil && bits > 0 {
 			return Condition{Kind: KeySize, Operator: fields[1], Bits: int(bits)}, true
 		}
-	case "denyafter":
+	case "denyAfter":
 		if len(fields) == 2 {
 			return parseDenyAfter(fields[1])
 		}
-	case "jdkca":
-		if len(fields) == 1 {
-			return Condition{Kind: JDKCA}, true
-		}
 	case "usage":
 		return parseUsage(fields[1:])
+	default:
+		if len(fields) == 1 && strings.EqualFold(fields[0], "jdkCA") {
+			return Condition{Kind: JDKCA}, true
+		}
 	}
 	return Condition{}, false
 }

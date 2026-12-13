@@ -37,7 +37,7 @@ func TestParsePolicy(t *testing.T) {
 		"# A comment ending in a slash\\",
 		"! jdk.tls.disabledAlgorithms=MD2",
 		"\tjdk.tls.disabledAlgorithms=MD5",
-		"jdk.certpath.disabledAlgorithms SHA1 jdkCA & usage TLSClient TLSServer & denyAfter 2019-01-01, \\",
+		"jdk.certpath.disabledAlgorithms sHa1 jDkCa & usage tLsClIeNt tLsSeRvEr & denyAfter 2019-01-01, \\",
 		" \t RSA keySize < 2048",
 		"unrelated.secret=secret-value",
 		`jdk.tls.disabled\u0041lgorithms : TLSv1, ArcFour, Diffie\Hellman keySize <= 1024,` + "\\",
@@ -112,6 +112,7 @@ func TestParseMalformed(t *testing.T) {
 	for _, raw := range []string{
 		`RSA keySize ~ 2048`, `RSA keySize < 0`, `RSA keySize < 99999999999999`,
 		`SHA1 denyAfter 2020-02-31`, `SHA1 denyAfter 2020-01-01 & denyAfter 2020-01-02`,
+		`SHA1 keysize < 2048`, `SHA1 denyafter 2020-01-01`, `SHA1 Usage TLSClient`,
 		`MD5 jdkCA & jdkCA`, `MD5 jdkCA server`, `RSA usage codeSigning`, `DH usage`, `EC keySize`,
 		`MD5withRSA &`, `SHA1 denyAfter`, `SHA1 \u000Z`, `SHA1 \u00`, `SHA1\`,
 		"SHA1 " + strings.Repeat("jdkCA & ", maxConditionsPerRule) + "jdkCA",
