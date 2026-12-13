@@ -25,7 +25,7 @@ CBOM Lens uses the first path selected in this order.
 
 If no path is selected and neither default file exists, Lens creates a configuration at the user location and runs with it. The generated configuration enables the filesystem source with `paths: []`, sets `service.dir: .`, enables verbose logging and the `ilm` extension, and probes the environment for available container sockets and port scanning. Use an explicit configuration to select your scan scope and destination.
 
-Lens validates YAML using its embedded CUE schema, decodes the fields, and expands `$NAME` and `${NAME}` in string values and string lists. The public fields `cbom.subject` and `cbom.source_id` use literal values. An unset variable expands to an empty string. URL fields must start with a literal `http://` or `https://` to satisfy validation, so use a form such as `https://${REPOSITORY_HOST}`. [Configuration schema](https://github.com/OmniTrustILM/cbom-lens/blob/main/internal/model/config.cue).
+Lens validates YAML using its embedded CUE schema, decodes the fields, and expands `$NAME` and `${NAME}` in string values and string lists. The public fields `cbom.subject`, `cbom.source_id` and `ports.network_id` use literal values. An unset variable expands to an empty string. URL fields must start with a literal `http://` or `https://` to satisfy validation, so use a form such as `https://${REPOSITORY_HOST}`. [Configuration schema](https://github.com/OmniTrustILM/cbom-lens/blob/main/internal/model/config.cue).
 
 ## Top-level fields
 
@@ -99,7 +99,7 @@ If the engine uses client TLS settings from `DOCKER_CERT_PATH` or `DOCKER_TLS_VE
 | `ports` | Port expression string, default `"1-65535"`. Syntax depends on the backend. |
 | `ipv4`, `ipv6` | Enable the corresponding address family. For loopback, set at least one family to `true`. The generated configuration enables both. In current source builds with a nonempty `targets` list, both flags default to `true`. |
 | `targets` | Current source builds only. List of unicast IP addresses and CIDR prefixes. An omitted or empty list uses the enabled loopback addresses. |
-| `network_id` | Optional public identifier for the network that contains the remote targets. Use 1–128 ASCII letters, digits, dots, underscores, or hyphens, beginning with a letter or digit. The identifier is literal. Loopback uses the local source namespace. |
+| `network_id` | Optional public identifier for the network that contains the remote targets. Use 1–128 ASCII letters, digits, dots, underscores, or hyphens, beginning with a letter or digit. The identifier is literal and appears in report metadata for an enabled remote scan. Loopback uses the local source namespace. |
 
 See [TCP endpoints](scanning-sources.md#tcp-endpoints) for backend selection, compatibility, and target examples.
 
@@ -146,6 +146,6 @@ Manual and timer scans use the declaration from their configuration. Discovery j
 
 An undeclared run can identify its subject automatically when it enables only container scanning, configures one engine, and explicitly selects one image in `containers.config[].images`. Lens uses the resolved image repository and manifest digest. Scans with other enabled sources, image enumeration, or an unresolved image can leave the subject absent and still report source evidence for each finding. A declaration takes precedence over automatic identification.
 
-Use a stable `source_id` for the inventory namespace when a worker scans a mounted filesystem or when public reports should use an asset label in place of its hostname. The label appears in occurrence evidence and helps distinguish identical paths on different sources. The subject describes the scope of the CBOM, so the two fields can identify different things. Remote endpoint evidence carries the address and port of the listener.
+Use a stable `source_id` for the inventory namespace when a worker scans a mounted filesystem or when public reports should use an asset label in place of its hostname. The label appears in report metadata and in applicable occurrence evidence, where it helps distinguish identical paths on different sources. The subject describes the scope of the CBOM, so the two fields can identify different things. Remote endpoint evidence carries the address and port of the listener.
 
 For metadata and other version-specific output fields, see [CBOM output format](cbom-format.md).

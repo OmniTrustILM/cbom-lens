@@ -242,6 +242,7 @@ func copyPosition(position *int) *int {
 }
 
 func (b *Builder) renderObservationContext(details model.ObservationContext) string {
+	b.WithSourceMetadata(model.SourceID(details.Origin.Source), model.SourceID(details.Origin.NetworkID))
 	// The schema has native position fields and a string for further context.
 	// Encode the scoped fields together so each occurrence keeps its own claim.
 	payload, _ := json.Marshal(observationContext{
@@ -281,7 +282,7 @@ func (b *Builder) recordObservedService(origin model.ObservationOrigin, target m
 	if !exists {
 		service = cdx.Service{BOMRef: ref, Name: target.Service, Endpoints: &[]string{target.Endpoint}}
 		if origin.NetworkID != "" {
-			service.Properties = &[]cdx.Property{{Name: "cbom-lens:network:id", Value: origin.NetworkID}}
+			service.Properties = &[]cdx.Property{{Name: networkIDProperty, Value: origin.NetworkID}}
 		}
 	} else if service.Name != target.Service {
 		// Keep conflicting claims in their own occurrences and use the

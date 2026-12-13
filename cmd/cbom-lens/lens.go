@@ -127,6 +127,7 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 		return fmt.Errorf("creating CBOM builder: %w", err)
 	}
 	b.WithImageSubject(s.config.CanInferImageSubject())
+	b.WithSourceMetadata(s.metadataSourceIDs())
 	probe, cleanup := s.initPortProbe(ctx)
 	if cleanup != nil {
 		defer cleanup()

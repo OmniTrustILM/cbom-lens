@@ -100,8 +100,9 @@ type Detection struct {
 //   - Assets: deduped by Ref, sorted ascending by Ref.
 //   - Rels: stable-sorted by From; within-From order is meaningful and
 //     preserved. Rels are not deduplicated by (From, To, Kind).
-//   - StatsProps: nil means "no stats counter attached" and suppresses the
-//     metadata properties section; a non-nil empty slice renders as [].
+//   - StatsProps: nil means "no stats counter attached". A non-nil empty slice
+//     renders as [] when there are no source properties.
+//   - SourceProps: deduplicated and sorted by name and value.
 //
 // SerialNumber and Timestamp are pre-formatted wire strings (urn:uuid URN,
 // RFC 3339).
@@ -114,4 +115,5 @@ type BOMModel struct {
 	Subject          *cdx.Component
 	GeneratorVersion string
 	StatsProps       []cdx.Property
+	SourceProps      []cdx.Property
 }

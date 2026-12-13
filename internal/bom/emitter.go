@@ -3,6 +3,7 @@ package bom
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
 	"github.com/OmniTrustILM/cbom-lens/internal/model/cbom"
@@ -51,8 +52,12 @@ func emitMetadata(m cbom.BOMModel) *cdx.Metadata {
 	if m.Subject != nil {
 		metadata.Component = new(*m.Subject)
 	}
-	if m.StatsProps != nil {
-		metadata.Properties = &m.StatsProps
+	properties := m.StatsProps
+	if len(m.SourceProps) != 0 {
+		properties = append(slices.Clone(properties), m.SourceProps...)
+	}
+	if properties != nil {
+		metadata.Properties = &properties
 	}
 	return metadata
 }

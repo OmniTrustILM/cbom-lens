@@ -31,6 +31,7 @@ type Builder struct {
 	generatorVersion  string
 	components        map[string]*cdx.Component
 	occurrenceKeys    map[string]map[occurrenceKey]struct{}
+	sourceMetadata    map[cdx.Property]struct{}
 	services          map[string]cdx.Service
 	dependencies      map[string]*[]string
 	// rels are crypto relationships a converter stated outright, keyed by the
@@ -76,7 +77,7 @@ func NewBuilder(config model.CBOM) (*Builder, error) {
 		}
 	}
 
-	return &Builder{
+	builder := &Builder{
 		version:        version,
 		validator:      validator,
 		subject:        subject,
@@ -88,7 +89,8 @@ func NewBuilder(config model.CBOM) (*Builder, error) {
 		rels:           make(map[cbom.Relationship]struct{}),
 		clock:          func() time.Time { return time.Now().UTC() },
 		serial:         func() string { return "urn:uuid:" + uuid.New().String() },
-	}, nil
+	}
+	return builder.WithSourceMetadata(config.SourceID, ""), nil
 }
 
 // WithGeneratorVersion records the version of the executable producing the BOM.
@@ -538,6 +540,7 @@ func (b *Builder) model(ctx context.Context) cbom.BOMModel {
 		Subject:          subject,
 		GeneratorVersion: b.generatorVersion,
 		StatsProps:       statsProps,
+		SourceProps:      b.sourceProperties(),
 	}
 }
 

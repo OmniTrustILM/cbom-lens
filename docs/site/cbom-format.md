@@ -44,6 +44,8 @@ Lens can also identify the subject from the scan target. With only container sca
 
 When Lens has neither a declaration nor a verified single subject, it omits `metadata.component` and still identifies the generator. Examples include daemon-wide image discovery, multiple explicitly selected images, and a scan of both a filesystem and a network listener. A declaration for a shared deployment establishes the scope of the report. Each occurrence still identifies the source that supplied the evidence.
 
+The report also lists known public source identifiers in `metadata.properties`, independently of the subject. `cbom-lens:source:id` records a configured `cbom.source_id` or a known local hostname used by a scanner. `cbom-lens:network:id` records the configured address space for remote port scanning. Lens can include these identifiers even if the configured scan finds no assets. It lists each distinct name and value once, in sorted order. Use the individual occurrences for the exact file, image, or listener where a finding was observed.
+
 ```json
 {
   "tools": {

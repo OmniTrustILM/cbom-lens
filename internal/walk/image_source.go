@@ -45,6 +45,22 @@ func engineSocketSource(endpoint *url.URL, localSourceID string) string {
 	return localSourceID + "#socket-" + hex.EncodeToString(digest[:12])
 }
 
+// ContainerUsesLocalNamespace reports whether the engine locator is scoped to the scanner.
+func ContainerUsesLocalNamespace(config model.ContainerConfig) bool {
+	endpoint, err := url.Parse(config.Host)
+	if err != nil {
+		return false
+	}
+	switch endpoint.Scheme {
+	case "unix", "npipe":
+		return endpoint.Path != ""
+	case "tcp", "http", "https", "ssh":
+		return engineHostUsesLocalNamespace(endpoint.Hostname())
+	default:
+		return false
+	}
+}
+
 func engineAuthority(endpoint *url.URL, localSourceID string) string {
 	host := endpoint.Hostname()
 	var namespace string
@@ -54,13 +70,10 @@ func engineAuthority(endpoint *url.URL, localSourceID string) string {
 			address = address.WithZone("~" + hex.EncodeToString(digest[:12]))
 		}
 		host = address.String()
-		scope := address.Unmap()
-		if scope.IsLoopback() || scope.IsLinkLocalUnicast() {
-			namespace = localSourceID
-		}
 	} else if !model.SourceID(host).Valid() {
 		return ""
-	} else if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
+	}
+	if localSourceID != "" && engineHostUsesLocalNamespace(host) {
 		namespace = localSourceID
 	}
 	if port := endpoint.Port(); port != "" {
@@ -70,4 +83,12 @@ func engineAuthority(endpoint *url.URL, localSourceID string) string {
 		return namespace + "#" + host
 	}
 	return host
+}
+
+func engineHostUsesLocalNamespace(host string) bool {
+	if address, err := netip.ParseAddr(host); err == nil {
+		scope := address.Unmap()
+		return scope.IsLoopback() || scope.IsLinkLocalUnicast()
+	}
+	return strings.EqualFold(strings.TrimSuffix(host, "."), "localhost")
 }
