@@ -210,7 +210,9 @@ func (c *Coverage) Reserve(kind CoverageSourceKind, scope CoverageScope) func(Co
 	defer c.mu.Unlock()
 	index := len(c.report.Sources)
 	if !c.add(CoverageEvent{Kind: kind, Scope: scope}) {
-		return func(CoverageEvent) {}
+		return func(CoverageEvent) {
+			// add already counted the omission, so callers can always finalize.
+		}
 	}
 	return func(event CoverageEvent) {
 		c.mu.Lock()

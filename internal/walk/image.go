@@ -41,27 +41,29 @@ func ImagesWithObserver(parentContext context.Context, counter *stats.Stats, con
 	return func(yield func(model.Entry, error) bool) {
 		for _, config := range configs {
 			for scope, err := range ImageScopes(parentContext, counter, config, sourceID, observe) {
-				if err != nil {
-					if !yield(nil, err) {
-						return
-					}
-					continue
-				}
-				keepGoing := true
-				_, err = scope(func(entries iter.Seq2[model.Entry, error]) {
-					for entry, err := range entries {
-						if !yield(entry, err) {
-							keepGoing = false
-							return
-						}
-					}
-				}, nil, opts...)
-				if !keepGoing || (err != nil && !yield(nil, err)) {
+				if !yieldImageEntries(scope, err, yield, opts...) {
 					return
 				}
 			}
 		}
 	}
+}
+
+func yieldImageEntries(scope ImageScope, err error, yield func(model.Entry, error) bool, opts ...Option) bool {
+	if err != nil {
+		return yield(nil, err)
+	}
+
+	keepGoing := true
+	_, err = scope(func(entries iter.Seq2[model.Entry, error]) {
+		for entry, err := range entries {
+			if !yield(entry, err) {
+				keepGoing = false
+				return
+			}
+		}
+	}, nil, opts...)
+	return keepGoing && (err == nil || yield(nil, err))
 }
 
 // ImageScope loads a selected image and visits its merged filesystem while
@@ -94,34 +96,39 @@ func ImageScopes(parentContext context.Context, counter *stats.Stats, config mod
 			return
 		}
 		for _, reference := range names {
-			if !yield(func(visit func(iter.Seq2[model.Entry, error]), observeWalkError func(error), opts ...Option) (bool, error) {
-				img, err := loadImage(ctx, cli, reference)
-				if err != nil {
-					counter.IncErrFiles()
-					slog.DebugContext(ctx, "can't load image, skipping", "image", reference, "error", err)
-					return false, err
-				}
-				if img == nil {
-					slog.DebugContext(ctx, "img is nil skipping")
-					return false, nil
-				}
-
-				ident := img.Metadata.ID
-				if len(img.Metadata.Tags) != 0 {
-					ident = img.Metadata.Tags[0].String()
-				}
-				slog.DebugContext(ctx, "scanning", "image", ident)
-				origin := resolvedImageOrigin(ctx, cli, img.Metadata, reference, len(config.Images) == 0)
-				origin.Source = source
-				if observe != nil && origin.Image.Repository != "" {
-					observe(origin.Image)
-				}
-				visit(image1(ctx, counter, config.Name, img, origin, resolveZIPGlobs(opts), observeWalkError))
-				return true, nil
-			}, nil) {
+			scope := newImageScope(ctx, counter, config, cli, source, reference, observe)
+			if !yield(scope, nil) {
 				return
 			}
 		}
+	}
+}
+
+func newImageScope(ctx context.Context, counter *stats.Stats, config model.ContainerConfig, cli *client.Client, source, reference string, observe func(model.ImageIdentity)) ImageScope {
+	return func(visit func(iter.Seq2[model.Entry, error]), observeWalkError func(error), opts ...Option) (bool, error) {
+		img, err := loadImage(ctx, cli, reference)
+		if err != nil {
+			counter.IncErrFiles()
+			slog.DebugContext(ctx, "can't load image, skipping", "image", reference, "error", err)
+			return false, err
+		}
+		if img == nil {
+			slog.DebugContext(ctx, "img is nil skipping")
+			return false, nil
+		}
+
+		ident := img.Metadata.ID
+		if len(img.Metadata.Tags) != 0 {
+			ident = img.Metadata.Tags[0].String()
+		}
+		slog.DebugContext(ctx, "scanning", "image", ident)
+		origin := resolvedImageOrigin(ctx, cli, img.Metadata, reference, len(config.Images) == 0)
+		origin.Source = source
+		if observe != nil && origin.Image.Repository != "" {
+			observe(origin.Image)
+		}
+		visit(image1(ctx, counter, config.Name, img, origin, resolveZIPGlobs(opts), observeWalkError))
+		return true, nil
 	}
 }
 

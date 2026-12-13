@@ -166,32 +166,30 @@ func (s Lens) scanContainerEngine(ctx context.Context, source containerScanSourc
 		s.coverage.Add(coverage.finish(ctx))
 	}
 
-	if selectionError = ctx.Err(); selectionError == nil {
-		for image, err := range walk.ImageScopes(ctx, s.counter, source.config, s.sourceID, observeImage) {
-			if err != nil {
-				selectionError = err
-				break
-			}
-			selected++
-			if err := ctx.Err(); err != nil {
-				reason := imageUnavailableReason(err)
-				addReason(reason)
-				recordUnavailableImage(reason)
-				continue
-			}
-			coverage = newSourceCoverage(stats.SourceContainerImage, stats.ScopeImage, source.policy, false)
-			available, err := image(func(entries iter.Seq2[model.Entry, error]) {
-				goScan(ctx, scanner, entries, out)
-			}, coverage.recordError, walk.WithArchiveCoverage(coverage.recordArchive))
-			if available {
-				loaded++
-			} else {
-				reason := imageUnavailableReason(err)
-				addReason(reason)
-				coverage.recordSourceFailure(reason)
-			}
-			s.coverage.Add(coverage.finish(ctx))
+	for image, err := range s.containerImageScopes(ctx, source, observeImage) {
+		if err != nil {
+			selectionError = err
+			break
 		}
+		selected++
+		if err := ctx.Err(); err != nil {
+			reason := imageUnavailableReason(err)
+			addReason(reason)
+			recordUnavailableImage(reason)
+			continue
+		}
+		coverage = newSourceCoverage(stats.SourceContainerImage, stats.ScopeImage, source.policy, false)
+		available, err := image(func(entries iter.Seq2[model.Entry, error]) {
+			goScan(ctx, scanner, entries, out)
+		}, coverage.recordError, walk.WithArchiveCoverage(coverage.recordArchive))
+		if available {
+			loaded++
+		} else {
+			reason := imageUnavailableReason(err)
+			addReason(reason)
+			coverage.recordSourceFailure(reason)
+		}
+		s.coverage.Add(coverage.finish(ctx))
 	}
 
 	if selectionError != nil {
@@ -202,6 +200,17 @@ func (s Lens) scanContainerEngine(ctx context.Context, source containerScanSourc
 			recordUnavailableImage(reason)
 		}
 	}
+	finishEngine(containerEngineCoverage(scope, selected, loaded, selectionError, reasons))
+}
+
+func (s Lens) containerImageScopes(ctx context.Context, source containerScanSource, observeImage func(model.ImageIdentity)) iter.Seq2[walk.ImageScope, error] {
+	if err := ctx.Err(); err != nil {
+		return func(yield func(walk.ImageScope, error) bool) { yield(nil, err) }
+	}
+	return walk.ImageScopes(ctx, s.counter, source.config, s.sourceID, observeImage)
+}
+
+func containerEngineCoverage(scope stats.CoverageScope, selected, loaded uint64, selectionError error, reasons []stats.CoverageReason) stats.CoverageEvent {
 	outcome := stats.OutcomeComplete
 	if selected != loaded || selectionError != nil {
 		outcome = stats.OutcomeFailed
@@ -214,7 +223,7 @@ func (s Lens) scanContainerEngine(ctx context.Context, source containerScanSourc
 		counts.Considered, counts.Failed = nil, nil
 	}
 	slices.Sort(reasons)
-	finishEngine(stats.CoverageEvent{Outcome: outcome, Counts: counts, Reasons: reasons})
+	return stats.CoverageEvent{Outcome: outcome, Counts: counts, Reasons: reasons}
 }
 
 func imageUnavailableReason(err error) stats.CoverageReason {

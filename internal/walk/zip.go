@@ -58,6 +58,12 @@ func (g zipGlobs) matches(name string) bool {
 	return !matchesZIPGlob(name, g.exclude) && (len(g.include) == 0 || matchesZIPGlob(name, g.include))
 }
 
+func (g zipGlobs) reportArchive(reason stats.CoverageReason) {
+	if g.observeArchive != nil {
+		g.observeArchive(reason)
+	}
+}
+
 // Slashless patterns match the base name at any depth. Patterns with a slash match the full archive path.
 func matchesZIPGlob(name string, patterns []string) bool {
 	for _, pattern := range patterns {
@@ -94,9 +100,7 @@ func yieldWithZIP(ctx context.Context, counter *stats.Stats, globs zipGlobs, ent
 	if reader == nil {
 		return yield(entry, nil)
 	}
-	if globs.observeArchive != nil {
-		globs.observeArchive("")
-	}
+	globs.reportArchive("")
 	location := entry.Location()
 	observation := zipArchiveObservation(entry)
 	// The archive snapshot owns the member data, even after the underlying image is cleaned up.
@@ -120,9 +124,7 @@ func yieldWithZIP(ctx context.Context, counter *stats.Stats, globs zipGlobs, ent
 		}
 		if !budget.reserve(member.UncompressedSize64) {
 			counter.IncExcludedFiles()
-			if globs.observeArchive != nil {
-				globs.observeArchive(stats.ReasonSizeLimit)
-			}
+			globs.reportArchive(stats.ReasonSizeLimit)
 			continue
 		}
 		evidence := observation
