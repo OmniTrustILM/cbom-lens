@@ -129,7 +129,7 @@ func (s *artifactScan) line(raw []byte, path string) error {
 	return nil
 }
 
-func (s *artifactScan) inspectString(value string, path string, depth int) error {
+func (s *artifactScan) inspectString(value, path string, depth int) error {
 	raw := []byte(value)
 	s.inspect(raw, path)
 	candidate := bytes.Trim(raw, " \t\r\n")
