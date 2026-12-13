@@ -74,12 +74,17 @@ Current source builds support `ports.targets` with either backend. Set it to a l
 ports:
   enabled: true
   ports: "22,443"
+  network_id: east-vpc
   targets:
     - 192.0.2.10
     - 192.0.2.16/30
 ```
 
 A nonempty `targets` list replaces the loopback addresses and enables both address families by default. Use `ipv4: false` or `ipv6: false` to filter out a family. At least one target must match an enabled family. To scan loopback, omit `targets` or use an empty list and enable each family you want to scan. Keep the port list and target ranges small enough for the inventory you need.
+
+Use the same `network_id` for scans of the same address space. Give separate address spaces distinct identifiers when they can reuse the same IP addresses. The identifier labels the report evidence and leaves the scan targets unchanged.
+
+For link-local listeners, Lens also records the local source namespace when known, so two scanners on different links can distinguish the same address within one network.
 
 ### Migrate a configuration with ports.binary
 

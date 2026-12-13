@@ -301,9 +301,20 @@ func TestServer_discoverCertificate_WithAttributes(t *testing.T) {
 		name, cbomConfig string
 		subject          *model.BOMSubject
 		sourceID         model.SourceID
+		networkID        model.SourceID
 		wantError        string
 	}{
 		{name: "omitted subject"},
+		{
+			name:       "remote network override",
+			cbomConfig: "ports: {network_id: east-vpc}\n",
+			networkID:  "east-vpc",
+		},
+		{
+			name:       "network override cannot reference environment",
+			cbomConfig: "ports: {network_id: '${LENS_TEST_SUBJECT_NAME}'}\n",
+			wantError:  "ports.network_id",
+		},
 		{
 			name:       "local source override",
 			cbomConfig: "cbom: {source_id: prod-server-a}\n",
@@ -358,6 +369,7 @@ func TestServer_discoverCertificate_WithAttributes(t *testing.T) {
 				gomock.InOrder(
 					mockSv.EXPECT().ConfigureJob(gomock.Any(), s.jobName, model.Scan{
 						Filesystem: model.Filesystem{Enabled: true},
+						Ports:      model.Ports{NetworkID: tc.networkID},
 						CBOM:       model.CBOM{Subject: tc.subject, SourceID: tc.sourceID},
 					}),
 					mockSv.EXPECT().Start(s.jobName),

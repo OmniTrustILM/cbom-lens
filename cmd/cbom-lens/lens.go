@@ -305,6 +305,7 @@ func (s Lens) portScan(ctx context.Context, scanner nmap.Scanner, ip netip.Addr,
 
 func (s Lens) emitPortInventory(ctx context.Context, inventory model.Nmap, detections chan<- model.Detection) {
 	inventory.LocalSourceID = s.sourceID
+	inventory.NetworkID = string(s.config.Ports.NetworkID)
 	for _, detection := range s.converter.Nmap(ctx, inventory) {
 		detections <- detection
 	}

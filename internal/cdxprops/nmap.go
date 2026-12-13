@@ -97,7 +97,7 @@ func (c Converter) tlsToCompos(ctx context.Context, address string, port model.N
 	evidence.recordCertificates(compos, model.SSLEnumCiphers{}, "nmap:ssl-cert")
 	portRefs, portAuthSize := tlsCertificateReference(compos)
 	var endpoint string
-	if c.tlsCapabilities {
+	if c.tlsCapabilities || evidence != nil && evidence.origin.NetworkID != "" {
 		endpoint = tlsProtocolEndpoint(address, port, evidence)
 	}
 	for _, cipher := range port.Ciphers {
@@ -118,8 +118,14 @@ func (c Converter) tlsToCompos(ctx context.Context, address string, port model.N
 
 func tlsProtocolEndpoint(address string, port model.NmapPort, evidence *networkEvidence) string {
 	endpoint := port.Protocol + "/" + net.JoinHostPort(address, strconv.Itoa(port.PortNumber))
-	if evidence != nil && evidence.origin.Source != "" {
+	if evidence == nil {
+		return endpoint
+	}
+	if evidence.origin.Source != "" {
 		endpoint += "/source/" + url.PathEscape(evidence.origin.Source)
+	}
+	if evidence.origin.NetworkID != "" {
+		endpoint += "/network/" + url.PathEscape(evidence.origin.NetworkID)
 	}
 	return endpoint
 }

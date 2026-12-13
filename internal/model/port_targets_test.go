@@ -19,6 +19,26 @@ func TestLoadPortTargets(t *testing.T) {
 	require.Equal(t, scan.Ports, supervisor.Ports)
 }
 
+func TestLoadPortNetworkID(t *testing.T) {
+	const input = "version: 0\nports:\n  enabled: true\n  network_id: prod-east_vpc.1\n  targets: [192.0.2.1]\n"
+	scan, err := model.LoadScanConfig(strings.NewReader(input))
+	require.NoError(t, err)
+	require.Equal(t, model.SourceID("prod-east_vpc.1"), scan.Ports.NetworkID)
+	for _, settings := range []string{"service: {mode: manual}\n", "service: {mode: timer, schedule: {cron: '@hourly'}}\n"} {
+		config, err := model.LoadConfig(strings.NewReader(input + settings))
+		require.NoError(t, err)
+		require.Equal(t, scan.Ports.NetworkID, config.Ports.NetworkID)
+	}
+
+	t.Setenv("CBOM_TEST_NETWORK", "private-network-value")
+	for _, value := range []string{"'${CBOM_TEST_NETWORK}'", "'https://host/path'", "[]", strings.Repeat("a", 129)} {
+		_, err := model.LoadScanConfig(strings.NewReader("ports: {network_id: " + value + "}\n"))
+		require.ErrorContains(t, err, "ports.network_id")
+		require.NotContains(t, err.Error(), value)
+		require.NotContains(t, err.Error(), "private-network-value")
+	}
+}
+
 func TestPortTargetPrefixes(t *testing.T) {
 	ports := model.Ports{
 		Enabled: true, IPv4: true, IPv6: true,

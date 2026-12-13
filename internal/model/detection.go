@@ -76,10 +76,12 @@ const (
 // identifier for the host, filesystem root, image, registry view, or listener.
 // Source qualifies it with a host or engine identity. Member and Digest identify
 // an entry and an artifact digest when available.
+// NetworkID identifies the configured address space for remote listeners.
 type ObservationOrigin struct {
 	Kind        OriginKind    `json:"kind,omitempty"`
 	Scope       string        `json:"scope,omitempty"`
 	Source      string        `json:"source,omitempty"`
+	NetworkID   string        `json:"networkId,omitempty"`
 	Member      string        `json:"member,omitempty"`
 	Digest      string        `json:"digest,omitempty"`
 	LayerDiffID string        `json:"layerDiffID,omitempty"`

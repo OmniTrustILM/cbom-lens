@@ -99,6 +99,7 @@ If the engine uses client TLS settings from `DOCKER_CERT_PATH` or `DOCKER_TLS_VE
 | `ports` | Port expression string, default `"1-65535"`. Syntax depends on the backend. |
 | `ipv4`, `ipv6` | Enable the corresponding address family. For loopback, set at least one family to `true`. The generated configuration enables both. In current source builds with a nonempty `targets` list, both flags default to `true`. |
 | `targets` | Current source builds only. List of unicast IP addresses and CIDR prefixes. An omitted or empty list uses the enabled loopback addresses. |
+| `network_id` | Optional public identifier for the network that contains the remote targets. Use 1–128 ASCII letters, digits, dots, underscores, or hyphens, beginning with a letter or digit. The identifier is literal. Loopback uses the local source namespace. |
 
 See [TCP endpoints](scanning-sources.md#tcp-endpoints) for backend selection, compatibility, and target examples.
 

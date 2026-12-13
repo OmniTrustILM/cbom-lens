@@ -99,12 +99,13 @@ type ContainerConfig struct {
 
 // TCP port scanning configuration.
 type Ports struct {
-	Enabled bool     `json:"enabled"`
-	Binary  string   `json:"binary,omitempty" yaml:"binary,omitempty"` // optional nmap path or name
-	Ports   string   `json:"ports,omitempty"`                          // "1-65535", "22,80,8000-8100", etc.
-	IPv4    bool     `json:"ipv4"`
-	IPv6    bool     `json:"ipv6"`
-	Targets []string `json:"targets,omitempty" yaml:"targets,omitempty"`
+	Enabled   bool     `json:"enabled"`
+	Binary    string   `json:"binary,omitempty" yaml:"binary,omitempty"` // optional nmap path or name
+	Ports     string   `json:"ports,omitempty"`                          // "1-65535", "22,80,8000-8100", etc.
+	IPv4      bool     `json:"ipv4"`
+	IPv6      bool     `json:"ipv6"`
+	Targets   []string `json:"targets,omitempty" yaml:"targets,omitempty"`
+	NetworkID SourceID `json:"network_id,omitempty" yaml:"network_id,omitempty"`
 }
 
 type Registry struct {
@@ -523,6 +524,8 @@ func configValidationError(err error, config, schema cue.Value) error {
 		switch path := normalizePath(issue.Path()); {
 		case path == "cbom.source_id":
 			return errors.New("cbom.source_id must be a string")
+		case path == "ports.network_id":
+			return errors.New("ports.network_id must be a string")
 		case path == "cbom.subject" || strings.HasPrefix(path, "cbom.subject."):
 			return errors.New("cbom.subject requires a string type and name, with an optional string version")
 		}

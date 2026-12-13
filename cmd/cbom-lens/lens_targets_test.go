@@ -73,7 +73,7 @@ esac
 			t.Run(selection.name+"/"+version, func(t *testing.T) {
 				ports := model.Ports{
 					Enabled: true, IPv4: true, IPv6: true, Binary: selection.binary, Ports: "2222",
-					Targets: []string{"192.0.2.1/30", "2001:db8::10"},
+					Targets: []string{"192.0.2.1/30", "2001:db8::10"}, NetworkID: "east-vpc",
 				}
 				doc := targetScanBOM(t, ports, version, "0")
 				require.NotNil(t, doc.Components)
@@ -83,6 +83,10 @@ esac
 				require.NotEqual(t, -1, index)
 				requireTargetLocations(t, (*doc.Components)[index], "tcp://192.0.2.1:2222",
 					"tcp://192.0.2.2:2222", "tcp://[2001:db8::10]:2222")
+				require.Len(t, *doc.Services, 3)
+				for _, service := range *doc.Services {
+					require.Equal(t, &[]cdx.Property{{Name: "cbom-lens:network:id", Value: "east-vpc"}}, service.Properties)
+				}
 			})
 		}
 	}

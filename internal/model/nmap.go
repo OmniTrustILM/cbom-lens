@@ -20,6 +20,7 @@ const (
 type Nmap struct {
 	Address        string
 	LocalSourceID  string
+	NetworkID      string
 	Status         string
 	Ports          []NmapPort
 	Source         string // defaults to NMAP

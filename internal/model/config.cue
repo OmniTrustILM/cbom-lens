@@ -80,6 +80,7 @@ cbom?: #CBOM
   ipv4?: bool | *true
   ipv6?: bool | *true
   targets?: [...string]
+  network_id?: string
   if targets != _|_ if len(targets) > 0 {
     ipv4: bool | *true
     ipv6: bool | *true

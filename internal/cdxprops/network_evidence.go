@@ -32,6 +32,11 @@ func newNetworkEvidence(inventory model.Nmap, port model.NmapPort) networkEviden
 		evidence.origin.Scope = address.String()
 		if address.IsLoopback() {
 			evidence.origin.Source = inventory.LocalSourceID
+		} else if inventory.NetworkID != "" {
+			evidence.origin.NetworkID = inventory.NetworkID
+			if address.IsLinkLocalUnicast() {
+				evidence.origin.Source = inventory.LocalSourceID
+			}
 		}
 		if port.Protocol != "" && port.PortNumber > 0 && port.PortNumber <= 65535 {
 			uri := url.URL{Scheme: port.Protocol, Host: net.JoinHostPort(evidence.origin.Scope, strconv.Itoa(port.PortNumber))}

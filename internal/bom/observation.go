@@ -248,7 +248,7 @@ func (b *Builder) renderObservationContext(details model.ObservationContext) str
 		ObservationContext: details,
 		ObservedAt:         observationTime(details.ObservedAt),
 		ObservedUntil:      observationTime(details.ObservedUntil),
-		ServiceRef:         b.recordObservedService(details.Origin.Source, details.Origin.Scope, details.Target),
+		ServiceRef:         b.recordObservedService(details.Origin, details.Target),
 		ComponentRef:       b.recordImage(details.Origin.Image),
 	})
 	if string(payload) == "{}" {
@@ -264,19 +264,25 @@ func observationTime(value time.Time) string {
 	return value.UTC().Format(time.RFC3339Nano)
 }
 
-func (b *Builder) recordObservedService(source, scope string, target model.ObservationTarget) string {
+func (b *Builder) recordObservedService(origin model.ObservationOrigin, target model.ObservationTarget) string {
 	if target.Endpoint == "" || target.Service == "" {
 		return ""
 	}
-	fields := []string{scope, target.Ref, target.Endpoint}
-	if source != "" {
-		fields = append(fields, source)
+	fields := []string{origin.Scope, target.Ref, target.Endpoint}
+	if origin.Source != "" {
+		fields = append(fields, origin.Source)
+	}
+	if origin.NetworkID != "" {
+		fields = append(fields, "network", origin.NetworkID)
 	}
 	identity, _ := json.Marshal(fields)
 	ref := "service:" + uuid.NewSHA1(uuid.NameSpaceURL, identity).String()
 	service, exists := b.services[ref]
 	if !exists {
 		service = cdx.Service{BOMRef: ref, Name: target.Service, Endpoints: &[]string{target.Endpoint}}
+		if origin.NetworkID != "" {
+			service.Properties = &[]cdx.Property{{Name: "cbom-lens:network:id", Value: origin.NetworkID}}
+		}
 	} else if service.Name != target.Service {
 		// Keep conflicting claims in their own occurrences and use the
 		// endpoint as the service label when the names disagree.
