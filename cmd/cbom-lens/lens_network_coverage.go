@@ -23,7 +23,11 @@ func (s Lens) scanPortInventories(ctx context.Context, inventories iter.Seq2[mod
 		if err != nil {
 			coverage.addReason(networkCoverageReason(err))
 			slog.ErrorContext(ctx, "port scan failed", "error", err)
-			continue
+			// An interrupted native result contains only confirmed port evidence.
+			interrupted := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+			if inventory.Source != model.NativeTCPScanSource || len(inventory.Ports) == 0 || !interrupted {
+				continue
+			}
 		}
 		s.emitPortInventory(ctx, inventory, detections)
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/netip"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
+	"github.com/OmniTrustILM/cbom-lens/internal/bom"
 	"github.com/OmniTrustILM/cbom-lens/internal/bundledopenssl"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 	"github.com/OmniTrustILM/cbom-lens/internal/stats"
@@ -213,21 +215,80 @@ func TestNetworkCoverageUsesReportedTCPProbeBounds(t *testing.T) {
 }
 
 func TestScanPortInventoriesRecordsEvidenceFromAnInterruptedResult(t *testing.T) {
-	lens := Lens{counter: stats.New(t.Name())}
 	start := time.Unix(1760000010, 0).UTC()
 	end := start.Add(time.Second)
-	result := model.Nmap{Ports: []model.NmapPort{
-		{Protocol: "tcp", PortNumber: 443, State: "open", ProbeStartedAt: start, ProbeEndedAt: end},
-	}}
-	detections := make(chan model.Detection, 1)
-	event := lens.scanPortInventories(t.Context(), func(yield func(model.Nmap, error) bool) {
-		yield(result, context.DeadlineExceeded)
-	}, detections)
-	require.Empty(t, detections)
-	require.Equal(t, stats.OutcomePartial, event.Outcome)
-	require.Equal(t, []stats.CoverageReason{stats.ReasonTimeout}, event.Reasons)
-	require.Equal(t, &stats.CoverageObservation{Available: stats.CoverageInterval{Start: &start, End: &end}}, event.Observation)
-	require.Equal(t, "1", maps.Collect(lens.counter.Stats())[t.Name()+"_sources_errors"])
+	for _, test := range []struct {
+		name, source string
+		err          error
+		reason       stats.CoverageReason
+		retain       bool
+	}{
+		{"native timeout", model.NativeTCPScanSource, context.DeadlineExceeded, stats.ReasonTimeout, true},
+		{"native cancellation", model.NativeTCPScanSource, context.Canceled, stats.ReasonCancelled, true},
+		{"external timeout", "NMAP", context.DeadlineExceeded, stats.ReasonTimeout, false},
+		{"native backend error", model.NativeTCPScanSource, errors.New("synthetic-private-error"), stats.ReasonReadError, false},
+	} {
+		for _, version := range []string{"1.6", "1.7"} {
+			t.Run(test.name+"/"+version, func(t *testing.T) {
+				prefix := strings.ReplaceAll(t.Name(), "/", "_")
+				counter := stats.New(prefix)
+				config := model.CBOM{Version: version, Extensions: []string{}}
+				lens, err := NewLens(t.Context(), counter, model.Scan{CBOM: config})
+				require.NoError(t, err)
+				result := model.Nmap{Address: "192.0.2.1", Status: "up", Source: test.source, Ports: []model.NmapPort{
+					{Protocol: "tcp", PortNumber: 2222, State: "open", ProbeStartedAt: start, ProbeEndedAt: end,
+						Service: model.NmapService{Name: "ssh"}, SSHHostKeys: []model.SSHHostKey{{Type: "ssh-ed25519", Bits: "256"}}},
+				}}
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if test.err == context.Canceled {
+					cancel()
+				}
+				detections := make(chan model.Detection, len(result.Ports))
+				event := lens.scanPortInventories(ctx, func(yield func(model.Nmap, error) bool) {
+					yield(result, test.err)
+				}, detections)
+				close(detections)
+				event.Kind, event.Scope = stats.SourceNetwork, stats.ScopeNetworkTarget
+				coverage := new(stats.Coverage)
+				coverage.Add(event)
+
+				builder, err := bom.NewBuilder(config)
+				require.NoError(t, err)
+				builder.WithCoverage(coverage)
+				for detection := range detections {
+					builder.AppendDetections(ctx, detection)
+				}
+				var output bytes.Buffer
+				require.NoError(t, builder.AsJSON(ctx, &output))
+				var doc cdx.BOM
+				require.NoError(t, json.Unmarshal(output.Bytes(), &doc))
+
+				report, value := sourceCoverageProperty(t, doc)
+				require.Len(t, report.Sources, 1)
+				require.Equal(t, stats.OutcomePartial, report.Sources[0].Outcome)
+				require.Equal(t, []stats.CoverageReason{test.reason}, report.Sources[0].Reasons)
+				require.Equal(t, &stats.CoverageObservation{Available: stats.CoverageInterval{Start: &start, End: &end}}, report.Sources[0].Observation)
+				require.NotContains(t, value, result.Address)
+				require.NotContains(t, value, "synthetic-private-error")
+
+				if test.retain {
+					require.NotNil(t, doc.Components)
+					index := slices.IndexFunc(*doc.Components, func(component cdx.Component) bool {
+						return component.Name == "ssh-ed25519"
+					})
+					require.NotEqual(t, -1, index)
+					requireTargetLocations(t, (*doc.Components)[index], "tcp://192.0.2.1:2222")
+				} else if doc.Components != nil {
+					require.Empty(t, *doc.Components)
+				}
+				counts := maps.Collect(counter.Stats())
+				require.Equal(t, "1", counts[prefix+"_sources_total"])
+				require.Equal(t, "1", counts[prefix+"_sources_errors"])
+			})
+		}
+	}
 }
 
 func targetScanBOM(t *testing.T, ports model.Ports, version, sourceErrors string) cdx.BOM {
