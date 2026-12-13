@@ -72,7 +72,8 @@ func TestBenchmarkPinnedWorkload(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := newResult(options{profile: benchmarkProfile}).Runs[0]
-	runVersion(&run, expandedFilesystem, fixtures, root, filepath.Join(out, "exact"), "", "unused", "unused", manifest)
+	scan := scanRun{out: filepath.Join(out, "exact"), scanner: "unused", checker: "unused"}
+	scan.filesystemVersion(&run, expandedFilesystem, fixtures, root, manifest)
 	if run.Scanner.State != "not-started" || len(run.Problems) != 1 || !strings.Contains(run.Problems[0], "has changed") {
 		t.Fatalf("same-size changed fixture reached the scanner: %+v", run)
 	}

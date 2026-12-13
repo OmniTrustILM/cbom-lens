@@ -148,7 +148,8 @@ func TestContainerPreflightDoesNotProveSourceExecution(t *testing.T) {
 		t.Run(result.Version, func(t *testing.T) {
 			out := t.TempDir()
 			result.Truth = truthPath
-			runContainerVersion(&result, spec, fixtures.sentinelDigest, containerTestHost, out, "", binary, binary)
+			run := scanRun{out: out, scanner: binary, checker: binary}
+			run.containerVersion(&result, spec, fixtures.sentinelDigest, containerTestHost)
 			source := result.Sources[containerSource]
 			if !source.Prepared || !result.Scanner.succeeded() || result.Counters == nil || result.Counters.SourcesTotal != 1 ||
 				result.Counters.FilesTotal != 1 || source.Sentinels[0].Found || source.Outcome != incomplete ||

@@ -82,8 +82,8 @@ func configureOffline(r *runResult, out, engineSocket string) {
 		}
 	}
 	for i := range r.Runs {
-		copy := status
-		r.Runs[i].OfflineAttempts = &copy
+		attempts := status
+		r.Runs[i].OfflineAttempts = &attempts
 		r.Runs[i].offlineTracer = tracer
 	}
 }

@@ -123,6 +123,10 @@ func loadBenchmarkWorkload(path string, fixtures fixtureSet) (benchmarkWorkload,
 	return recipe, raw, nil
 }
 
+func (s *benchmarkSample) hasOutput() bool {
+	return s != nil && s.Measurement != nil && s.Measurement.BOMBytes != nil && *s.Measurement.BOMBytes != 0
+}
+
 func runBenchmark(repo, out string, r *runResult, opts options, selected profile, fixtures fixtureSet, manifest string) error {
 	recipe, raw, err := loadBenchmarkWorkload(filepath.Join(filepath.Dir(manifest), benchmarkRecipe), fixtures)
 	if err != nil {
@@ -134,7 +138,7 @@ func runBenchmark(repo, out string, r *runResult, opts options, selected profile
 	}
 	r.Benchmark.Recipe = &fixture{Path: savedRecipe, SHA256: digest(raw)}
 	r.Benchmark.Workload = &recipe
-	return buildAndScanVersions(repo, out, r, opts, manifest, func(result *versionResult, coverDir, scanner, checker string) {
+	return buildAndScanVersions(repo, out, r, opts, manifest, func(result *versionResult, run scanRun) {
 		result.Truth, result.TruthSHA256 = manifest, fixtures.manifestHash
 		result.Sources[0].Scope = r.FilesystemRoot
 		dir := filepath.Join(out, result.Benchmark.Directory)
@@ -142,7 +146,8 @@ func runBenchmark(repo, out string, r *runResult, opts options, selected profile
 			result.Problems = append(result.Problems, err.Error())
 			return
 		}
-		runVersion(result, selected, fixtures, r.FilesystemRoot, dir, coverDir, scanner, checker, manifest)
+		run.out = dir
+		run.filesystemVersion(result, selected, fixtures, r.FilesystemRoot, manifest)
 	})
 }
 

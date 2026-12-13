@@ -93,6 +93,22 @@ func readContainerSpec(truthPath string) (containerSpec, fixtureSet, error) {
 	return spec, fixtures, nil
 }
 
+func runImageProfile(repo, out string, r *runResult, opts options, selected profile) error {
+	manifest := filepath.Join(repo, corpusDir, "testdata", selected.root, selected.manifest)
+	container, fingerprint, skip, err := prepareContainerProfile(r, manifest, out, os.Getenv("DOCKER_HOST"))
+	if skip || err != nil {
+		return err
+	}
+	host := r.BackendPreflight.Path
+	if isPassive(opts.profile) {
+		engineSocket, _ := localContainerHost(host, runtime.GOOS)
+		configureOffline(r, out, engineSocket)
+	}
+	return buildAndScanVersions(repo, out, r, opts, manifest, func(result *versionResult, run scanRun) {
+		run.containerVersion(result, container, fingerprint, host)
+	})
+}
+
 func prepareContainerProfile(r *runResult, truthPath, out, host string) (containerSpec, string, bool, error) {
 	spec, fixtures, err := readContainerSpec(truthPath)
 	if err != nil {
@@ -258,7 +274,7 @@ func (spec containerSpec) verifyImage(image client.ImageInspectResult) error {
 	return nil
 }
 
-func runContainerVersion(result *versionResult, spec containerSpec, fingerprint, host, out, coverDir, scanner, checker string) {
+func (run scanRun) containerVersion(result *versionResult, spec containerSpec, fingerprint, host string) {
 	source := &result.Sources[containerSource]
 	source.Outcome, source.Reason, source.Prepared = "", "", true
 	source.Sentinels = []sentinel{{
@@ -266,5 +282,5 @@ func runContainerVersion(result *versionResult, spec containerSpec, fingerprint,
 		SHA256:   fingerprint,
 	}}
 	conf := fmt.Sprintf(containerConfig, containerName, strconv.Quote(host), strconv.Quote(spec.Reference), result.Version)
-	scanVersion(result, []*sourceResult{source}, out, out, coverDir, scanner, checker, conf, result.Truth, containerProfile, "DOCKER_HOST="+host)
+	run.scanVersion(result, []*sourceResult{source}, run.out, conf, result.Truth, containerProfile, "DOCKER_HOST="+host)
 }

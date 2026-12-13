@@ -86,7 +86,8 @@ func TestRegistryMissingSeededOccurrenceFails(t *testing.T) {
 			out := t.TempDir()
 			location := strings.Replace(registryReferenceLocation, "-reference/", "-fixture-test/", 1)
 			result.Truth = "registry.truth.json"
-			runRegistryVersion(&result, &registryEvidence{Key: registryTestKey, Location: location}, fixtureDigest, out, "", binary, binary)
+			run := scanRun{out: out, scanner: binary, checker: binary}
+			run.registryVersion(&result, &registryEvidence{Key: registryTestKey, Location: location}, fixtureDigest)
 			source := result.Sources[registrySource]
 			if !result.Scanner.succeeded() || result.Counters == nil || *result.Counters != (counters{SourcesTotal: 1, FilesTotal: 1}) ||
 				!source.Required || !source.Prepared || source.Sentinels[0].Found || source.Outcome != incomplete ||

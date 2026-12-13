@@ -122,9 +122,19 @@ func traceLinux(engineSocket string, args []string) (traceEnvelope, error) {
 	return collectTrace(pid, engineSocket)
 }
 
-func collectTrace(root int, engineSocket string) (trace traceEnvelope, err error) {
-	observed := map[int]bool{root: true}
-	awaitingExit := make(map[int]bool)
+type traceSession struct {
+	root         int
+	engineSocket string
+	observed     map[int]bool
+	awaitingExit map[int]bool
+	trace        traceEnvelope
+}
+
+func collectTrace(root int, engineSocket string) (traceEnvelope, error) {
+	session := traceSession{
+		root: root, engineSocket: engineSocket,
+		observed: map[int]bool{root: true}, awaitingExit: make(map[int]bool),
+	}
 	for {
 		var state unix.WaitStatus
 		pid, err := waitTraceTask(-1, &state, unix.WALL)
@@ -132,45 +142,14 @@ func collectTrace(root int, engineSocket string) (trace traceEnvelope, err error
 			break
 		}
 		if err != nil {
-			return trace, err
+			return session.trace, err
 		}
-		if state.Exited() || state.Signaled() {
-			if awaitingExit[pid] {
-				return trace, fmt.Errorf("task exited during an observed attempt")
-			}
-			if pid == root {
-				code := state.ExitStatus()
-				trace.Scanner = processResult{State: "exited", Exit: &code}
-			}
-			delete(observed, pid)
-			continue
-		}
-		if !state.Stopped() {
-			return trace, fmt.Errorf("unexpected traced task wait status")
-		}
-		signal := state.StopSignal()
-		switch {
-		case signal == unix.SIGTRAP|0x80:
-			if err := readSyscall(pid, engineSocket, awaitingExit, &trace.Attempts); err != nil {
-				return trace, err
-			}
-			signal = 0
-		case state.TrapCause() > 0:
-			cause := state.TrapCause()
-			if cause == unix.PTRACE_EVENT_FORK || cause == unix.PTRACE_EVENT_VFORK || cause == unix.PTRACE_EVENT_CLONE {
-				trace.Attempts.DescendantTasks++
-			}
-			signal = 0
-		case !observed[pid] && signal == unix.SIGSTOP:
-			// Linux auto-attaches descendants at their first stop.
-			signal = 0
-		}
-		observed[pid] = true
-		if err := unix.PtraceSyscall(pid, int(signal)); err != nil {
-			return trace, err
+		if err := session.observe(pid, state); err != nil {
+			return session.trace, err
 		}
 	}
-	if trace.Scanner.Exit == nil || len(observed) != 0 || len(awaitingExit) != 0 {
+	trace := session.trace
+	if trace.Scanner.Exit == nil || len(session.observed) != 0 || len(session.awaitingExit) != 0 {
 		return trace, fmt.Errorf("process-tree trace ended before all tasks completed")
 	}
 	trace.Attempts.Status = "passed"
@@ -179,6 +158,48 @@ func collectTrace(root int, engineSocket string) (trace traceEnvelope, err error
 		trace.Attempts.Reason = "process tree made unexpected connection or datagram attempts"
 	}
 	return trace, nil
+}
+
+func (s *traceSession) observe(pid int, state unix.WaitStatus) error {
+	if state.Exited() || state.Signaled() {
+		if s.awaitingExit[pid] {
+			return fmt.Errorf("task exited during an observed attempt")
+		}
+		if pid == s.root {
+			code := state.ExitStatus()
+			s.trace.Scanner = processResult{State: "exited", Exit: &code}
+		}
+		delete(s.observed, pid)
+		return nil
+	}
+	if !state.Stopped() {
+		return fmt.Errorf("unexpected traced task wait status")
+	}
+	signal, err := s.signalToResume(pid, state)
+	if err != nil {
+		return err
+	}
+	s.observed[pid] = true
+	return unix.PtraceSyscall(pid, int(signal))
+}
+
+func (s *traceSession) signalToResume(pid int, state unix.WaitStatus) (unix.Signal, error) {
+	signal := state.StopSignal()
+	switch {
+	case signal == unix.SIGTRAP|0x80:
+		return 0, readSyscall(pid, s.engineSocket, s.awaitingExit, &s.trace.Attempts)
+	case state.TrapCause() > 0:
+		switch state.TrapCause() {
+		case unix.PTRACE_EVENT_FORK, unix.PTRACE_EVENT_VFORK, unix.PTRACE_EVENT_CLONE:
+			s.trace.Attempts.DescendantTasks++
+		}
+		return 0, nil
+	case !s.observed[pid] && signal == unix.SIGSTOP:
+		// Linux auto-attaches descendants at their first stop.
+		return 0, nil
+	default:
+		return signal, nil
+	}
 }
 
 func waitTraceTask(pid int, state *unix.WaitStatus, options int) (int, error) {
@@ -210,31 +231,41 @@ func readSyscall(pid int, engineSocket string, pending map[int]bool, result *off
 		if read < 80 || (runtime.GOARCH == "amd64" && value&0x40000000 != 0) {
 			return fmt.Errorf("incomplete or unsupported syscall entry metadata")
 		}
-		switch value {
-		case unix.SYS_CONNECT, unix.SYS_SENDTO, unix.SYS_SENDMSG, unix.SYS_SENDMMSG:
-			result.Attempts++
-			pending[pid] = true
-			if value == unix.SYS_CONNECT && isEngineConnection(pid, engineSocket,
-				binary.NativeEndian.Uint64(info[40:48]), binary.NativeEndian.Uint64(info[48:56])) {
-				result.EngineAttempts++
-			} else {
-				result.Unexpected++
-			}
-		case unix.SYS_IO_URING_SETUP, unix.SYS_IO_URING_ENTER:
-			return fmt.Errorf("attempt tracing could not account for io_uring operations")
-		}
+		return countSyscallEntry(pid, engineSocket, pending, result, value, info[:])
 	case 2: // PTRACE_SYSCALL_INFO_EXIT
-		if pending[pid] {
-			if read < 33 {
-				return fmt.Errorf("incomplete syscall exit metadata")
-			}
-			if info[32] != 0 {
-				result.FailedAttempts++
-			}
-			delete(pending, pid)
-		}
+		return countSyscallExit(pid, pending, result, read, info[32])
 	default:
 		return fmt.Errorf("unknown syscall stop in trace")
+	}
+}
+
+func countSyscallExit(pid int, pending map[int]bool, result *offlineAttemptResult, size uintptr, isError byte) error {
+	if !pending[pid] {
+		return nil
+	}
+	if size < 33 {
+		return fmt.Errorf("incomplete syscall exit metadata")
+	}
+	if isError != 0 {
+		result.FailedAttempts++
+	}
+	delete(pending, pid)
+	return nil
+}
+
+func countSyscallEntry(pid int, engineSocket string, pending map[int]bool, result *offlineAttemptResult, number uint64, info []byte) error {
+	switch number {
+	case unix.SYS_CONNECT, unix.SYS_SENDTO, unix.SYS_SENDMSG, unix.SYS_SENDMMSG:
+		result.Attempts++
+		pending[pid] = true
+		if number == unix.SYS_CONNECT && isEngineConnection(pid, engineSocket,
+			binary.NativeEndian.Uint64(info[40:48]), binary.NativeEndian.Uint64(info[48:56])) {
+			result.EngineAttempts++
+		} else {
+			result.Unexpected++
+		}
+	case unix.SYS_IO_URING_SETUP, unix.SYS_IO_URING_ENTER:
+		return fmt.Errorf("attempt tracing could not account for io_uring operations")
 	}
 	return nil
 }

@@ -102,6 +102,19 @@ func portsEnabled(profile string) bool {
 	return profile == listenerProfile || profile == mixedProfile
 }
 
+func runLiveProfile(repo, out string, r *runResult, opts options, selected profile) error {
+	var live liveListeners
+	defer live.close()
+	manifest := filepath.Join(repo, corpusDir, "testdata", selected.root, selected.manifest)
+	skip, err := prepareLiveProfile(opts, r, &live, manifest, out)
+	if skip || err != nil {
+		return err
+	}
+	return buildAndScanVersions(repo, out, r, opts, manifest, func(result *versionResult, run scanRun) {
+		run.liveVersion(result, live, opts, r.FilesystemRoot)
+	})
+}
+
 func prepareLiveProfile(opts options, r *runResult, live *liveListeners, scenarioPath, out string) (bool, error) {
 	raw, err := os.ReadFile(scenarioPath)
 	if err != nil {
@@ -161,7 +174,7 @@ func markPortsSkip(r *runResult, reason string) {
 	}
 }
 
-func runLiveVersion(result *versionResult, live liveListeners, opts options, root, out, coverDir, scanner, checker string) {
+func (run scanRun) liveVersion(result *versionResult, live liveListeners, opts options, root string) {
 	source := &result.Sources[1]
 	source.Outcome, source.Reason = "", ""
 	source.Scope = loopback + " TCP ports " + live.ports()
@@ -170,7 +183,7 @@ func runLiveVersion(result *versionResult, live liveListeners, opts options, roo
 		source.Sentinels = append(source.Sentinels, sentinel{Location: entry.Target, SHA256: live.evidence.CertificateSHA256})
 	}
 	sources := []*sourceResult{source}
-	profile, dir := "ports", out
+	profile, dir := "ports", run.out
 	mixed := opts.profile == mixedProfile
 	if mixed {
 		filesystem := &result.Sources[0]
@@ -186,7 +199,7 @@ func runLiveVersion(result *versionResult, live liveListeners, opts options, roo
 		source.ExpectedCounters = &counters{SourcesTotal: 1}
 	}
 	conf := fmt.Sprintf(portsConfig, mixed, strconv.Quote(opts.nmap), live.ports(), result.Version)
-	scanVersion(result, sources, dir, out, coverDir, scanner, checker, conf, filepath.Join(out, result.Truth), profile)
+	run.scanVersion(result, sources, dir, conf, filepath.Join(run.out, result.Truth), profile)
 }
 
 func (l *liveListeners) close() {

@@ -135,46 +135,57 @@ func newResult(opts options) runResult {
 		SchemaVersion: 1, Profile: opts.profile, Detector: opts.detector, DetectorSelection: unsupported,
 		Backend: "local filesystem", Fixtures: []fixture{},
 	}
+	switch opts.profile {
+	case listenerProfile:
+		r.Backend = "explicit Nmap TLS scripts"
+	case mixedProfile:
+		r.Backend = "local filesystem and explicit Nmap TLS scripts"
+	case containerProfile, passiveImage:
+		r.Backend = "local Docker-compatible engine"
+	case registryProfile, passiveRegistry:
+		r.Backend = "native Windows Registry"
+	}
 	for _, version := range versions {
-		result := versionResult{
-			Version: version, SemanticStatus: incomplete,
-			Scanner: processResult{State: "not-started"}, Checker: processResult{State: "not-started"},
-			Sources: []sourceResult{
-				{Source: "filesystem", Required: true, Outcome: incomplete, Reason: "run did not reach source preparation"},
-				{Source: "ports", Outcome: outOfProfile},
-				{Source: "containers", Outcome: outOfProfile},
-				{Source: "registry", Outcome: outOfProfile},
-			},
-		}
-		if portsEnabled(opts.profile) {
-			r.Backend = "explicit Nmap TLS scripts"
-			if opts.profile == listenerProfile {
-				result.Sources[0] = sourceResult{Source: "filesystem", Outcome: outOfProfile}
-			} else {
-				r.Backend = "local filesystem and explicit Nmap TLS scripts"
-			}
-			result.Sources[1] = sourceResult{Source: "ports", Required: true, Outcome: incomplete, Reason: "run did not reach source preparation"}
-			result.Unsupported = []string{"client negotiation, observation method, side and time in the emitted CBOM"}
-			if version == "1.6" {
-				result.Unsupported = append(result.Unsupported, "endpoint ownership of the live TLS version-level suite and certificate links")
-			}
-		}
-		if opts.profile == containerProfile || opts.profile == passiveImage {
-			r.Backend = "local Docker-compatible engine"
-			result.Sources[0] = sourceResult{Source: "filesystem", Outcome: outOfProfile}
-			result.Sources[containerSource] = sourceResult{Source: "containers", Required: true, Outcome: incomplete, Reason: "run did not reach source preparation"}
-		}
-		if opts.profile == registryProfile || opts.profile == passiveRegistry {
-			r.Backend = "native Windows Registry"
-			result.Sources[0] = sourceResult{Source: "filesystem", Outcome: outOfProfile}
-			result.Sources[registrySource] = sourceResult{Source: "registry", Required: true, Outcome: incomplete, Reason: "run did not reach source preparation"}
-		}
-		r.Runs = append(r.Runs, result)
+		r.Runs = append(r.Runs, newVersionResult(version, opts.profile))
 	}
 	if opts.profile == benchmarkProfile {
 		initializeBenchmark(&r)
 	}
 	return r
+}
+
+func newVersionResult(version, profile string) versionResult {
+	result := versionResult{
+		Version: version, SemanticStatus: incomplete,
+		Scanner: processResult{State: "not-started"}, Checker: processResult{State: "not-started"},
+		Sources: []sourceResult{
+			{Source: "filesystem", Outcome: outOfProfile},
+			{Source: "ports", Outcome: outOfProfile},
+			{Source: "containers", Outcome: outOfProfile},
+			{Source: "registry", Outcome: outOfProfile},
+		},
+	}
+	if portsEnabled(profile) {
+		result.Sources[1].requirePreparation()
+		result.Unsupported = []string{"client negotiation, observation method, side and time in the emitted CBOM"}
+		if version == "1.6" {
+			result.Unsupported = append(result.Unsupported, "endpoint ownership of the live TLS version-level suite and certificate links")
+		}
+	}
+	switch profile {
+	case listenerProfile:
+	case containerProfile, passiveImage:
+		result.Sources[containerSource].requirePreparation()
+	case registryProfile, passiveRegistry:
+		result.Sources[registrySource].requirePreparation()
+	default:
+		result.Sources[0].requirePreparation()
+	}
+	return result
+}
+
+func (s *sourceResult) requirePreparation() {
+	s.Required, s.Outcome, s.Reason = true, incomplete, "run did not reach source preparation"
 }
 
 func main() {
@@ -245,7 +256,6 @@ func makeOutputDir(repo, requested string) (string, error) {
 }
 
 func runProfiles(repo, out string, r *runResult, opts options) error {
-	selected := profiles[opts.profile]
 	corpus, err := corpusProvenance(repo)
 	if err != nil {
 		return err
@@ -256,89 +266,30 @@ func runProfiles(repo, out string, r *runResult, opts options) error {
 			r.Runs[i].OfflineAttempts = &offlineAttemptResult{Status: "unverified", Reason: "passive source preflight did not complete"}
 		}
 	}
-	var prepared fixtureSet
-	var manifest string
-	var listenerDir string
-	var live liveListeners
-	var container containerSpec
-	var fingerprint string
-	defer live.close()
-	switch {
-	case opts.profile == disclosureProfile:
+	selected := profiles[opts.profile]
+	switch opts.profile {
+	case disclosureProfile:
 		return runDisclosureProfile(repo, out, r, opts)
-	case portsEnabled(opts.profile):
-		listenerDir = filepath.Join(repo, corpusDir, "testdata", selected.root)
-		manifest = filepath.Join(listenerDir, selected.manifest)
-		skip, err := prepareLiveProfile(opts, r, &live, manifest, out)
-		if skip || err != nil {
-			return err
-		}
-	case opts.profile == containerProfile || opts.profile == passiveImage:
-		manifest = filepath.Join(repo, corpusDir, "testdata", selected.root, selected.manifest)
-		var skip bool
-		container, fingerprint, skip, err = prepareContainerProfile(r, manifest, out, os.Getenv("DOCKER_HOST"))
-		if skip || err != nil {
-			return err
-		}
-	case opts.profile == registryProfile || opts.profile == passiveRegistry:
-		if opts.profile == passiveRegistry {
-			configureOffline(r, out, "")
-		}
-		manifest = filepath.Join(repo, corpusDir, "testdata", selected.root, selected.manifest)
-		return withRegistryFixture(r, manifest, out, func(sample *registryEvidence, fingerprint, plantedTruth string) error {
-			return buildAndScanVersions(repo, out, r, opts, plantedTruth, func(result *versionResult, coverDir, scanner, checker string) {
-				runRegistryVersion(result, sample, fingerprint, out, coverDir, scanner, checker)
-			})
-		})
-	case selected.manifest == "":
-		r.FilesystemRoot = filepath.Join(out, selected.root)
-		if err := os.Mkdir(r.FilesystemRoot, 0700); err != nil {
-			return fmt.Errorf("create empty fixture root")
-		}
+	case listenerProfile, mixedProfile:
+		return runLiveProfile(repo, out, r, opts, selected)
+	case containerProfile, passiveImage:
+		return runImageProfile(repo, out, r, opts, selected)
+	case registryProfile, passiveRegistry:
+		return runRegistryProfile(repo, out, r, opts, selected)
 	default:
-		testdata := filepath.Join(repo, corpusDir, "testdata")
-		r.FilesystemRoot = filepath.Join(testdata, selected.root)
-		manifest = filepath.Join(testdata, selected.manifest)
-		prepared, err = loadFixtures(manifest, selected.root)
-		if err != nil {
-			return err
-		}
-		r.FixtureManifestSum, r.Fixtures = prepared.manifestHash, prepared.checksums
-		if selected.certificateEvidence != "" {
-			raw, err := os.ReadFile(filepath.Join(testdata, selected.certificateEvidence))
-			if err != nil {
-				return fmt.Errorf("read filesystem certificate evidence: %w", err)
-			}
-			if err := os.WriteFile(filepath.Join(out, selected.certificateEvidence), raw, 0600); err != nil {
-				return fmt.Errorf("save filesystem certificate evidence: %w", err)
-			}
-			prepared.certificateEvidence = &fixture{Path: selected.certificateEvidence, SHA256: digest(raw)}
-		}
+		return runFilesystemProfile(repo, out, r, opts, selected)
 	}
-	if opts.profile == benchmarkProfile {
-		return runBenchmark(repo, out, r, opts, selected, prepared, manifest)
-	}
-	if isPassive(opts.profile) {
-		var engineSocket string
-		if opts.profile == passiveImage {
-			engineSocket, _ = localContainerHost(r.BackendPreflight.Path, runtime.GOOS)
-		}
-		configureOffline(r, out, engineSocket)
-	}
-	return buildAndScanVersions(repo, out, r, opts, manifest, func(result *versionResult, coverDir, scanner, checker string) {
-		switch opts.profile {
-		case listenerProfile, mixedProfile:
-			runLiveVersion(result, live, opts, r.FilesystemRoot, out, coverDir, scanner, checker)
-		case containerProfile, passiveImage:
-			runContainerVersion(result, container, fingerprint, r.BackendPreflight.Path, out, coverDir, scanner, checker)
-		default:
-			runVersion(result, selected, prepared, r.FilesystemRoot, out, coverDir, scanner, checker, manifest)
-		}
-	})
+}
+
+type scanRun struct {
+	out      string
+	coverDir string
+	scanner  string
+	checker  string
 }
 
 func buildAndScanVersions(repo, out string, r *runResult, opts options, manifest string,
-	scan func(result *versionResult, coverDir, scanner, checker string),
+	scan func(result *versionResult, run scanRun),
 ) error {
 	var coverDir string
 	if opts.cover {
@@ -370,13 +321,14 @@ func buildAndScanVersions(repo, out string, r *runResult, opts options, manifest
 			return fmt.Errorf("checker build failed")
 		}
 	}
+	run := scanRun{out: out, coverDir: coverDir, scanner: scanner, checker: checker}
 	for index := range r.Runs {
-		scan(&r.Runs[index], coverDir, scanner, checker)
+		scan(&r.Runs[index], run)
 	}
 	return nil
 }
 
-func runVersion(result *versionResult, selected profile, fixtureSet fixtureSet, root, out, coverDir, scanner, checker, manifest string) {
+func (run scanRun) filesystemVersion(result *versionResult, selected profile, fixtureSet fixtureSet, root, manifest string) {
 	source := &result.Sources[0]
 	source.Outcome, source.Reason, source.Scope = "", "", root
 	source.DeliberatelyEmpty = manifest == ""
@@ -395,10 +347,10 @@ func runVersion(result *versionResult, selected profile, fixtureSet fixtureSet, 
 	}
 	source.Prepared = true
 	conf := fmt.Sprintf(config, result.Version)
-	scanVersion(result, []*sourceResult{source}, root, out, coverDir, scanner, checker, conf, manifest, "filesystem")
+	run.scanVersion(result, []*sourceResult{source}, root, conf, manifest, "filesystem")
 }
 
-func scanVersion(result *versionResult, sources []*sourceResult, dir, out, coverDir, scanner, checker, conf, manifest, profile string, extraEnv ...string) {
+func (run scanRun) scanVersion(result *versionResult, sources []*sourceResult, dir, conf, manifest, profile string, extraEnv ...string) {
 	defer func() {
 		for _, source := range sources {
 			source.assess(result.Scanner, result.Counters, len(sources), result.SemanticStatus)
@@ -408,15 +360,12 @@ func scanVersion(result *versionResult, sources []*sourceResult, dir, out, cover
 	if profile == "ports" || profile == mixedProfile {
 		timeout = 60 * time.Second
 	}
-	if !launchScanner(result, dir, out, coverDir, scanner, conf, timeout, nil, extraEnv...) {
+	if !run.launchScanner(result, dir, conf, timeout, nil, extraEnv...) {
 		return
 	}
-	bomPath := filepath.Join(out, result.Version+".cbom.json")
-	if !result.Scanner.succeeded() {
-		if result.Benchmark == nil || result.Benchmark.Measurement == nil ||
-			result.Benchmark.Measurement.BOMBytes == nil || *result.Benchmark.Measurement.BOMBytes == 0 {
-			return
-		}
+	bomPath := filepath.Join(run.out, result.Version+".cbom.json")
+	if !result.Scanner.succeeded() && !result.Benchmark.hasOutput() {
+		return
 	}
 	raw, err := os.ReadFile(bomPath)
 	if err != nil {
@@ -426,8 +375,7 @@ func scanVersion(result *versionResult, sources []*sourceResult, dir, out, cover
 	doc, err := readBOM(raw, result.Version)
 	if err != nil {
 		result.Problems = append(result.Problems, err.Error())
-	}
-	if err == nil {
+	} else {
 		result.Counters, err = doc.counters()
 		if err != nil {
 			result.Problems = append(result.Problems, err.Error())
@@ -435,11 +383,15 @@ func scanVersion(result *versionResult, sources []*sourceResult, dir, out, cover
 		ascribeSourceEvidence(doc, sources, result.Counters)
 	}
 	result.CheckerReport = result.Version + ".report.json"
-	reportPath := filepath.Join(out, result.CheckerReport)
+	reportPath := filepath.Join(run.out, result.CheckerReport)
 	if len(sources) == 1 && sources[0].DeliberatelyEmpty {
 		result.SemanticStatus = checkEmpty(raw, doc, result.Version, reportPath)
 		return
 	}
+	run.checkVersion(result, dir, manifest, profile, bomPath, reportPath)
+}
+
+func (run scanRun) checkVersion(result *versionResult, dir, manifest, profile, bomPath, reportPath string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	args := []string{"-manifest", manifest, "-profile", profile, "-bom", bomPath}
@@ -447,11 +399,11 @@ func scanVersion(result *versionResult, sources []*sourceResult, dir, out, cover
 		args = append(args, "-filesystem-root", dir)
 	}
 	if result.CertificateEvidence != nil {
-		args = append(args, "-certificate-evidence", filepath.Join(out, result.CertificateEvidence.Path))
+		args = append(args, "-certificate-evidence", filepath.Join(run.out, result.CertificateEvidence.Path))
 	}
-	cmd := exec.CommandContext(ctx, checker, args...)
+	cmd := exec.CommandContext(ctx, run.checker, args...)
 	cmd.Env = scannerEnv("")
-	result.Checker = execute(cmd, ctx, reportPath, filepath.Join(out, result.Version+".checker.log"))
+	result.Checker = execute(cmd, ctx, reportPath, filepath.Join(run.out, result.Version+".checker.log"))
 	if result.Checker.succeeded() {
 		result.SemanticStatus = "pass"
 	} else if result.Checker.State == "exited" && *result.Checker.Exit == 1 {
@@ -459,26 +411,26 @@ func scanVersion(result *versionResult, sources []*sourceResult, dir, out, cover
 	}
 }
 
-func launchScanner(result *versionResult, dir, out, coverDir, scanner, conf string, timeout time.Duration, capture *scannerCapture, extraEnv ...string) bool {
+func (run scanRun) launchScanner(result *versionResult, dir, conf string, timeout time.Duration, capture *scannerCapture, extraEnv ...string) bool {
 	if result.OfflineAttempts != nil {
 		conf = passiveOptions(conf)
 	}
 	result.Options = result.Version + ".options.yaml"
-	if err := os.WriteFile(filepath.Join(out, result.Options), []byte(conf), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(run.out, result.Options), []byte(conf), 0600); err != nil {
 		result.Problems = append(result.Problems, "write scanner configuration")
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd, tracePath := scannerCommand(ctx, result, scanner, out)
-	cmd.Dir, cmd.Env, cmd.Stdin = dir, append(scannerEnv(coverDir), extraEnv...), strings.NewReader(conf)
+	cmd, tracePath := scannerCommand(ctx, result, run.scanner, run.out)
+	cmd.Dir, cmd.Env, cmd.Stdin = dir, append(scannerEnv(run.coverDir), extraEnv...), strings.NewReader(conf)
 	if capture == nil {
 		var measured *benchmarkMeasurement
 		if result.Benchmark != nil {
 			measured = result.Benchmark.Measurement
 		}
-		result.Scanner = executeMeasured(cmd, ctx, filepath.Join(out, result.Version+".cbom.json"),
-			filepath.Join(out, result.Version+".scanner.log"), measured)
+		result.Scanner = executeMeasured(cmd, ctx, filepath.Join(run.out, result.Version+".cbom.json"),
+			filepath.Join(run.out, result.Version+".scanner.log"), measured)
 	} else {
 		result.Scanner = executeCommand(cmd, ctx, &capture.stdout, &capture.stderr, nil)
 	}

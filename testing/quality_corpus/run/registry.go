@@ -53,17 +53,22 @@ type registryEvidence struct {
 	CleanupStatus  string `json:"cleanupStatus,omitempty"`
 }
 
+func runRegistryProfile(repo, out string, r *runResult, opts options, selected profile) error {
+	if isPassive(opts.profile) {
+		configureOffline(r, out, "")
+	}
+	manifest := filepath.Join(repo, corpusDir, "testdata", selected.root, selected.manifest)
+	return withRegistryFixture(r, manifest, out, func(sample *registryEvidence, fingerprint, plantedTruth string) error {
+		return buildAndScanVersions(repo, out, r, opts, plantedTruth, func(result *versionResult, run scanRun) {
+			run.registryVersion(result, sample, fingerprint)
+		})
+	})
+}
+
 func withRegistryFixture(r *runResult, truthPath, out string, scan func(sample *registryEvidence, fingerprint, plantedTruth string) error) (err error) {
-	fixtures, err := loadFixtures(truthPath, "")
+	fixtures, data, err := loadRegistryFixture(truthPath)
 	if err != nil {
 		return err
-	}
-	if len(fixtures.checksums) != 1 || fixtures.checksums[0].Path != registryFixtureFile {
-		return fmt.Errorf("registry fixture manifest must pin %s", registryFixtureFile)
-	}
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(truthPath), registryFixtureFile))
-	if err != nil || digest(data) != fixtures.checksums[0].SHA256 {
-		return fmt.Errorf("registry fixture %s is unreadable or has changed", registryFixtureFile)
 	}
 	r.FixtureManifestSum, r.Fixtures = fixtures.manifestHash, fixtures.checksums
 	preflight := &preflightResult{Path: `HKCU\` + registryParent, Status: "failed"}
@@ -84,24 +89,13 @@ func withRegistryFixture(r *runResult, truthPath, out string, scan func(sample *
 	}
 	remove, err := plantRegistryValue(leaf, data)
 	if remove != nil {
-		defer func() {
-			if cleanupErr := remove(); cleanupErr != nil {
-				r.Registry.CleanupStatus = "failed"
-				for i := range r.Runs {
-					source := &r.Runs[i].Sources[registrySource]
-					source.Outcome, source.Reason = incomplete, "could not verify removal of the disposable Registry key"
-				}
-				err = errors.Join(err, fmt.Errorf("registry cleanup: %w", cleanupErr))
-				return
-			}
-			r.Registry.CleanupStatus = "verified-absent"
-		}()
+		defer func() { err = finishRegistryCleanup(r, remove, err) }()
 	}
-	if err != nil {
-		if remove == nil && errors.Is(err, os.ErrPermission) {
-			markRegistryUnavailable(r, environmentSkip, "permission to create a disposable HKCU key in the 64-bit view is unavailable")
-			return nil
-		}
+	switch {
+	case remove == nil && errors.Is(err, os.ErrPermission):
+		markRegistryUnavailable(r, environmentSkip, "permission to create a disposable HKCU key in the 64-bit view is unavailable")
+		return nil
+	case err != nil:
 		preflight.Reason = "could not plant the disposable Registry value"
 		return fmt.Errorf("registry preflight: %w", err)
 	}
@@ -131,6 +125,34 @@ func withRegistryFixture(r *runResult, truthPath, out string, scan func(sample *
 		source.Prepared, source.Reason = true, "scanner build or run did not complete"
 	}
 	return scan(r.Registry, fixtures.sentinelDigest, plantedTruth)
+}
+
+func loadRegistryFixture(truthPath string) (fixtureSet, []byte, error) {
+	fixtures, err := loadFixtures(truthPath, "")
+	if err != nil {
+		return fixtureSet{}, nil, err
+	}
+	if len(fixtures.checksums) != 1 || fixtures.checksums[0].Path != registryFixtureFile {
+		return fixtureSet{}, nil, fmt.Errorf("registry fixture manifest must pin %s", registryFixtureFile)
+	}
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(truthPath), registryFixtureFile))
+	if err != nil || digest(data) != fixtures.checksums[0].SHA256 {
+		return fixtureSet{}, nil, fmt.Errorf("registry fixture %s is unreadable or has changed", registryFixtureFile)
+	}
+	return fixtures, data, nil
+}
+
+func finishRegistryCleanup(r *runResult, remove func() error, runErr error) error {
+	if cleanupErr := remove(); cleanupErr != nil {
+		r.Registry.CleanupStatus = "failed"
+		for i := range r.Runs {
+			source := &r.Runs[i].Sources[registrySource]
+			source.Outcome, source.Reason = incomplete, "could not verify removal of the disposable Registry key"
+		}
+		return errors.Join(runErr, fmt.Errorf("registry cleanup: %w", cleanupErr))
+	}
+	r.Registry.CleanupStatus = "verified-absent"
+	return runErr
 }
 
 func markRegistryUnavailable(r *runResult, status, reason string) {
@@ -177,11 +199,11 @@ func writeRegistryTruth(out, location string, raw, fixture []byte) (string, stri
 	return path, digest(raw), nil
 }
 
-func runRegistryVersion(result *versionResult, sample *registryEvidence, fingerprint, out, coverDir, scanner, checker string) {
+func (run scanRun) registryVersion(result *versionResult, sample *registryEvidence, fingerprint string) {
 	source := &result.Sources[registrySource]
 	source.Outcome, source.Reason, source.Prepared = "", "", true
 	source.ExpectedCounters = &counters{SourcesTotal: 1, FilesTotal: 1}
 	source.Sentinels = []sentinel{{Location: sample.Location, SHA256: fingerprint}}
 	conf := fmt.Sprintf(registryConfig, sample.Key, result.Version)
-	scanVersion(result, []*sourceResult{source}, out, out, coverDir, scanner, checker, conf, result.Truth, registryProfile)
+	run.scanVersion(result, []*sourceResult{source}, run.out, conf, result.Truth, registryProfile)
 }

@@ -209,7 +209,8 @@ func TestVersionRunner(t *testing.T) {
 		t.Fatal(err)
 	}
 	empty := newResult(options{profile: "empty-filesystem"}).Runs[0]
-	runVersion(&empty, profiles["empty-filesystem"], fixtureSet{}, root, out, "", testBinary, "", "")
+	scan := scanRun{out: out, scanner: testBinary, checker: testBinary}
+	scan.filesystemVersion(&empty, profiles["empty-filesystem"], fixtureSet{}, root, "")
 	if empty.Sources[0].Outcome != executedPassed || empty.SemanticStatus != "pass" {
 		t.Fatalf("empty run = %+v", empty)
 	}
@@ -223,12 +224,12 @@ func TestVersionRunner(t *testing.T) {
 	}
 	fixtures := fixtureSet{checksums: []fixture{{"shared.pem", digest(input)}}, sentinelDigest: fixtureDigest}
 	nonempty := newResult(options{profile: "filesystem"}).Runs[1]
-	runVersion(&nonempty, profiles["filesystem"], fixtures, root, out, "", testBinary, testBinary, "truth.json")
+	scan.filesystemVersion(&nonempty, profiles["filesystem"], fixtures, root, "truth.json")
 	if nonempty.Sources[0].Outcome != executedFailed || nonempty.SemanticStatus != "fail" {
 		t.Fatalf("nonempty run = %+v", nonempty)
 	}
 	nonempty = newResult(options{profile: "filesystem"}).Runs[0]
-	runVersion(&nonempty, profiles["filesystem"], fixtures, filepath.Join(root, "missing"), out, "", testBinary, testBinary, "truth.json")
+	scan.filesystemVersion(&nonempty, profiles["filesystem"], fixtures, filepath.Join(root, "missing"), "truth.json")
 	if nonempty.Sources[0].Outcome != incomplete || nonempty.Scanner.State != "not-started" || len(nonempty.Problems) != 1 {
 		t.Fatalf("failed fixture preparation = %+v", nonempty)
 	}

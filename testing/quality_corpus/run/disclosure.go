@@ -88,8 +88,8 @@ func runDisclosureProfile(repo, out string, r *runResult, opts options) (runErr 
 		return fmt.Errorf("load offline CycloneDX schemas for disclosure check")
 	}
 	configureOffline(r, out, "")
-	return buildAndScanVersions(repo, out, r, opts, "", func(result *versionResult, coverDir, scanner, _ string) {
-		runDisclosureVersion(result, r.DisclosureFixtures, r.disclosureProbe, validator, root, out, coverDir, scanner)
+	return buildAndScanVersions(repo, out, r, opts, "", func(result *versionResult, run scanRun) {
+		run.disclosureVersion(result, r.DisclosureFixtures, r.disclosureProbe, validator, root)
 	})
 }
 
@@ -119,34 +119,12 @@ func plantDisclosureFixtures(root, path string, r *runResult) ([]disclosure.Fixt
 		if err != nil {
 			return nil, err
 		}
-		path := filepath.Join(root, f.File)
-		if err := os.WriteFile(path, f.Input, 0600); err != nil {
-			return nil, fmt.Errorf("plant %s", f.ID)
+		file, evidence, err := plantDisclosureFixture(root, f, detector)
+		if err != nil {
+			return nil, err
 		}
-		planted, err := os.ReadFile(path)
-		checksum := digest(f.Input)
-		if err != nil || digest(planted) != checksum {
-			return nil, fmt.Errorf("verify planted bytes for %s", f.ID)
-		}
-		offset := bytes.Index(planted, f.Copy)
-		if offset < 0 || bytes.Count(planted[:offset], []byte{'\n'})+1 != f.Line {
-			return nil, fmt.Errorf("verify the planted position for %s", f.ID)
-		}
-		matches := detector.DetectString(string(planted))
-		found := slices.IndexFunc(matches, func(finding report.Finding) bool {
-			return finding.RuleID == f.Rule && f.MatchesFinding(finding.Secret)
-		})
-		if found < 0 || matches[found].StartLine <= 0 {
-			return nil, fmt.Errorf("independent gitleaks finding or start line missing for %s", f.ID)
-		}
-		if f.Material == "private-key" && !disclosure.ValidPrivateKey(planted) {
-			return nil, fmt.Errorf("independent PKCS#8 inspection failed for %s", f.ID)
-		}
-		r.Fixtures = append(r.Fixtures, fixture{Path: f.File, SHA256: checksum})
-		r.DisclosureFixtures = append(r.DisclosureFixtures, disclosureEvidence{
-			FixtureID: f.ID, Rule: f.Rule, Material: f.Material, file: f.File,
-			Line: f.Line, Offset: offset, DetectorLine: matches[found].StartLine,
-		})
+		r.Fixtures = append(r.Fixtures, file)
+		r.DisclosureFixtures = append(r.DisclosureFixtures, evidence)
 		fixtures = append(fixtures, f)
 	}
 	if err := verifyFixtures(root, r.Fixtures); err != nil {
@@ -155,7 +133,37 @@ func plantDisclosureFixtures(root, path string, r *runResult) ([]disclosure.Fixt
 	return fixtures, nil
 }
 
-func runDisclosureVersion(result *versionResult, fixtures []disclosureEvidence, probe disclosure.Probe, validator bom.Validator, root, out, coverDir, scanner string) {
+func plantDisclosureFixture(root string, f disclosure.Fixture, detector *detect.Detector) (fixture, disclosureEvidence, error) {
+	path := filepath.Join(root, f.File)
+	if err := os.WriteFile(path, f.Input, 0600); err != nil {
+		return fixture{}, disclosureEvidence{}, fmt.Errorf("plant %s", f.ID)
+	}
+	planted, err := os.ReadFile(path)
+	checksum := digest(f.Input)
+	if err != nil || digest(planted) != checksum {
+		return fixture{}, disclosureEvidence{}, fmt.Errorf("verify planted bytes for %s", f.ID)
+	}
+	offset := bytes.Index(planted, f.Copy)
+	if offset < 0 || bytes.Count(planted[:offset], []byte{'\n'})+1 != f.Line {
+		return fixture{}, disclosureEvidence{}, fmt.Errorf("verify the planted position for %s", f.ID)
+	}
+	matches := detector.DetectString(string(planted))
+	found := slices.IndexFunc(matches, func(finding report.Finding) bool {
+		return finding.RuleID == f.Rule && f.MatchesFinding(finding.Secret)
+	})
+	if found < 0 || matches[found].StartLine <= 0 {
+		return fixture{}, disclosureEvidence{}, fmt.Errorf("independent gitleaks finding or start line missing for %s", f.ID)
+	}
+	if f.Material == "private-key" && !disclosure.ValidPrivateKey(planted) {
+		return fixture{}, disclosureEvidence{}, fmt.Errorf("independent PKCS#8 inspection failed for %s", f.ID)
+	}
+	return fixture{Path: f.File, SHA256: checksum}, disclosureEvidence{
+		FixtureID: f.ID, Rule: f.Rule, Material: f.Material, file: f.File,
+		Line: f.Line, Offset: offset, DetectorLine: matches[found].StartLine,
+	}, nil
+}
+
+func (run scanRun) disclosureVersion(result *versionResult, fixtures []disclosureEvidence, probe disclosure.Probe, validator bom.Validator, root string) {
 	gate := result.Disclosure
 	gate.Reason = "scanner artifacts could not be checked"
 	source := &result.Sources[0]
@@ -170,10 +178,10 @@ func runDisclosureVersion(result *versionResult, fixtures []disclosureEvidence, 
 	defer func() { source.assess(result.Scanner, result.Counters, 1, result.SemanticStatus) }()
 	conf := fmt.Sprintf(config, result.Version)
 	var capture scannerCapture
-	if !launchScanner(result, root, out, coverDir, scanner, conf, 30*time.Second, &capture) {
+	if !run.launchScanner(result, root, conf, 30*time.Second, &capture) {
 		return
 	}
-	if !exportDisclosureOutputs(capture, out, result.Version, probe, gate) {
+	if !exportDisclosureOutputs(capture, run.out, result.Version, probe, gate) {
 		return
 	}
 	if !result.Scanner.succeeded() {
@@ -240,17 +248,18 @@ func (doc ascribedBOM) materialOccurrences(material, location string, line, offs
 	var wrongPosition bool
 	var visit func(bomComponent)
 	visit = func(component bomComponent) {
-		if component.Type == "cryptographic-asset" && component.Crypto.Kind == "related-crypto-material" && component.Crypto.Material.Type == material {
-			for _, occurrence := range component.Evidence.Occurrences {
-				if occurrence.Location == location {
-					matching++
-					wrongPosition = wrongPosition || (occurrence.Line != nil && *occurrence.Line != line) ||
-						(occurrence.Offset != nil && *occurrence.Offset != offset)
-				}
-			}
-		}
 		for _, child := range component.Components {
 			visit(child)
+		}
+		if component.Type != "cryptographic-asset" || component.Crypto.Kind != "related-crypto-material" || component.Crypto.Material.Type != material {
+			return
+		}
+		for _, occurrence := range component.Evidence.Occurrences {
+			if occurrence.Location != location {
+				continue
+			}
+			matching++
+			wrongPosition = wrongPosition || !positionAgrees(occurrence.Line, line) || !positionAgrees(occurrence.Offset, offset)
 		}
 	}
 	if doc.Metadata.Component != nil {
@@ -263,4 +272,8 @@ func (doc ascribedBOM) materialOccurrences(material, location string, line, offs
 		return 0
 	}
 	return matching
+}
+
+func positionAgrees(actual *int, want int) bool {
+	return actual == nil || *actual == want
 }

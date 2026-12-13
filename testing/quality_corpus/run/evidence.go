@@ -183,38 +183,50 @@ func (doc ascribedBOM) counters() (*counters, error) {
 }
 
 func (doc ascribedBOM) hasSentinel(want sentinel) bool {
-	var visit func(bomComponent) bool
-	visit = func(component bomComponent) bool {
-		if component.Type == "cryptographic-asset" && component.Crypto.Kind == "certificate" {
-			var matchingHash bool
-			for _, hash := range component.Hashes {
-				if hash.Algorithm == "SHA-256" {
-					if !strings.EqualFold(hash.Digest, want.SHA256) {
-						return false
-					}
-					matchingHash = true
-				}
-			}
-			for _, occurrence := range component.Evidence.Occurrences {
-				if matchingHash && occurrence.Location == want.Location {
-					return true
-				}
-			}
-		}
-		for _, child := range component.Components {
-			if visit(child) {
-				return true
-			}
-		}
-		return false
-	}
-	if doc.Metadata.Component != nil && visit(*doc.Metadata.Component) {
+	if doc.Metadata.Component != nil && doc.Metadata.Component.hasSentinel(want) {
 		return true
 	}
 	for _, component := range doc.Components {
-		if visit(component) {
+		if component.hasSentinel(want) {
 			return true
 		}
 	}
 	return false
+}
+
+func (component bomComponent) hasSentinel(want sentinel) bool {
+	var matched bool
+	if component.Type == "cryptographic-asset" && component.Crypto.Kind == "certificate" {
+		var conflict bool
+		matched, conflict = component.matchFingerprint(want.SHA256)
+		if conflict {
+			return false
+		}
+	}
+	if matched {
+		for _, occurrence := range component.Evidence.Occurrences {
+			if occurrence.Location == want.Location {
+				return true
+			}
+		}
+	}
+	for _, child := range component.Components {
+		if child.hasSentinel(want) {
+			return true
+		}
+	}
+	return false
+}
+
+func (component bomComponent) matchFingerprint(want string) (matched, conflict bool) {
+	for _, hash := range component.Hashes {
+		if hash.Algorithm != "SHA-256" {
+			continue
+		}
+		if !strings.EqualFold(hash.Digest, want) {
+			return false, true
+		}
+		matched = true
+	}
+	return matched, false
 }
