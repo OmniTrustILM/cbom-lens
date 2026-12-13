@@ -210,9 +210,10 @@ func TestLensTLSConfigCoverageReportsInspectionFailures(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(incomplete, "tls.cnf"), []byte(config), 0o600))
 	const unresolvedSelector = "openssl_conf=init\n.include missing.part\n"
 	require.NoError(t, os.WriteFile(filepath.Join(unrecognized, "tls.cnf"), []byte(unresolvedSelector), 0o600))
-	longLine := bytes.Repeat([]byte{'x'}, 32<<10)
-	require.NoError(t, os.WriteFile(filepath.Join(longRecognized, "tls.cnf"), append([]byte(config), longLine...), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(longUnresolved, "tls.cnf"), append([]byte("openssl_conf=init\n"), longLine...), 0o600))
+	// Fill the diagnostic buffer before the overlong line is reached.
+	lateLimit := append(bytes.Repeat([]byte("invalid\n"), 64), bytes.Repeat([]byte{'x'}, 32<<10)...)
+	require.NoError(t, os.WriteFile(filepath.Join(longRecognized, "tls.cnf"), append([]byte(config), lateLimit...), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(longUnresolved, "tls.cnf"), append([]byte("openssl_conf=init\n"), lateLimit...), 0o600))
 
 	for _, version := range []string{"1.6", "1.7"} {
 		t.Run(version, func(t *testing.T) {

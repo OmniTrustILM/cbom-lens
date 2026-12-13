@@ -10,7 +10,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
@@ -54,7 +53,7 @@ func detectEntry(ctx context.Context, entry model.Entry, sourceID string) ([]mod
 	config, ok, err := discoverEntry(ctx, entry)
 	if err == nil && config.result.Incomplete {
 		err = errIncomplete
-		if slices.ContainsFunc(config.result.Issues, func(issue Issue) bool { return issue.Code == InputLimit }) {
+		if config.result.inputLimited {
 			err = ErrLimit
 		}
 	}
