@@ -42,6 +42,7 @@ filesystem:
 cbom:
   version: %q
   source_id: synthetic-source
+  extensions: []
 `, rootA, rootB, spec.String())
 			doc, events := scanDetectorSelection(t, cfg)
 			require.Equal(t, spec, doc.SpecVersion)
@@ -51,6 +52,34 @@ cbom:
 				{Source: "filesystem[0]", Detector: "leaks", Explicit: true, SkipReason: "disabled"},
 				{Source: "filesystem[1]", Detector: "x509", Requested: true, Enabled: true, Executed: true, Findings: new(1)},
 				{Source: "filesystem[1]", Detector: "pem", Requested: true, Enabled: true, SkipReason: "earlier_match"},
+			})
+
+			coverage, property := sourceCoverageProperty(t, doc)
+			require.NotContains(t, property, rootA)
+			require.NotContains(t, property, rootB)
+			require.Len(t, coverage.Sources, 2)
+			explicit, legacy := coverage.Sources[0], coverage.Sources[1]
+			require.Equal(t, "source-1", explicit.ID)
+			require.Equal(t, "source-2", legacy.ID)
+			require.Equal(t, stats.SelectionExplicit, explicit.Selection)
+			require.Equal(t, stats.SelectionLegacy, legacy.Selection)
+			for _, source := range coverage.Sources {
+				require.Equal(t, stats.SourceFilesystem, source.Kind)
+				require.Equal(t, stats.ScopeFilesystemRoot, source.Scope)
+				require.Equal(t, stats.OutcomeComplete, source.Outcome)
+				require.Equal(t, stats.CoverageCounts{
+					Considered: new(uint64(1)), Inspected: new(uint64(1)),
+					Excluded: new(uint64(0)), Failed: new(uint64(0)),
+				}, source.Counts)
+			}
+			require.Subset(t, explicit.Analyses, []stats.AnalysisEvidence{
+				{Name: stats.AnalysisX509, Requested: stats.StateYes, Enabled: stats.StateYes, Executed: stats.StateYes, Findings: new(uint64(0))},
+				{Name: stats.AnalysisPEM, Requested: stats.StateYes, Enabled: stats.StateYes, Executed: stats.StateYes, Findings: new(uint64(1))},
+				{Name: stats.AnalysisLeaks, Requested: stats.StateNo, Enabled: stats.StateNo, Executed: stats.StateNo, SkipReasons: []stats.CoverageReason{stats.ReasonDisabled}},
+			})
+			require.Subset(t, legacy.Analyses, []stats.AnalysisEvidence{
+				{Name: stats.AnalysisX509, Requested: stats.StateYes, Enabled: stats.StateYes, Executed: stats.StateYes, Findings: new(uint64(1))},
+				{Name: stats.AnalysisPEM, Requested: stats.StateYes, Enabled: stats.StateYes, Executed: stats.StateNo, SkipReasons: []stats.CoverageReason{stats.ReasonEarlierMatch}},
 			})
 
 			certs := detectorCertificates(doc)

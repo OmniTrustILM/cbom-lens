@@ -151,3 +151,29 @@ func TestBuildLocation_emptyKeyPath(t *testing.T) {
 	loc := registry.BuildLocation("HKCU", "64", "", "val")
 	assert.Equal(t, "registry://HKCU:64/val", loc)
 }
+
+func TestRegistryWalksReportInvalidFilterWithoutPaths(t *testing.T) {
+	cfg := model.Registry{Enabled: true, Include: model.RegistryFilter{Keys: []string{"["}}}
+	open := func(string, string, uint32) (registry.RegistryKey, error) {
+		t.Fatal("empty selection opened a Registry key")
+		return nil, nil
+	}
+	counter := stats.New(t.Name())
+	views := registry.SelectViews(cfg, 0x64, 0x32)
+	var scopedErrs []error
+	for scope, err := range registry.WalkScopes(t.Context(), counter, cfg, views, open) {
+		require.Nil(t, scope)
+		scopedErrs = append(scopedErrs, err)
+	}
+	require.Len(t, scopedErrs, 1)
+	require.ErrorContains(t, scopedErrs[0], "registry include.keys")
+
+	var errs []error
+	registry.WalkAll(t.Context(), counter, cfg, views, open, func(entry model.Entry, err error) bool {
+		require.Nil(t, entry)
+		errs = append(errs, err)
+		return true
+	})
+	require.Len(t, errs, 1)
+	require.ErrorContains(t, errs[0], "registry include.keys")
+}

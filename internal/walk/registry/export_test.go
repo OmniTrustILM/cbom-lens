@@ -6,6 +6,7 @@ package registry
 var Compile = compile
 var WalkKey = walkKey
 var WalkAll = walkAll
+var WalkScopes = walkScopes
 var SelectViews = selectViews
 var BuildLocation = buildLocation
 

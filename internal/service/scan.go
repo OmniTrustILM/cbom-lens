@@ -51,7 +51,8 @@ type Scan struct {
 	detectorSteps     []detectorStep
 	policy            *DetectorPolicy
 	readBytes         bool
-	entryDetector     func(context.Context, model.Entry) []model.Detection
+	entryDetector     func(context.Context, model.Entry) ([]model.Detection, error)
+	observeEntry      func(EntryExecution)
 	sourceID          string
 	counter           *stats.Stats
 	pool              sync.Pool
@@ -90,6 +91,16 @@ func New(limit int, counter *stats.Stats, detectors []Detector) *Scan {
 // WithEntryDetector adds source-aware analysis alongside the byte detectors.
 // The detector must be safe to run concurrently. Configure it before Do.
 func (s *Scan) WithEntryDetector(detect func(context.Context, model.Entry) []model.Detection) *Scan {
+	if detect == nil {
+		return s.WithReportingEntryDetector(nil)
+	}
+	return s.WithReportingEntryDetector(func(ctx context.Context, entry model.Entry) ([]model.Detection, error) {
+		return detect(ctx, entry), nil
+	})
+}
+
+// WithReportingEntryDetector reports inspection failures to observers while preserving the detections.
+func (s *Scan) WithReportingEntryDetector(detect func(context.Context, model.Entry) ([]model.Detection, error)) *Scan {
 	s.entryDetector = detect
 	return s
 }
@@ -100,6 +111,21 @@ func (s *Scan) WithSourceID(sourceID string) *Scan {
 	return s
 }
 
+// EntryExecution describes the completed processing of an input. A forwarded
+// iterator error has Mapped false and may cover a whole part of a source.
+type EntryExecution struct {
+	Mapped            bool
+	Inspected         bool
+	MissingCapability bool
+	Err               error
+}
+
+// WithEntryObserver receives entry outcomes on the scan iterator goroutine.
+func (s *Scan) WithEntryObserver(observe func(EntryExecution)) *Scan {
+	s.observeEntry = observe
+	return s
+}
+
 // Do scans entries in parallel. It forwards input errors and skips entries
 // with stat errors. Byte detectors only read files within the scan size limit.
 // Detections can be returned with an error from content scanning.
@@ -107,6 +133,12 @@ func (s *Scan) Do(parentCtx context.Context, seq iter.Seq2[model.Entry, error]) 
 	mapped := parallel.NewMap(parentCtx, s.limit, s.scan).Iter(seq)
 	return func(yield func([]model.Detection, error) bool) {
 		for result, err := range mapped {
+			if s.observeEntry != nil {
+				if err != nil {
+					result.entry.Err = errors.Join(result.entry.Err, err)
+				}
+				s.observeEntry(result.entry)
+			}
 			for _, execution := range result.executions {
 				s.policy.Observe(execution)
 			}
@@ -120,10 +152,11 @@ func (s *Scan) Do(parentCtx context.Context, seq iter.Seq2[model.Entry, error]) 
 type scanResult struct {
 	detections []model.Detection
 	executions []DetectorExecution
+	entry      EntryExecution
 }
 
 func (s *Scan) scan(ctx context.Context, entry model.Entry) (scanResult, error) {
-	var result scanResult
+	result := scanResult{entry: EntryExecution{Mapped: true}}
 	if r, ok := entry.(model.Releaser); ok {
 		defer r.Release()
 	}
@@ -141,8 +174,14 @@ func (s *Scan) scan(ctx context.Context, entry model.Entry) (scanResult, error) 
 	}
 	var entryDetections []model.Detection
 	if s.entryDetector != nil {
-		entryDetections = s.entryDetector(ctx, entry)
-		s.recordExecution(&result, model.DetectorTLSConfig, true, true, new(len(entryDetections)), "")
+		var entryErr error
+		entryDetections, entryErr = s.entryDetector(ctx, entry)
+		var findings *int
+		if entryErr == nil || len(entryDetections) != 0 {
+			findings = new(len(entryDetections))
+		}
+		s.recordExecution(&result, model.DetectorTLSConfig, true, true, findings, "")
+		result.entry.Err = entryErr
 	} else {
 		s.recordTLSSkip(&result, DetectorSkipDisabled)
 	}
@@ -250,6 +289,9 @@ func (s *Scan) detectStep(ctx context.Context, step detectorStep, entry model.En
 		s.recordExecution(result, step.name, true, true, new(0), "")
 	default:
 		s.recordExecution(result, step.name, true, true, nil, "")
+		if s.observeEntry != nil {
+			result.entry.Err = errors.Join(result.entry.Err, err)
+		}
 		return err
 	}
 	return nil

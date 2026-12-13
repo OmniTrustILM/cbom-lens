@@ -2,12 +2,14 @@ package nmap
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"iter"
 	"log/slog"
 	"net"
 	"net/netip"
+	"os/exec"
 	"slices"
 	"strconv"
 	"time"
@@ -19,6 +21,20 @@ import (
 
 	"github.com/Ullaakut/nmap/v4"
 )
+
+// ScanErrorCause maps scanner-specific failures to standard errors for reporting.
+func ScanErrorCause(err error) error {
+	switch {
+	case errors.Is(err, nmap.ErrScanTimeout):
+		return context.DeadlineExceeded
+	case errors.Is(err, nmap.ErrScanInterrupt):
+		return context.Canceled
+	case errors.Is(err, nmap.ErrNmapNotInstalled):
+		return exec.ErrNotFound
+	default:
+		return err
+	}
+}
 
 // Scanner is a wrapper on top of "github.com/Ullaakut/nmap/v4" Scanner
 type Scanner struct {

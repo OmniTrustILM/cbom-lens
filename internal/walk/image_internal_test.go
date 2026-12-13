@@ -37,7 +37,7 @@ func TestImageZIPMembers(t *testing.T) {
 	img, cacheDir := provenanceFixtureImage(t, "fixture:v1", "app.apk", archive)
 	var entries []model.Entry
 	globs := resolveZIPGlobs([]Option{WithZIPGlobs(nil, []string{"*.RSA", "*.txt"})})
-	for entry, err := range image1(t.Context(), stats.New(t.Name()), "podman", img, imageOrigin(img.Metadata, "fixture:v1"), globs) {
+	for entry, err := range image1(t.Context(), stats.New(t.Name()), "podman", img, imageOrigin(img.Metadata, "fixture:v1"), globs, nil) {
 		require.NoError(t, err)
 		entries = append(entries, entry)
 	}

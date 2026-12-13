@@ -42,6 +42,7 @@ type Lens struct {
 	targets     []netip.Prefix
 	converter   cdxprops.Converter
 	counter     *stats.Stats
+	coverage    *stats.Coverage
 	sourceID    string
 }
 
@@ -128,6 +129,7 @@ func (s Lens) WithDetectorObserver(observe func(service.DetectorExecution)) Lens
 func (s Lens) Do(ctx context.Context, out io.Writer) error {
 	g, ctx := errgroup.WithContext(ctx)
 	s.sourceID = localSourceID(s.config.CBOM.SourceID)
+	s.coverage = new(stats.Coverage)
 
 	b, err := bom.NewBuilder(s.config.CBOM)
 	if err != nil {
@@ -171,16 +173,21 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 
 	// Local port scans
 	for _, ip := range s.ips {
+		finish := make([]func(stats.CoverageEvent), len(s.nmaps))
+		for i := range finish {
+			finish[i] = s.coverage.Reserve(stats.SourceNetwork, stats.ScopeLoopback)
+		}
 		g.Go(func() error {
-			for _, n := range s.nmaps {
-				s.portScan(ctx, n, ip, probe, detections)
+			for i, n := range s.nmaps {
+				finish[i](s.portScan(ctx, n, ip, probe, detections))
 			}
 			return nil
 		})
 	}
 	if len(s.targets) != 0 {
+		finish := s.coverage.Reserve(stats.SourceNetwork, stats.ScopeNetworkTarget)
 		g.Go(func() error {
-			s.scanTargets(ctx, probe, detections)
+			finish(s.scanTargets(ctx, probe, detections))
 			return nil
 		})
 	}
@@ -189,7 +196,7 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 	close(detections)
 
 	<-processed
-	b = b.WithCounter(s.counter).WithGeneratorVersion(version)
+	b = b.WithCounter(s.counter).WithCoverage(s.coverage).WithGeneratorVersion(version)
 	err = b.AsJSON(ctx, out)
 	if err != nil {
 		return fmt.Errorf("formatting BOM as JSON: %w", err)
@@ -220,32 +227,19 @@ func (s Lens) nativeTargets() bool {
 	return len(s.targets) != 0 && s.config.Ports.Binary == "" && bundledopenssl.Available()
 }
 
-func (s Lens) scanTargets(ctx context.Context, probe *tlsprobe.Prober, detections chan<- model.Detection) {
-	s.counter.IncSources()
-	var inventories iter.Seq2[model.Nmap, error]
+func (s Lens) scanTargets(ctx context.Context, probe *tlsprobe.Prober, detections chan<- model.Detection) stats.CoverageEvent {
 	if s.nativeTargets() {
 		if probe == nil {
+			s.counter.IncSources()
 			s.counter.IncErrSources()
-			return
+			coverage := networkCoverage{reasons: []stats.CoverageReason{stats.ReasonCapabilityUnavailable}}
+			return coverage.finish(ctx)
 		}
-		inventories = portscan.ScanTargets(ctx, targetAddresses(ctx, s.targets), s.config.Ports.Ports, probe)
-	} else {
-		scanner := newNmapScanner(s.config.Ports)
-		inventories = scanner.ScanTargets(ctx, s.targets)
+		inventories := portscan.ScanTargets(ctx, targetAddresses(ctx, s.targets), s.config.Ports.Ports, probe)
+		return s.scanPortInventories(ctx, inventories, detections)
 	}
-
-	failed := false
-	for inventory, err := range inventories {
-		if err != nil {
-			failed = true
-			slog.ErrorContext(ctx, "port scan failed", "error", err)
-			continue
-		}
-		s.emitPortInventory(ctx, inventory, detections)
-	}
-	if failed {
-		s.counter.IncErrSources()
-	}
+	scanner := newNmapScanner(s.config.Ports)
+	return s.scanPortInventories(ctx, scanner.ScanTargets(ctx, s.targets), detections)
 }
 
 func targetAddresses(ctx context.Context, targets []netip.Prefix) iter.Seq[netip.Addr] {
@@ -286,15 +280,10 @@ func goScan(ctx context.Context, scanner *service.Scan, seq iter.Seq2[model.Entr
 	}
 }
 
-func (s Lens) portScan(ctx context.Context, scanner nmap.Scanner, ip netip.Addr, probe *tlsprobe.Prober, detections chan<- model.Detection) {
-	s.counter.IncSources()
-	inventory, err := s.portInventory(ctx, scanner, ip, probe)
-	if err != nil {
-		s.counter.IncErrSources()
-		slog.ErrorContext(ctx, "port scan failed", "error", err)
-		return
-	}
-	s.emitPortInventory(ctx, inventory, detections)
+func (s Lens) portScan(ctx context.Context, scanner nmap.Scanner, ip netip.Addr, probe *tlsprobe.Prober, detections chan<- model.Detection) stats.CoverageEvent {
+	return s.scanPortInventories(ctx, func(yield func(model.Nmap, error) bool) {
+		yield(s.portInventory(ctx, scanner, ip, probe))
+	}, detections)
 }
 
 func (s Lens) emitPortInventory(ctx context.Context, inventory model.Nmap, detections chan<- model.Detection) {

@@ -3,9 +3,11 @@ package registry
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"iter"
 	"net/url"
 	"regexp"
 	"strings"
@@ -97,12 +99,25 @@ func normaliseKey(keyPath string) string {
 func walkKey(
 	ctx context.Context,
 	key RegistryKey,
+	keyPath, hive, view string,
+	depth int,
+	cfg model.Registry,
+	c compiled,
+	yield func(model.Entry, error) bool,
+) bool {
+	return walkKeyScope(ctx, key, keyPath, hive, view, depth, cfg, c, nil, yield)
+}
+
+func walkKeyScope(
+	ctx context.Context,
+	key RegistryKey,
 	keyPath string,
 	hive string,
 	view string,
 	depth int,
 	cfg model.Registry,
 	c compiled,
+	excluded func(stats.CoverageReason),
 	yield func(model.Entry, error) bool,
 ) bool {
 	if ctx.Err() != nil {
@@ -145,6 +160,9 @@ func walkKey(
 					continue
 				}
 				if size > int64(cfg.MaxValueSize) {
+					if excluded != nil {
+						excluded(stats.ReasonSizeLimit)
+					}
 					continue
 				}
 			}
@@ -161,6 +179,9 @@ func walkKey(
 			// Exact post-read guard: the pre-read size is a byte count that for
 			// string types differs from the converted UTF-8 length, so re-check.
 			if cfg.MaxValueSize > 0 && len(data) > cfg.MaxValueSize {
+				if excluded != nil {
+					excluded(stats.ReasonSizeLimit)
+				}
 				continue
 			}
 			statName := name
@@ -211,7 +232,7 @@ func walkKey(
 			}
 			continue
 		}
-		cont := walkKey(ctx, subKey, subPath, hive, view, depth+1, cfg, c, yield)
+		cont := walkKeyScope(ctx, subKey, subPath, hive, view, depth+1, cfg, c, excluded, yield)
 		_ = subKey.Close()
 		if !cont {
 			return false
@@ -303,55 +324,82 @@ func selectViews(cfg model.Registry, access64, access32 uint32) []regView {
 	return views
 }
 
-// walkAll is the platform-neutral orchestration behind Walk: for each
-// configured path and view it opens the root key via open, walks it, updates
-// counter, and yields entries/errors. Per-path open errors are non-fatal and
-// skip to the next path/view. Extracted from the Windows Walk so the path/view
-// iteration can be unit-tested with a fake opener.
-func walkAll(
-	ctx context.Context,
-	counter *stats.Stats,
-	cfg model.Registry,
-	views []regView,
-	open func(hive, key string, access uint32) (RegistryKey, error),
-	yield func(model.Entry, error) bool,
-) {
-	if !cfg.Enabled {
-		return
-	}
-	c, err := compile(cfg)
-	if err != nil {
-		yield(nil, err)
-		return
-	}
-	for _, p := range cfg.Paths {
-		for _, view := range views {
-			if ctx.Err() != nil {
-				return
-			}
-			counter.IncSources()
-			k, err := open(p.Hive, p.Key, view.access)
-			if err != nil {
-				counter.IncErrSources()
-				if !yield(nil, fmt.Errorf("registry: open %s\\%s: %w", p.Hive, p.Key, err)) {
-					return
-				}
-				continue
-			}
-			countingYield := func(entry model.Entry, err error) bool {
-				if err != nil {
-					counter.IncErrFiles()
-				} else {
-					counter.IncFiles()
-				}
-				return yield(entry, err)
-			}
-			cont := walkKey(ctx, k, p.Key, p.Hive, view.label, 0, cfg, c, countingYield)
-			_ = k.Close()
-			if !cont {
+// ErrUnavailable means the Registry scanner is unavailable on this platform.
+var ErrUnavailable = errors.New("registry scanner is only supported on Windows")
+
+// Scope visits one configured Registry subtree and view. The optional
+// observer receives in-scope values omitted before entry scanning.
+type Scope func(excluded func(stats.CoverageReason)) iter.Seq2[model.Entry, error]
+
+type openRegistryKey func(hive, key string, access uint32) (RegistryKey, error)
+
+// walkAll preserves the flat walker for callers that do not track scopes.
+func walkAll(ctx context.Context, counter *stats.Stats, cfg model.Registry, views []regView, open openRegistryKey, yield func(model.Entry, error) bool) {
+	for scope, err := range walkScopes(ctx, counter, cfg, views, open) {
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		for entry, err := range scope(nil) {
+			if !yield(entry, err) {
 				return
 			}
 		}
+	}
+}
+
+// walkScopes keeps the Registry opener injectable so views and failures can
+// be exercised on any host.
+func walkScopes(ctx context.Context, counter *stats.Stats, cfg model.Registry, views []regView, open openRegistryKey) iter.Seq2[Scope, error] {
+	return func(yield func(Scope, error) bool) {
+		if !cfg.Enabled {
+			return
+		}
+		c, err := compile(cfg)
+		if err != nil && len(cfg.Paths) == 0 {
+			yield(nil, err)
+			return
+		}
+		for _, path := range cfg.Paths {
+			for _, view := range views {
+				if err != nil {
+					if !yield(nil, err) {
+						return
+					}
+				} else if !yield(func(excluded func(stats.CoverageReason)) iter.Seq2[model.Entry, error] {
+					return registryEntries(ctx, counter, cfg, c, path, view, open, excluded)
+				}, nil) {
+					return
+				}
+			}
+		}
+	}
+}
+
+func registryEntries(ctx context.Context, counter *stats.Stats, cfg model.Registry, c compiled, path model.RegistryPath, view regView, open openRegistryKey, excluded func(stats.CoverageReason)) iter.Seq2[model.Entry, error] {
+	return func(yield func(model.Entry, error) bool) {
+		if ctx.Err() != nil {
+			return
+		}
+		counter.IncSources()
+		key, err := open(path.Hive, path.Key, view.access)
+		if err != nil {
+			counter.IncErrSources()
+			yield(nil, fmt.Errorf("registry: open %s\\%s: %w", path.Hive, path.Key, err))
+			return
+		}
+		defer func() { _ = key.Close() }()
+		walkKeyScope(ctx, key, path.Key, path.Hive, view.label, 0, cfg, c, excluded, func(entry model.Entry, err error) bool {
+			if err != nil {
+				counter.IncErrFiles()
+			} else {
+				counter.IncFiles()
+			}
+			return yield(entry, err)
+		})
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/url"
 	"os"
@@ -25,40 +26,54 @@ type configuration struct {
 	result   Result
 }
 
+var errIncomplete = errors.New("TLS configuration inspection was incomplete")
+
 // DetectEntry looks for section-based TLS configuration in a filesystem entry.
 func DetectEntry(ctx context.Context, entry model.Entry) []model.Detection {
-	return detectEntry(ctx, entry, "")
+	detections, _ := detectEntry(ctx, entry, "")
+	return detections
 }
 
 // EntryDetector binds TLS configuration references to the local source namespace.
 func EntryDetector(sourceID string) func(context.Context, model.Entry) []model.Detection {
 	return func(ctx context.Context, entry model.Entry) []model.Detection {
+		detections, _ := detectEntry(ctx, entry, sourceID)
+		return detections
+	}
+}
+
+// EntryDetectorWithError also reports when TLS configuration inspection was incomplete.
+func EntryDetectorWithError(sourceID string) func(context.Context, model.Entry) ([]model.Detection, error) {
+	return func(ctx context.Context, entry model.Entry) ([]model.Detection, error) {
 		return detectEntry(ctx, entry, sourceID)
 	}
 }
 
-func detectEntry(ctx context.Context, entry model.Entry, sourceID string) []model.Detection {
-	config, ok := discoverEntry(ctx, entry)
+func detectEntry(ctx context.Context, entry model.Entry, sourceID string) ([]model.Detection, error) {
+	config, ok, err := discoverEntry(ctx, entry)
 	if !ok {
-		return nil
+		return nil, err
 	}
 	config.sourceID = sourceID
-	return []model.Detection{config.detection()}
+	if config.result.Incomplete {
+		err = errIncomplete
+	}
+	return []model.Detection{config.detection()}, err
 }
 
-func discoverEntry(ctx context.Context, entry model.Entry) (configuration, bool) {
+func discoverEntry(ctx context.Context, entry model.Entry) (configuration, bool, error) {
 	source, ok := entry.(interface{ FilesystemSource() (*os.Root, string) })
 	if !ok {
-		return configuration{}, false
+		return configuration{}, false, nil
 	}
 	root, name := source.FilesystemSource()
 	if root == nil {
-		return configuration{}, false
+		return configuration{}, false, nil
 	}
 	switch strings.ToLower(path.Ext(name)) {
 	case ".cnf", ".conf":
 	default:
-		return configuration{}, false
+		return configuration{}, false, nil
 	}
 
 	result, recognized, err := parseRoot(root, name)
@@ -68,17 +83,17 @@ func discoverEntry(ctx context.Context, entry model.Entry) (configuration, bool)
 			code = InputLimit
 		}
 		slog.DebugContext(ctx, "TLS configuration entry could not be parsed", "code", code)
-		return configuration{}, false
+		return configuration{}, false, err
 	}
 	if !recognized {
-		return configuration{}, false
+		return configuration{}, false, nil
 	}
 
 	rootName, err := filepath.Abs(root.Name())
 	if err != nil {
 		rootName = filepath.Clean(root.Name())
 	}
-	return configuration{root: rootName, entry: name, location: entry.Location(), result: result}, true
+	return configuration{root: rootName, entry: name, location: entry.Location(), result: result}, true, nil
 }
 
 type positionRecord struct {

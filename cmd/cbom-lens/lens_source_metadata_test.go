@@ -82,7 +82,7 @@ func TestLensSeedsMetadataForScansWithNoFindings(t *testing.T) {
 				}
 				properties := *document.Metadata.Properties
 				scope := slices.DeleteFunc(slices.Clone(properties), func(property cdx.Property) bool {
-					return strings.HasPrefix(property.Name, prefix)
+					return strings.HasPrefix(property.Name, prefix) || property.Name == scanCoverageProperty
 				})
 				require.ElementsMatch(t, test.want, scope)
 				require.Contains(t, properties, cdx.Property{Name: prefix + "_sources_errors", Value: "0"})

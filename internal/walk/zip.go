@@ -21,8 +21,9 @@ const maxZIPScanEntries = 256
 var zipSignatures = zipGlobs{include: []string{"*.RSA", "*.DSA", "*.EC", "*.PK7"}}
 
 type zipGlobs struct {
-	include []string
-	exclude []string
+	include        []string
+	exclude        []string
+	observeArchive func(stats.CoverageReason)
 }
 
 // Option configures a filesystem or container image walk.
@@ -33,7 +34,15 @@ type Option func(*zipGlobs)
 // An empty include list allows all members. Exclusions take precedence.
 func WithZIPGlobs(include, exclude []string) Option {
 	globs := zipGlobs{include: slices.Clone(include), exclude: slices.Clone(exclude)}
-	return func(target *zipGlobs) { *target = globs }
+	return func(target *zipGlobs) {
+		target.include, target.exclude = globs.include, globs.exclude
+	}
+}
+
+// WithArchiveCoverage reports a processed ZIP container with an empty reason
+// and each eligible member omitted by the archive budget with a size reason.
+func WithArchiveCoverage(observe func(stats.CoverageReason)) Option {
+	return func(target *zipGlobs) { target.observeArchive = observe }
 }
 
 func resolveZIPGlobs(opts []Option) zipGlobs {
@@ -85,6 +94,9 @@ func yieldWithZIP(ctx context.Context, counter *stats.Stats, globs zipGlobs, ent
 	if reader == nil {
 		return yield(entry, nil)
 	}
+	if globs.observeArchive != nil {
+		globs.observeArchive("")
+	}
 	location := entry.Location()
 	observation := zipArchiveObservation(entry)
 	// The archive snapshot owns the member data, even after the underlying image is cleaned up.
@@ -102,8 +114,15 @@ func yieldWithZIP(ctx context.Context, counter *stats.Stats, globs zipGlobs, ent
 		}
 		counter.IncFiles()
 		if !info.Mode().IsRegular() || !fs.ValidPath(member.Name) || strings.ContainsAny(member.Name, "\\\x00") ||
-			!globs.matches(member.Name) || !budget.reserve(member.UncompressedSize64) {
+			!globs.matches(member.Name) {
 			counter.IncExcludedFiles()
+			continue
+		}
+		if !budget.reserve(member.UncompressedSize64) {
+			counter.IncExcludedFiles()
+			if globs.observeArchive != nil {
+				globs.observeArchive(stats.ReasonSizeLimit)
+			}
 			continue
 		}
 		evidence := observation

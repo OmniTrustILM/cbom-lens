@@ -37,7 +37,9 @@ func TestDiscoverEntry(t *testing.T) {
 	got := make(map[string]configuration)
 	for entry, err := range walk.Roots(t.Context(), counter, root) {
 		require.NoError(t, err)
-		if config, ok := discoverEntry(t.Context(), entry); ok {
+		config, ok, err := discoverEntry(t.Context(), entry)
+		require.NoError(t, err)
+		if ok {
 			got[config.entry] = config
 		}
 	}
@@ -96,7 +98,8 @@ func TestDiscoverEntry_SymlinkDiscoveryAndIncludeEscape(t *testing.T) {
 	var entries []string
 	for entry, err := range walk.Roots(t.Context(), counter, root) {
 		require.NoError(t, err)
-		config, ok := discoverEntry(t.Context(), entry)
+		config, ok, err := discoverEntry(t.Context(), entry)
+		require.NoError(t, err)
 		require.True(t, ok)
 		entries = append(entries, config.entry)
 		require.True(t, config.result.Incomplete)

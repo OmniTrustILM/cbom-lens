@@ -17,17 +17,22 @@ import (
 func Roots(ctx context.Context, counter *stats.Stats, roots ...*os.Root) iter.Seq2[model.Entry, error] {
 	return func(yield func(model.Entry, error) bool) {
 		for _, root := range roots {
-			scope := root.Name()
-			if absolute, err := filepath.Abs(scope); err == nil {
-				scope = absolute
-			}
-			for entry, err := range walkFS(ctx, counter, root.FS(), root.Name(), scope, root) {
+			for entry, err := range Root(ctx, counter, root) {
 				if !yield(entry, err) {
 					return
 				}
 			}
 		}
 	}
+}
+
+// Root walks a borrowed filesystem root with the supplied options.
+func Root(ctx context.Context, counter *stats.Stats, root *os.Root, opts ...Option) iter.Seq2[model.Entry, error] {
+	scope := root.Name()
+	if absolute, err := filepath.Abs(scope); err == nil {
+		scope = absolute
+	}
+	return walkFS(ctx, counter, root.FS(), root.Name(), scope, root, opts...)
 }
 
 // FS walks regular files and supported ZIP members in the filesystem rooted at root.
