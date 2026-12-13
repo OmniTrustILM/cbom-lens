@@ -482,8 +482,6 @@ func loadConfigFromFile1[PT configPT](path string, pt PT, schema cue.Value) erro
 		return fmt.Errorf("parsing config: %w", err)
 	}
 
-	configRoot := filepath.Dir(path)
-
 	var filesystem *Filesystem
 	switch cfg := any(pt).(type) {
 	case *Scan:
@@ -493,22 +491,24 @@ func loadConfigFromFile1[PT configPT](path string, pt PT, schema cue.Value) erro
 	default:
 		return fmt.Errorf("unsupported config type %T", any(pt))
 	}
-
-	if filesystem.Paths == nil && filesystem.Roots == nil {
-		filesystem.Paths = []string{configRoot}
-	}
-	for i, path := range filesystem.Paths {
-		if !filepath.IsAbs(path) {
-			filesystem.Paths[i] = filepath.Join(configRoot, path)
-		}
-	}
-	for i, root := range filesystem.Roots {
-		if !filepath.IsAbs(root.Path) {
-			filesystem.Roots[i].Path = filepath.Join(configRoot, root.Path)
-		}
-	}
-
+	filesystem.resolvePaths(filepath.Dir(path))
 	return nil
+}
+
+func (f *Filesystem) resolvePaths(configRoot string) {
+	if f.Paths == nil && f.Roots == nil {
+		f.Paths = []string{configRoot}
+	}
+	for i, path := range f.Paths {
+		if !filepath.IsAbs(path) {
+			f.Paths[i] = filepath.Join(configRoot, path)
+		}
+	}
+	for i, root := range f.Roots {
+		if !filepath.IsAbs(root.Path) {
+			f.Roots[i].Path = filepath.Join(configRoot, root.Path)
+		}
+	}
 }
 
 func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
