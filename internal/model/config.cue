@@ -12,6 +12,7 @@ filesystem?: #Filesystem
 containers?: #Containers
 ports?: #Ports
 registry?: #Registry
+tls_records?: #TLSRecords
 cbom?: #CBOM
 }
 
@@ -22,6 +23,7 @@ filesystem?: #Filesystem
 containers?: #Containers
 ports?: #Ports
 registry?: #Registry
+tls_records?: #TLSRecords
 service?: #ServiceFields
 cbom?: #CBOM
 }
@@ -36,6 +38,15 @@ cbom?: #CBOM
     name: string
     version?: string
   }
+}
+
+#TLSRecords: {
+  path: string & !=""
+  format?: "jsonl" | "zeek" | "capture"
+  listener?: string
+  side?: "client-facing" | "backend"
+  source?: string
+  scope?: string
 }
 
 // Set of filesystem scanning settings; when disabled no filesystem paths are processed.

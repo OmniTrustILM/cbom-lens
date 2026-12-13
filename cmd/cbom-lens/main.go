@@ -134,23 +134,23 @@ func doScan(cmd *cobra.Command, args []string) error {
 
 	config, err := model.LoadScanConfigFromPath(configPath)
 	if err != nil {
-		// fallback to the service config - if config does not come from stdin
-		// this allows one to debug the scanning part directly while using the same
-		// com-lens.yaml as with the supervisor.
-		if configPath != "-" {
-			serviceConfig, fallbackErr := model.LoadConfigFromPath(configPath)
-			if fallbackErr != nil {
-				return fmt.Errorf("loading config fail: %w", errors.Join(err, fallbackErr))
-			}
-			config = model.Scan{
-				Version:    0,
-				Filesystem: serviceConfig.Filesystem,
-				Containers: serviceConfig.Containers,
-				Ports:      serviceConfig.Ports,
-				Registry:   serviceConfig.Registry,
-				Service:    serviceConfig.Service.ServiceFields,
-				CBOM:       serviceConfig.CBOM,
-			}
+		if configPath == "-" {
+			return fmt.Errorf("loading config: %w", err)
+		}
+		// Allow the same config file to be used with the supervisor and scan commands.
+		serviceConfig, fallbackErr := model.LoadConfigFromPath(configPath)
+		if fallbackErr != nil {
+			return fmt.Errorf("loading config fail: %w", errors.Join(err, fallbackErr))
+		}
+		config = model.Scan{
+			Version:    0,
+			Filesystem: serviceConfig.Filesystem,
+			Containers: serviceConfig.Containers,
+			Ports:      serviceConfig.Ports,
+			Registry:   serviceConfig.Registry,
+			TLSRecords: serviceConfig.TLSRecords,
+			Service:    serviceConfig.Service.ServiceFields,
+			CBOM:       serviceConfig.CBOM,
 		}
 	}
 
@@ -222,6 +222,7 @@ func doRun(cmd *cobra.Command, args []string) error {
 		Containers: config.Containers,
 		Ports:      config.Ports,
 		Registry:   config.Registry,
+		TLSRecords: config.TLSRecords,
 		Service: model.ServiceFields{
 			Verbose: flagVerbose || config.Service.Verbose,
 			Log:     config.Service.Log,

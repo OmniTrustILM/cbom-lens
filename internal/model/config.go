@@ -54,6 +54,7 @@ type Scan struct {
 	Containers Containers    `json:"containers"`
 	Ports      Ports         `json:"ports"`
 	Registry   Registry      `json:"registry"`
+	TLSRecords *TLSRecords   `json:"tls_records,omitempty" yaml:"tls_records,omitempty"`
 	Service    ServiceFields `json:"service"`
 	CBOM       CBOM          `json:"cbom"`
 }
@@ -61,7 +62,7 @@ type Scan struct {
 // CanInferImageSubject limits inference to one explicitly selected input image.
 func (s Scan) CanInferImageSubject() bool {
 	if s.CBOM.Subject != nil || !s.Containers.Enabled || len(s.Containers.Config) != 1 ||
-		s.Filesystem.Enabled || s.Ports.Enabled || s.Registry.Enabled {
+		s.Filesystem.Enabled || s.Ports.Enabled || s.Registry.Enabled || s.TLSRecords != nil {
 		return false
 	}
 	source := s.Containers.Config[0]
@@ -70,13 +71,14 @@ func (s Scan) CanInferImageSubject() bool {
 
 // Config is a supervisor + scan related config
 type Config struct {
-	Version    int        `json:"version"` // fixed 0 for now
-	Filesystem Filesystem `json:"filesystem"`
-	Containers Containers `json:"containers"`
-	Ports      Ports      `json:"ports"`
-	Registry   Registry   `json:"registry"`
-	Service    Service    `json:"service"`
-	CBOM       CBOM       `json:"cbom"`
+	Version    int         `json:"version"` // fixed 0 for now
+	Filesystem Filesystem  `json:"filesystem"`
+	Containers Containers  `json:"containers"`
+	Ports      Ports       `json:"ports"`
+	Registry   Registry    `json:"registry"`
+	TLSRecords *TLSRecords `json:"tls_records,omitempty" yaml:"tls_records,omitempty"`
+	Service    Service     `json:"service"`
+	CBOM       CBOM        `json:"cbom"`
 }
 
 // Filesystem scanning settings.
@@ -255,6 +257,7 @@ func (c Config) IsZero() bool {
 		c.Containers.Config.IsZero() &&
 		c.Ports.IsZero() &&
 		c.Registry.IsZero() &&
+		c.TLSRecords == nil &&
 		c.Service.IsZero()
 }
 
@@ -489,17 +492,21 @@ func loadConfigFromFile1[PT configPT](path string, pt PT, schema cue.Value) erro
 
 	var filesystem *Filesystem
 	var containers ContainersConfig
+	var tlsRecords *TLSRecords
 	switch cfg := any(pt).(type) {
 	case *Scan:
-		filesystem, containers = &cfg.Filesystem, cfg.Containers.Config
+		filesystem, containers, tlsRecords = &cfg.Filesystem, cfg.Containers.Config, cfg.TLSRecords
 	case *Config:
-		filesystem, containers = &cfg.Filesystem, cfg.Containers.Config
+		filesystem, containers, tlsRecords = &cfg.Filesystem, cfg.Containers.Config, cfg.TLSRecords
 	default:
 		return fmt.Errorf("unsupported config type %T", any(pt))
 	}
 	root := filepath.Dir(path)
 	filesystem.resolvePaths(root)
 	containers.resolveLocalPaths(root)
+	if tlsRecords != nil && !filepath.IsAbs(tlsRecords.Path) {
+		tlsRecords.Path = filepath.Join(root, tlsRecords.Path)
+	}
 	return nil
 }
 
@@ -551,7 +558,7 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 	var scan Scan
 	switch cfg := any(pt).(type) {
 	case *Config:
-		scan = Scan{CBOM: cfg.CBOM, Ports: cfg.Ports, Filesystem: cfg.Filesystem, Containers: cfg.Containers, Registry: cfg.Registry}
+		scan = Scan{CBOM: cfg.CBOM, Ports: cfg.Ports, Filesystem: cfg.Filesystem, Containers: cfg.Containers, Registry: cfg.Registry, TLSRecords: cfg.TLSRecords}
 	case *Scan:
 		scan = *cfg
 	}
@@ -564,6 +571,9 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 	if err := scan.ValidateDetectorSelections(); err != nil {
 		return err
 	}
+	if err := scan.TLSRecords.Validate(); err != nil {
+		return err
+	}
 	_, err = scan.Ports.TargetPrefixes()
 	return err
 }
@@ -571,6 +581,14 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 func configValidationError(err error, config, schema cue.Value) error {
 	for _, issue := range cueerrors.Errors(err) {
 		switch path := normalizePath(issue.Path()); {
+		case path == "tls_records" || path == "tls_records.path":
+			return errors.New("tls_records requires a local file path in tls_records.path")
+		case path == "tls_records.format":
+			return errors.New("tls_records.format must be jsonl, zeek, or capture")
+		case path == "tls_records.side":
+			return errors.New("tls_records.side must be client-facing or backend")
+		case strings.HasPrefix(path, "tls_records."):
+			return errors.New("tls_records accepts path, format, listener, side, source, and scope as strings")
 		case path == "ports.detectors":
 			return errors.New("ports.detectors is unsupported; select content detectors on filesystem, containers or registry sources")
 		case strings.HasSuffix(path, ".detectors"), strings.Contains(path, ".detectors."):

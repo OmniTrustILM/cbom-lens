@@ -4,7 +4,7 @@ sidebar_position: 3
 
 # Scanning sources
 
-Add the following source sections at the top level of a [scan configuration](configuration.md). You can combine enabled sources in one scan. Each source is disabled until you set its `enabled` field to `true`. The [evidence walkthrough](cbom-format.md#trace-an-occurrence) shows how to follow a finding back to its source.
+Add the following source sections at the top level of a [scan configuration](configuration.md). You can combine sources in one scan. For sources with an `enabled` field, set it to `true`. The [evidence walkthrough](cbom-format.md#trace-an-occurrence) shows how to follow a finding back to its source.
 
 ## Content detectors
 
@@ -149,6 +149,34 @@ For link-local listeners, Lens also records the local source namespace when know
 ### Migrate a configuration with ports.binary
 
 To use the native scanner in a bundled build, remove `ports.binary` or set it to an empty string. Use numeric ports and ranges such as `"22,443,8000-8100"`. Keep an installed Nmap executable configured in `ports.binary` if you rely on Nmap-specific port syntax or evidence. The two backends can differ in their protocol coverage. [Port scanner coverage](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/port-scanner-coverage.md#differences-from-nmap).
+
+## Offline TLS connection records
+
+Point `tls_records.path` at a regular local file. CBOM Lens accepts Zeek JSON `ssl.log`, uncompressed pcap and pcapng, or a JSON Lines export using its own versioned [record schema and examples](https://github.com/OmniTrustILM/cbom-lens/blob/main/internal/tlsrecords/README.md). Zeek logs and packet captures are read directly using the same offline scan command.
+
+Keep the other source sections omitted for a records-only scan. The [TLS connection records configuration](configuration.md#tls-connection-records) describes every setting, including relative paths and format detection.
+
+```yaml
+version: 0
+service:
+  mode: manual
+tls_records:
+  path: ./ssl.log
+  listener: tcp://192.0.2.20:443
+  side: backend
+cbom:
+  version: "1.7"
+```
+
+```sh
+cbom-lens run --config ./connections.yaml > connections.cbom.json
+```
+
+Use the same settings for a saved capture by changing `path`, for example to `./connections.pcapng`. Use a separate scan configuration for each listener and side you want to attribute. A Lens JSONL export can use just `path` because the rows already supply attribution. A configurable log export template or local transformation can produce that format from other logs.
+
+Zeek imports retain recognized reported TLS fields, the reported handshake result when the evidence establishes it, and opaque server and client certificate references when available. Captures yield TLS ServerHello observations over TCP, including the selected version, suite and an available TLS 1.3 group. Capture results leave the establishment outcome and resumption unknown and contain no inferred certificates. Packet decoding runs inside Lens.
+
+Valid observations remain in the CBOM when input is partial. Diagnostics use fixed issue codes with text line numbers or capture packet ordinals when available. The [source coverage report](cbom-format.md#per-source-coverage) counts nonblank text rows and records Zeek rows for other listeners as exclusions. Captures leave row counts, exact connection totals and the visibility window unknown.
 
 ## Windows Registry
 

@@ -12,6 +12,7 @@ require (
 	github.com/go-co-op/gocron/v2 v2.23.2
 	github.com/google/go-containerregistry v0.22.1
 	github.com/google/uuid v1.6.0
+	github.com/gopacket/gopacket v1.8.1
 	github.com/gorilla/mux v1.8.1
 	github.com/kaptinlin/jsonschema v0.9.14
 	github.com/klauspost/compress v1.20.5
