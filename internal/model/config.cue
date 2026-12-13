@@ -67,7 +67,7 @@ cbom?: #CBOM
 // Go validates the stable names (x509, pem, leaks) and rejects duplicates.
 #DetectorSelection: [...string]
 
-// Container daemon and local image inputs.
+// Container daemon, local image and registry image inputs.
 #Containers: {
   enabled?: bool | *false
   config: [...#ContainerConfig]
@@ -78,7 +78,7 @@ cbom?: #CBOM
 // A local source selects one image from a directory or archive.
 #ContainerConfig: {
   name?: string
-  type: *"" | "docker" | "podman" | "local"
+  type: *"" | "docker" | "podman" | "local" | "registry"
   detectors?: #DetectorSelection
   if type == "local" {
     path: string
@@ -87,7 +87,14 @@ cbom?: #CBOM
     host?: ""
     images?: []
   }
-  if type != "local" {
+  if type == "registry" {
+    reference: string
+    platform?: string
+    path?: ""
+    host?: ""
+    images?: []
+  }
+  if type != "local" && type != "registry" {
     host: string
     images?: [...string]
   }

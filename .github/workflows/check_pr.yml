@@ -53,7 +53,7 @@ jobs:
       - name: Build cbom-lens-ci
         run: go build -race -cover -covermode=atomic -o cbom-lens-ci ./cmd/cbom-lens
       - name: Run tests
-        run: go test -v -race -vet=off -coverprofile=coverage.unit.out ./...
+        run: go test -v -race -vet=off -coverpkg=./... -coverprofile=coverage.unit.out ./...
       - name: Convert cbom-lens-ci coverage
         run: go tool covdata textfmt -i=coverage/ -o coverage.integration.out
       - name: Build bundled OpenSSL

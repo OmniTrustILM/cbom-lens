@@ -9,7 +9,11 @@ sidebar_position: 4
 | Command or flag | Behavior |
 | --- | --- |
 | `cbom-lens run` | Read a YAML configuration and start the configured [scanning mode](scanning-modes.md). |
-| `--config PATH` | Select a configuration file. Use `-` to read YAML from standard input. |
+| `cbom-lens run --config PATH` | Select a configuration file. Use `-` to read YAML from standard input. |
+| `cbom-lens scan-image PATH` | Scan an OCI layout directory, OCI layout tar, or saved image archive offline and write the CBOM to stdout. Use `run --config` for YAML-based scans. |
+| `cbom-lens scan-image --registry REFERENCE` | Scan one [registry image](scanning-sources.md#registry-images) by explicit tag or digest over HTTPS and write the CBOM to stdout. |
+| `scan-image --reference REF` | Select an image by reference or digest within a local layout or archive. With `--registry`, supply the reference as the positional argument. |
+| `scan-image --platform PLATFORM` | Select an image matching `os/architecture` or `os/architecture/variant`. Applies to local and registry image inputs. |
 | `--verbose` | Enable debug logs even if `service.verbose` is false. See [logging](troubleshooting.md#logging). |
 | `cbom-lens version` | Print the Lens version and available build metadata. |
 | `cbom-lens run --help` | Show the available flags. |
@@ -84,11 +88,19 @@ The resulting CBOM records configured bounds, cipher suites and groups with thei
 
 | Field | Type and default |
 | --- | --- |
-| `config` | Optional list of engine entries. Omit it or use `[]` for no entries. Every engine supplies its own image list and file evidence. [Container images](scanning-sources.md#container-images). |
-| `config[].host` | Required socket or endpoint string. Lens uses this endpoint to find and read the images. On Unix, an absolute socket path gets a `unix://` prefix. |
-| `config[].type` | Optional string. Accepted values are `docker`, `podman`, or an empty string. Both use a Docker-compatible API. |
-| `config[].name` | Optional string used to identify the engine in logs and evidence. |
-| `config[].images` | List of image references. An empty or omitted list uses the engine's image listing. |
+| `enabled` | Boolean, default `false`. |
+| `config` | List of container sources. Omit it or use `[]` to select no sources. |
+| `detectors` | Optional default list of [content detectors](scanning-sources.md#content-detectors) for these sources. |
+| `config[].type` | `docker`, `podman`, `local`, `registry`, or an empty string (default). The engine types and the empty string use a Docker-compatible API. |
+| `config[].name` | Optional engine label in logs and evidence. |
+| `config[].host` | Required socket or endpoint for an engine. On Unix, an absolute socket path gets a `unix://` prefix. |
+| `config[].images` | Optional list of image references for an engine. An empty or omitted list uses the engine's image listing. |
+| `config[].path` | Required directory or archive path for `local`. Relative paths start beside the configuration file, or in the process working directory when YAML comes from stdin. |
+| `config[].reference` | Optional reference or digest for `local`. Required explicit tag or digest reference for `registry`. See the [registry reference syntax](scanning-sources.md#registry-images). |
+| `config[].platform` | Optional `os/architecture` or `os/architecture/variant` selector for `local` and `registry`. Supply it when the reference otherwise matches multiple images. |
+| `config[].detectors` | Optional list for this source. An omitted list inherits `containers.detectors`. An explicit `[]` disables byte analysis. |
+
+Omit `host` and `images` for `local` and `registry`. Use `path` only for `local`. [Container image examples](scanning-sources.md#container-images).
 
 If the engine uses client TLS settings from `DOCKER_CERT_PATH` or `DOCKER_TLS_VERIFY`, set `DOCKER_HOST` to its exact configured endpoint. Lens applies those settings and `DOCKER_API_VERSION` only to the engine whose `host` matches `DOCKER_HOST`.
 
@@ -162,7 +174,7 @@ cbom:
 
 Manual and timer scans use the declaration from their configuration. Discovery job settings replace the startup scan settings for one run, so a `cbom.subject` in a job applies only to that job. The next discovery job uses the configured default unless it supplies its own settings.
 
-An undeclared run can identify its subject automatically when it enables only container scanning and selects one local image or explicitly selects one engine image in `containers.config[].images`. Lens uses the resolved image repository and manifest digest. Scans with other enabled sources, image enumeration, or an unresolved image can leave the subject absent and still report source evidence for each finding. A declaration takes precedence over automatic identification.
+An undeclared run can identify its subject automatically when it enables only container scanning and selects one local or registry image or explicitly selects one engine image in `containers.config[].images`. Lens uses the resolved image repository and verified image digest. Scans with other enabled sources, image enumeration, or an unresolved image can leave the subject absent and still report source evidence for each finding. A declaration takes precedence over automatic identification.
 
 Use a stable `source_id` for the inventory namespace when a worker scans a mounted filesystem or when public reports should use an asset label in place of its hostname. The label appears in report metadata and in applicable occurrence evidence, where it helps distinguish identical paths on different sources. The subject describes the scope of the CBOM, so the two fields can identify different things. Remote endpoint evidence carries the address and port of the listener.
 

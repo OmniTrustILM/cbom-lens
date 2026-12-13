@@ -31,9 +31,10 @@ import (
 
 // Enum helpers (optional).
 const (
-	ContainerTypeDocker = "docker"
-	ContainerTypePodman = "podman"
-	ContainerTypeLocal  = "local"
+	ContainerTypeDocker   = "docker"
+	ContainerTypePodman   = "podman"
+	ContainerTypeLocal    = "local"
+	ContainerTypeRegistry = "registry"
 
 	AuthTypeNone        = "none"
 	AuthTypeStaticToken = "static_token"
@@ -66,7 +67,7 @@ func (s Scan) CanInferImageSubject() bool {
 		return false
 	}
 	source := s.Containers.Config[0]
-	return source.Type == ContainerTypeLocal || len(source.Images) == 1
+	return source.Type == ContainerTypeLocal || source.Type == ContainerTypeRegistry || len(source.Images) == 1
 }
 
 // Config is a supervisor + scan related config
@@ -123,7 +124,7 @@ type Containers struct {
 
 type ContainersConfig []ContainerConfig
 
-// ContainerConfig selects a daemon or a local image input.
+// ContainerConfig selects a daemon or a single local or registry image.
 type ContainerConfig struct {
 	Name             string             `json:"name,omitempty"`
 	Type             string             `json:"type"`
@@ -565,7 +566,7 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 	if err := scan.CBOM.Validate(); err != nil {
 		return err
 	}
-	if err := scan.Containers.ValidateLocalImages(); err != nil {
+	if err := scan.Containers.ValidateImageInputs(); err != nil {
 		return err
 	}
 	if err := scan.ValidateDetectorSelections(); err != nil {

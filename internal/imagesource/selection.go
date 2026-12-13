@@ -45,8 +45,9 @@ type layerSource struct {
 }
 
 type metadataReader struct {
-	input     input
-	remaining int64
+	input        input
+	openManifest openBlob
+	remaining    int64
 }
 
 func (m *metadataReader) read(ctx context.Context, path string, expected digest.Digest, size int64, value any) (digest.Digest, error) {
@@ -54,6 +55,10 @@ func (m *metadataReader) read(ctx context.Context, path string, expected digest.
 	if err != nil {
 		return "", fmt.Errorf("open image metadata %q: %w", path, err)
 	}
+	return m.decode(ctx, file, path, expected, size, value)
+}
+
+func (m *metadataReader) decode(ctx context.Context, file inputFile, path string, expected digest.Digest, size int64, value any) (digest.Digest, error) {
 	defer func() { _ = file.Close() }()
 	if size >= 0 && file.size != size {
 		return "", fmt.Errorf("image metadata %q has an unexpected size", path)
@@ -83,6 +88,14 @@ func (m *metadataReader) read(ctx context.Context, path string, expected digest.
 }
 
 func (m *metadataReader) descriptor(ctx context.Context, d oci.Descriptor, value any) error {
+	return m.readDescriptor(ctx, m.input.openBlob, d, value)
+}
+
+func (m *metadataReader) manifest(ctx context.Context, d oci.Descriptor, value any) error {
+	return m.readDescriptor(ctx, m.openManifest, d, value)
+}
+
+func (m *metadataReader) readDescriptor(ctx context.Context, open openBlob, d oci.Descriptor, value any) error {
 	path, err := blobPath(d.Digest)
 	if err != nil {
 		return err
@@ -90,9 +103,19 @@ func (m *metadataReader) descriptor(ctx context.Context, d oci.Descriptor, value
 	if d.Size < 0 {
 		return errors.New("negative image descriptor size")
 	}
-	// The bytes are always read from the local blob, even for descriptors
-	// that also advertise URLs or inline data.
-	_, err = m.read(ctx, path, d.Digest, d.Size, value)
+	// Descriptor URLs and inline data do not determine where bytes are retrieved.
+	if open == nil {
+		_, err := m.read(ctx, path, d.Digest, d.Size, value)
+		return err
+	}
+	if d.Size > maxDocumentBytes || d.Size > m.remaining {
+		return errors.New("image metadata exceeds size limit")
+	}
+	file, err := open(d.Digest, d.Size)
+	if err != nil {
+		return fmt.Errorf("open image metadata %q: %w", path, err)
+	}
+	_, err = m.decode(ctx, file, path, d.Digest, d.Size, value)
 	return err
 }
 
@@ -144,6 +167,10 @@ func selectImage(ctx context.Context, input input, reference, platform string) (
 	if err != nil {
 		return selection{}, err
 	}
+	return s.selected(reference, platform)
+}
+
+func (s *imageSelector) selected(reference, platform string) (selection, error) {
 	if len(s.matches) == 1 {
 		for _, selected := range s.matches {
 			return selected, nil
@@ -212,7 +239,7 @@ func (s *imageSelector) visitDescriptor(ctx context.Context, descriptor oci.Desc
 	switch types.MediaType(descriptor.MediaType) {
 	case types.OCIImageIndex, types.DockerManifestList:
 		var child oci.Index
-		if err := s.metadata.descriptor(ctx, descriptor, &child); err != nil {
+		if err := s.metadata.manifest(ctx, descriptor, &child); err != nil {
 			return err
 		}
 		childIndexes := append(slices.Clone(indexes), descriptor.Digest)
@@ -229,7 +256,7 @@ func (s *imageSelector) visitDescriptor(ctx context.Context, descriptor oci.Desc
 
 func (s *imageSelector) ociManifest(ctx context.Context, descriptor oci.Descriptor, names []string) error {
 	var manifest oci.Manifest
-	if err := s.metadata.descriptor(ctx, descriptor, &manifest); err != nil {
+	if err := s.metadata.manifest(ctx, descriptor, &manifest); err != nil {
 		return err
 	}
 	if manifest.ArtifactType != "" || manifest.Config.MediaType != oci.MediaTypeImageConfig &&

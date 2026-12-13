@@ -77,8 +77,15 @@ type whiteout struct {
 	opaque bool
 }
 
+func openLayer(source input, layer layerSource) (inputFile, error) {
+	if source.openBlob != nil {
+		return source.openBlob(layer.digest, layer.size)
+	}
+	return source.open(layer.path)
+}
+
 func readLayer(ctx context.Context, source input, layer layerSource, store *layerStore, budget *layerBudget, tree *overlay) error {
-	file, err := source.open(layer.path)
+	file, err := openLayer(source, layer)
 	if err != nil {
 		return err
 	}

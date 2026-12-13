@@ -1,4 +1,4 @@
-// Package imagesource reads final filesystems from local image layouts and archives.
+// Package imagesource reads final filesystems from container images.
 package imagesource
 
 import (
@@ -12,7 +12,7 @@ import (
 type Image struct {
 	Reference, Repository        string
 	ManifestDigest, ConfigDigest string
-	Platform                     string
+	Platform, Source             string
 	Files                        []File
 	OversizedFiles, SpecialFiles int
 
@@ -41,6 +41,10 @@ func Open(ctx context.Context, path, reference, platform string, maxFileSize int
 	if err != nil {
 		return nil, err
 	}
+	return snapshotImage(ctx, source, selected, maxFileSize)
+}
+
+func snapshotImage(ctx context.Context, source input, selected selection, maxFileSize int64) (*Image, error) {
 	file, err := os.CreateTemp("", "cbom-lens-image-files-*")
 	if err != nil {
 		return nil, err
