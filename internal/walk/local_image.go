@@ -42,13 +42,8 @@ func RegistryImageWithCoverage(ctx context.Context, counter *stats.Stats, refere
 func inspectImage(ctx context.Context, counter *stats.Stats, open func() (*imagesource.Image, error), failure error, observe func(model.ImageIdentity), observeExcluded func(stats.CoverageReason), opts []Option) iter.Seq2[model.Entry, error] {
 	globs := resolveZIPGlobs(opts)
 	return func(yield func(model.Entry, error) bool) {
-		counter.IncSources()
-		image, err := open()
-		if err != nil {
-			if ctx.Err() == nil {
-				counter.IncErrSources()
-				yield(nil, fmt.Errorf("%w: %w", failure, err))
-			}
+		image := openImage(ctx, counter, open, failure, yield)
+		if image == nil {
 			return
 		}
 		refs := newImageRefs(func() { _ = image.Close() })
@@ -74,6 +69,19 @@ func inspectImage(ctx context.Context, counter *stats.Stats, open func() (*image
 			}
 		}
 	}
+}
+
+func openImage(ctx context.Context, counter *stats.Stats, open func() (*imagesource.Image, error), failure error, yield func(model.Entry, error) bool) *imagesource.Image {
+	counter.IncSources()
+	image, err := open()
+	if err == nil {
+		return image
+	}
+	if ctx.Err() == nil {
+		counter.IncErrSources()
+		yield(nil, fmt.Errorf("%w: %w", failure, err))
+	}
+	return nil
 }
 
 func snapshotImageOrigin(image *imagesource.Image) model.ObservationOrigin {
