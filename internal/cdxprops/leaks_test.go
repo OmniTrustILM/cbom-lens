@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"strings"
 	"testing"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops"
@@ -574,21 +575,61 @@ func TestLeak_CarriesDelegatedPEMObservations(t *testing.T) {
 	content := append(append(keyPEM, certPEM...), certPEM...)
 	const location = "key-and-certificates.pem"
 
-	scanner, err := gitleaks.NewScanner()
+	bundle, err := pemscan.Scanner{}.Scan(t.Context(), content, location)
 	require.NoError(t, err)
-	leaks, err := scanner.Scan(t.Context(), content, location)
-	require.NoError(t, err)
-	require.Len(t, leaks.Findings, 1)
-	require.Equal(t, "private-key", leaks.Findings[0].RuleID)
-	bundle := leaks.Findings[0].PEMBundle
 	require.Len(t, bundle.Certificates, 2)
 
 	converter := cdxprops.NewConverter()
 	want := converter.PEMBundle(t.Context(), bundle)
 	require.NotEmpty(t, want.Observations)
-	got := converter.Leak(t.Context(), leaks)
+	got := converter.Leak(t.Context(), model.Leaks{
+		Location: location, Findings: []model.Finding{{RuleID: "private-key", PEMBundle: bundle}},
+	})
 	require.NotNil(t, got)
 	require.Equal(t, want.Observations, got.Observations)
+}
+
+func TestLeak_MatchedPrivateKeyPositions(t *testing.T) {
+	cert, err := cdxtest.GenSelfSignedCert()
+	require.NoError(t, err)
+	certPEM, err := cert.CertPEM()
+	require.NoError(t, err)
+	keyPEM, err := cert.PrivKeyPEM()
+	require.NoError(t, err)
+	content := append(append(certPEM, keyPEM...), keyPEM...)
+	const location = "repeated-private-key.pem"
+
+	scanner, err := gitleaks.NewScanner()
+	require.NoError(t, err)
+	leaks, err := scanner.Scan(t.Context(), content, location)
+	require.NoError(t, err)
+	require.Len(t, leaks.Findings, 2)
+	for _, finding := range leaks.Findings {
+		require.Equal(t, "private-key", finding.RuleID)
+		require.Empty(t, finding.PEMBundle.Certificates)
+		require.Len(t, finding.PEMBundle.PrivateKeys, 1)
+	}
+	flat, err := pemscan.Scanner{}.Scan(t.Context(), content, location)
+	require.NoError(t, err)
+	converter := cdxprops.NewConverter()
+	var keyRef string
+	for _, component := range converter.PEMBundle(t.Context(), flat).Components {
+		if material := component.CryptoProperties.RelatedCryptoMaterialProperties; material != nil && material.Type == cdx.RelatedCryptoMaterialTypePrivateKey {
+			keyRef = component.BOMRef
+		}
+	}
+	require.NotEmpty(t, keyRef)
+	detection := converter.Leak(t.Context(), leaks)
+	require.NotNil(t, detection)
+	var lines []int
+	for _, observation := range detection.Observations {
+		require.Equal(t, keyRef, observation.AssetRef)
+		require.Equal(t, location, observation.Location)
+		require.NotNil(t, observation.Line)
+		lines = append(lines, *observation.Line)
+	}
+	first := 1 + strings.Count(string(certPEM), "\n")
+	require.ElementsMatch(t, []int{first, first + strings.Count(string(keyPEM), "\n")}, lines)
 }
 
 // helper function to create int pointer

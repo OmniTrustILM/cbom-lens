@@ -43,13 +43,24 @@ cbom?: #CBOM
 #Filesystem: {
   enabled?: *false | bool
   paths?: [...string]
+  roots?: [#FilesystemRoot, ...#FilesystemRoot]
+  detectors?: #DetectorSelection
   tls_config?: *false | bool
 }
+
+#FilesystemRoot: {
+  path: string
+  detectors?: #DetectorSelection
+}
+
+// Go validates the stable names (x509, pem, leaks) and rejects duplicates.
+#DetectorSelection: [...string]
 
 // List of container daemon configurations to inspect (Docker/Podman).
 #Containers: {
   enabled?: bool | *false
   config: [...#ContainerConfig]
+  detectors?: #DetectorSelection
 }
 
 // Supported container daemon types.
@@ -65,6 +76,7 @@ cbom?: #CBOM
   type?: #ContainerDaemon
   host: string
   images?: [...string]
+  detectors?: #DetectorSelection
 }
 
 // TCP port scanning configuration.
@@ -95,6 +107,7 @@ cbom?: #CBOM
 	wow64?:          bool | *false
 	include?:        #RegistryFilter
 	exclude?:        #RegistryFilter
+	detectors?:      #DetectorSelection
 }
 
 #RegistryPath: {

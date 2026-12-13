@@ -21,14 +21,10 @@ import (
 	"github.com/OmniTrustILM/cbom-lens/internal/nmap"
 	"github.com/OmniTrustILM/cbom-lens/internal/portscan"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/gitleaks"
-	"github.com/OmniTrustILM/cbom-lens/internal/scanner/pem"
-	"github.com/OmniTrustILM/cbom-lens/internal/scanner/tlsconfig"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/x509"
 	"github.com/OmniTrustILM/cbom-lens/internal/service"
 	"github.com/OmniTrustILM/cbom-lens/internal/stats"
 	"github.com/OmniTrustILM/cbom-lens/internal/tlsprobe"
-	"github.com/OmniTrustILM/cbom-lens/internal/walk"
-	"github.com/OmniTrustILM/cbom-lens/internal/walk/registry"
 
 	"golang.org/x/sync/errgroup"
 )
@@ -37,7 +33,10 @@ import (
 type Lens struct {
 	config      model.Scan
 	detectors   []service.Detector
-	filesystems iter.Seq2[model.Entry, error]
+	filesystems []filesystemScanSource
+	containers  []containerScanSource
+	registry    service.DetectorPolicy
+	observe     func(service.DetectorExecution)
 	nmaps       []nmap.Scanner
 	ips         []netip.Addr
 	targets     []netip.Prefix
@@ -47,33 +46,35 @@ type Lens struct {
 }
 
 func NewLens(ctx context.Context, counter *stats.Stats, config model.Scan) (Lens, error) {
+	return newLens(ctx, counter, config, gitleaks.NewScanner)
+}
+
+func newLens(ctx context.Context, counter *stats.Stats, config model.Scan, newLeaks func() (*gitleaks.Scanner, error)) (Lens, error) {
 	if config.Version != 0 {
 		return Lens{}, fmt.Errorf("config version %d is not supported, expected 0", config.Version)
+	}
+	if err := config.ValidateDetectorSelections(); err != nil {
+		return Lens{}, err
 	}
 	targets, err := config.Ports.TargetPrefixes()
 	if err != nil {
 		return Lens{}, err
 	}
 
-	// initialize inputs (filesystem, containers)
-	filesystems, err := filesystems(ctx, counter, config.Filesystem)
+	filesystems, err := filesystemSources(config.Filesystem)
 	if err != nil {
-		slog.WarnContext(ctx, "initializing filesytem scan failed", "error", err)
-		filesystems = nil
+		slog.WarnContext(ctx, "initializing filesystem scan failed", "error", err)
+	}
+	containers := containerSources(config.Containers)
+	var registry service.DetectorPolicy
+	if config.Registry.Enabled {
+		registry = contentPolicy("registry", config.Registry.Detectors)
 	}
 
 	var scanners []nmap.Scanner
 	var ips []netip.Addr
 	if len(targets) == 0 {
 		scanners, ips = nmaps(ctx, config.Ports)
-	}
-
-	// initialize scanners
-	x509Scanner := x509.Scanner{}
-	pemScanner := pem.Scanner{}
-	leaksScanner, err := gitleaks.NewScanner()
-	if err != nil {
-		return Lens{}, fmt.Errorf("can't create gitleaks scanner: %w", err)
 	}
 
 	// scan result to cyclonedx-go converter
@@ -85,37 +86,43 @@ func NewLens(ctx context.Context, counter *stats.Stats, config model.Scan) (Lens
 		}
 	}
 
-	detectors := []service.Detector{
-		x509Detector{
-			s:       x509Scanner,
-			convert: converter.CertHit,
-		},
-		detector[model.PEMBundle]{
-			name:    "pem",
-			scanner: pemScanner,
-			convert: converter.PEMBundle,
-		},
+	requested := make(map[model.DetectorName]bool)
+	request := func(policy service.DetectorPolicy) {
+		for _, name := range policy.Requested {
+			requested[name] = true
+		}
 	}
-
-	if leaksScanner != nil {
-		detectors = append(detectors,
-			detector[model.Leaks]{
-				name:    "leaks",
-				scanner: leaksScanner,
-				convert: converter.Leak,
-			})
+	for _, source := range filesystems {
+		request(source.policy)
+	}
+	for _, source := range containers {
+		request(source.policy)
+	}
+	request(registry)
+	detectors, err := contentDetectors(requested, converter, newLeaks)
+	if err != nil {
+		return Lens{}, err
 	}
 
 	return Lens{
 		config:      config,
 		detectors:   detectors,
 		filesystems: filesystems,
+		containers:  containers,
+		registry:    registry,
 		nmaps:       scanners,
 		ips:         ips,
 		targets:     targets,
 		converter:   converter,
 		counter:     counter,
 	}, nil
+}
+
+// WithDetectorObserver returns a scanner that reports detector outcomes as
+// each source delivers them. The observer may receive concurrent calls.
+func (s Lens) WithDetectorObserver(observe func(service.DetectorExecution)) Lens {
+	s.observe = observe
+	return s
 }
 
 func (s Lens) Do(ctx context.Context, out io.Writer) error {
@@ -141,37 +148,23 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 		}
 	}()
 
-	// TODO: configure a parallelism
-	// filesystem scanners
 	if s.filesystems != nil {
-		scanner := service.New(4, s.counter, s.detectors).WithSourceID(s.sourceID)
-		if s.config.Filesystem.TLSConfig {
-			scanner.WithEntryDetector(tlsconfig.EntryDetector(s.sourceID))
-		}
 		g.Go(func() error {
-			goScan(ctx, scanner, s.filesystems, detections)
+			s.scanFilesystems(ctx, detections)
 			return nil
 		})
 	}
 
-	// containers scanners
-	if s.config.Containers.Enabled {
-		scanner := service.New(2, s.counter, s.detectors)
-		containers := walk.ImagesWithObserver(ctx, s.counter, s.config.Containers.Config, s.sourceID, func(identity model.ImageIdentity) {
-			detections <- model.Detection{Image: identity}
-		})
+	if len(s.containers) != 0 {
 		g.Go(func() error {
-			goScan(ctx, scanner, containers, detections)
+			s.scanContainers(ctx, detections)
 			return nil
 		})
 	}
 
-	// registry scanners
 	if s.config.Registry.Enabled {
-		scanner := service.New(2, s.counter, s.detectors).WithSourceID(s.sourceID)
-		registries := registry.Walk(ctx, s.counter, s.config.Registry)
 		g.Go(func() error {
-			goScan(ctx, scanner, registries, detections)
+			s.scanRegistry(ctx, detections)
 			return nil
 		})
 	}
@@ -344,36 +337,6 @@ func (s Lens) portInventory(ctx context.Context, scanner nmap.Scanner, ip netip.
 	return inventory, err
 }
 
-func filesystems(ctx context.Context, counter *stats.Stats, cfg model.Filesystem) (iter.Seq2[model.Entry, error], error) {
-	var filesystems iter.Seq2[model.Entry, error]
-	if !cfg.Enabled {
-		return filesystems, nil
-	}
-
-	paths := cfg.Paths
-	if len(paths) == 0 {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return filesystems, fmt.Errorf("getting working directory: %w", err)
-		}
-		paths = []string{cwd}
-	}
-
-	roots := make([]*os.Root, 0, len(paths))
-	for _, path := range paths {
-		counter.IncSources()
-		root, err := os.OpenRoot(path)
-		if err != nil {
-			slog.WarnContext(ctx, "can't open dir, skipping", "dir", path, "error", err)
-			counter.IncErrSources()
-			continue
-		}
-		roots = append(roots, root)
-	}
-	ret := walk.Roots(ctx, counter, roots...)
-	return ret, nil
-}
-
 func nmaps(_ context.Context, cfg model.Ports) ([]nmap.Scanner, []netip.Addr) {
 	if !cfg.Enabled {
 		return nil, nil
@@ -413,7 +376,7 @@ type scanner[T any] interface {
 // detector joins the scanner with converter which produces
 // the model.Detection
 type detector[T any] struct {
-	name    string
+	name    model.DetectorName
 	scanner scanner[T]
 	convert func(context.Context, T) *model.Detection
 }
@@ -423,9 +386,11 @@ type x509Detector struct {
 	convert func(context.Context, model.CertHit) *model.Detection
 }
 
+func (x509Detector) Name() model.DetectorName { return model.DetectorX509 }
+
 func (x x509Detector) LogAttrs() []slog.Attr {
 	return []slog.Attr{
-		slog.String("detector", "x509"),
+		slog.String("detector", string(x.Name())),
 	}
 }
 
@@ -446,9 +411,11 @@ func (w x509Detector) Detect(ctx context.Context, b []byte, s string) ([]model.D
 	return ret, nil
 }
 
+func (d detector[T]) Name() model.DetectorName { return d.name }
+
 func (d detector[T]) LogAttrs() []slog.Attr {
 	return []slog.Attr{
-		slog.String("detector", d.name),
+		slog.String("detector", string(d.Name())),
 	}
 }
 

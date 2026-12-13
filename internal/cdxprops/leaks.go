@@ -75,8 +75,19 @@ func (c Converter) leakFinding(ctx context.Context, location string, finding mod
 
 	if cryptoType == cdx.RelatedCryptoMaterialTypePrivateKey && !isZero(finding.PEMBundle) {
 		d := c.PEMBundle(ctx, finding.PEMBundle)
-		d.Type = detectionType
-		return *d
+		for i := range d.Components {
+			component := &d.Components[i]
+			if props := component.CryptoProperties; finding.StartLine > 0 && props != nil &&
+				props.RelatedCryptoMaterialProperties != nil && props.RelatedCryptoMaterialProperties.Type == cryptoType {
+				d.Observations = append(d.Observations, model.Observation{
+					AssetRef: component.BOMRef, Location: location, Line: new(finding.StartLine),
+				})
+			}
+		}
+		if len(d.Components) != 0 {
+			d.Type = detectionType
+			return *d
+		}
 	}
 
 	// The ref is a digest of the leaked secret itself, which is what lets the
