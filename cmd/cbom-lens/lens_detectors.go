@@ -241,7 +241,13 @@ func (s Lens) scanRegistry(ctx context.Context, out chan<- model.Detection) {
 		case err != nil:
 			coverage.recordError(err)
 		case ctx.Err() == nil:
-			goScan(ctx, scanner, scope(coverage.recordExcluded), out)
+			goScan(ctx, scanner, scope(func(reason stats.CoverageReason) {
+				if reason == stats.ReasonSizeLimit {
+					coverage.recordExcluded(reason)
+				} else {
+					coverage.recordSourceFailure(reason)
+				}
+			}), out)
 		}
 		s.coverage.Add(coverage.finish(ctx))
 	}

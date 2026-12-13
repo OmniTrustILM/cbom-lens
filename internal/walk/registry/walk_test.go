@@ -18,7 +18,8 @@ import (
 func collectWalk(ctx context.Context, key registry.RegistryKey, keyPath, hive, view string, depth int, cfg model.Registry, c registry.Compiled) ([]model.Entry, []error) {
 	var entries []model.Entry
 	var errs []error
-	registry.WalkKey(ctx, key, keyPath, hive, view, depth, cfg, c, func(e model.Entry, err error) bool {
+	options := registry.WalkKeyOptions{KeyPath: keyPath, Hive: hive, View: view, Depth: depth}
+	registry.WalkKey(ctx, key, options, cfg, c, func(e model.Entry, err error) bool {
 		if err != nil {
 			errs = append(errs, err)
 		} else {
