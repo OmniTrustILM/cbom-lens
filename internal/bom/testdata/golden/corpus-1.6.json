@@ -70,60 +70,6 @@
       }
     },
     {
-      "bom-ref": "crypto/algorithm/SHA256@cc07a104-9323-59af-9a4a-108149c6ceb9",
-      "type": "cryptographic-asset",
-      "name": "SHA-256",
-      "evidence": {
-        "occurrences": [
-          {
-            "location": "tcp://23.88.35.44:443",
-            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"23.88.35.44\"},\"method\":\"tls-enumeration\",\"detector\":\"nmap:ssl-enum-ciphers\",\"target\":{\"endpoint\":\"tcp://23.88.35.44:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2025-09-29T12:29:05Z\",\"observedUntil\":\"2025-09-29T12:29:12Z\",\"serviceRef\":\"service:fb063970-4184-52f1-a0cf-d32c4a841ee1\"}"
-          }
-        ]
-      },
-      "cryptoProperties": {
-        "assetType": "algorithm",
-        "algorithmProperties": {
-          "primitive": "hash",
-          "parameterSetIdentifier": "256",
-          "mode": "unknown",
-          "padding": "unknown",
-          "cryptoFunctions": [
-            "digest"
-          ],
-          "classicalSecurityLevel": 128
-        },
-        "oid": "2.16.840.1.101.3.4.2.1"
-      }
-    },
-    {
-      "bom-ref": "crypto/algorithm/SHA384@9cf22226-8ed7-531c-9b8b-b54eb8cea8f6",
-      "type": "cryptographic-asset",
-      "name": "SHA-384",
-      "evidence": {
-        "occurrences": [
-          {
-            "location": "tcp://23.88.35.44:443",
-            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"23.88.35.44\"},\"method\":\"tls-enumeration\",\"detector\":\"nmap:ssl-enum-ciphers\",\"target\":{\"endpoint\":\"tcp://23.88.35.44:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2025-09-29T12:29:05Z\",\"observedUntil\":\"2025-09-29T12:29:12Z\",\"serviceRef\":\"service:fb063970-4184-52f1-a0cf-d32c4a841ee1\"}"
-          }
-        ]
-      },
-      "cryptoProperties": {
-        "assetType": "algorithm",
-        "algorithmProperties": {
-          "primitive": "hash",
-          "parameterSetIdentifier": "384",
-          "mode": "unknown",
-          "padding": "unknown",
-          "cryptoFunctions": [
-            "digest"
-          ],
-          "classicalSecurityLevel": 192
-        },
-        "oid": "2.16.840.1.101.3.4.2.2"
-      }
-    },
-    {
       "bom-ref": "crypto/algorithm/aes-128-gcm@ad83c1d4-bae5-50ab-9846-d7ecba23b92d",
       "type": "cryptographic-asset",
       "name": "AES-128-GCM",
@@ -387,6 +333,10 @@
           {
             "location": "tcp://23.88.35.44:443",
             "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"23.88.35.44\"},\"method\":\"tls-certificate-probe\",\"detector\":\"nmap:ssl-cert\",\"target\":{\"endpoint\":\"tcp://23.88.35.44:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"observedAt\":\"2025-09-29T12:29:05Z\",\"observedUntil\":\"2025-09-29T12:29:12Z\",\"serviceRef\":\"service:fb063970-4184-52f1-a0cf-d32c4a841ee1\"}"
+          },
+          {
+            "location": "tcp://23.88.35.44:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"23.88.35.44\"},\"method\":\"tls-enumeration\",\"detector\":\"nmap:ssl-enum-ciphers\",\"target\":{\"endpoint\":\"tcp://23.88.35.44:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2025-09-29T12:29:05Z\",\"observedUntil\":\"2025-09-29T12:29:12Z\",\"serviceRef\":\"service:fb063970-4184-52f1-a0cf-d32c4a841ee1\"}"
           }
         ]
       },
@@ -403,6 +353,33 @@
           "classicalSecurityLevel": 128
         },
         "oid": "2.16.840.1.101.3.4.2.1"
+      }
+    },
+    {
+      "bom-ref": "crypto/algorithm/sha-384@7b7b9b17-7df0-5c5f-9e85-6827f15423e0",
+      "type": "cryptographic-asset",
+      "name": "SHA-384",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "tcp://23.88.35.44:443",
+            "additionalContext": "{\"origin\":{\"kind\":\"network\",\"scope\":\"23.88.35.44\"},\"method\":\"tls-enumeration\",\"detector\":\"nmap:ssl-enum-ciphers\",\"target\":{\"endpoint\":\"tcp://23.88.35.44:443\",\"service\":\"tls\"},\"role\":\"successful-probe\",\"protocol\":\"TLSv1.3\",\"observedAt\":\"2025-09-29T12:29:05Z\",\"observedUntil\":\"2025-09-29T12:29:12Z\",\"serviceRef\":\"service:fb063970-4184-52f1-a0cf-d32c4a841ee1\"}"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "parameterSetIdentifier": "384",
+          "mode": "unknown",
+          "padding": "unknown",
+          "cryptoFunctions": [
+            "digest"
+          ],
+          "classicalSecurityLevel": 192
+        },
+        "oid": "2.16.840.1.101.3.4.2.2"
       }
     },
     {
@@ -779,7 +756,7 @@
               "name": "TLS_AKE_WITH_AES_128_GCM_SHA256",
               "algorithms": [
                 "crypto/algorithm/aes-128-gcm@ad83c1d4-bae5-50ab-9846-d7ecba23b92d",
-                "crypto/algorithm/SHA256@cc07a104-9323-59af-9a4a-108149c6ceb9"
+                "crypto/algorithm/sha-256@92346aea-a4f3-5650-97a2-3c5fe392c9b3"
               ],
               "identifiers": [
                 "0x13",
@@ -790,7 +767,7 @@
               "name": "TLS_AKE_WITH_AES_256_GCM_SHA384",
               "algorithms": [
                 "crypto/algorithm/aes-256-gcm@0353ccaa-17f6-504f-ac0c-6fe6c00698c4",
-                "crypto/algorithm/SHA384@9cf22226-8ed7-531c-9b8b-b54eb8cea8f6"
+                "crypto/algorithm/sha-384@7b7b9b17-7df0-5c5f-9e85-6827f15423e0"
               ],
               "identifiers": [
                 "0x13",
@@ -801,7 +778,7 @@
               "name": "TLS_AKE_WITH_CHACHA20_POLY1305_SHA256",
               "algorithms": [
                 "crypto/algorithm/chacha20-poly1305@c9aabf30-aa57-550a-b684-bce62026bdd4",
-                "crypto/algorithm/SHA256@cc07a104-9323-59af-9a4a-108149c6ceb9"
+                "crypto/algorithm/sha-256@92346aea-a4f3-5650-97a2-3c5fe392c9b3"
               ],
               "identifiers": [
                 "0x13",

@@ -1,0 +1,396 @@
+{
+  "$schema": "https://cyclonedx.org/schema/bom-1.7.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "version": 1,
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "name": "expanded-shared.fixture.test",
+      "bom-ref": "shared-certificate",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "shared.pem",
+            "line": 1,
+            "offset": 0
+          },
+          {
+            "location": "shared-copy.pem",
+            "line": 2,
+            "offset": 29
+          },
+          {
+            "location": "repeated.pem",
+            "line": 1,
+            "offset": 0
+          },
+          {
+            "location": "repeated.pem",
+            "line": 14,
+            "offset": 651
+          },
+          {
+            "location": "signed.zip!/META-INF/FIXTURE.EC"
+          },
+          {
+            "location": "standalone.p7b"
+          },
+          {
+            "location": "trust.jks"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "CN=expanded-shared.fixture.test",
+          "issuerName": "CN=expanded-shared.fixture.test",
+          "certificateFormat": "X.509",
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "ecdsa-sha256"
+            },
+            {
+              "type": "publicKey",
+              "ref": "shared-public-key"
+            }
+          ]
+        }
+      },
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f8b165f183a0b365e7abc3429beb8bee057522464b1282869df9499ccec9597c"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "expanded-shared.fixture.test",
+      "bom-ref": "same-name-certificate",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "same-name.der",
+            "offset": 0
+          },
+          {
+            "location": "trust.p12"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "CN=expanded-shared.fixture.test",
+          "issuerName": "CN=expanded-shared.fixture.test",
+          "certificateFormat": "X.509",
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "ecdsa-sha256"
+            },
+            {
+              "type": "publicKey",
+              "ref": "same-name-public-key"
+            }
+          ]
+        }
+      },
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "692b5634a2da898028ae0062bfe4c31c0d20b1171e73a15c40820e4afd16dd81"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "cdxtest-ml-dsa-65",
+      "bom-ref": "ml-dsa-65-certificate",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "ml-dsa-65.pem",
+            "line": 1,
+            "offset": 0
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "CN=cdxtest-ml-dsa-65",
+          "issuerName": "CN=cdxtest-ml-dsa-65",
+          "certificateFormat": "X.509",
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "ml-dsa-65"
+            },
+            {
+              "type": "publicKey",
+              "ref": "ml-dsa-65-public-key"
+            }
+          ]
+        }
+      },
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "497d45f6fe1d771cf54ca7a7bdbad8194df6d916dfdec54123f6d4888cc32f61"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "ECDSA with SHA-256",
+      "bom-ref": "ecdsa-sha256",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "shared.pem"
+          },
+          {
+            "location": "shared-copy.pem"
+          },
+          {
+            "location": "repeated.pem"
+          },
+          {
+            "location": "signed.zip!/META-INF/FIXTURE.EC"
+          },
+          {
+            "location": "standalone.p7b"
+          },
+          {
+            "location": "trust.jks"
+          },
+          {
+            "location": "same-name.der"
+          },
+          {
+            "location": "trust.p12"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        },
+        "oid": "1.2.840.10045.4.3.2"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "SHA-256",
+      "bom-ref": "sha256",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "shared.pem"
+          },
+          {
+            "location": "shared-copy.pem"
+          },
+          {
+            "location": "repeated.pem"
+          },
+          {
+            "location": "signed.zip!/META-INF/FIXTURE.EC"
+          },
+          {
+            "location": "standalone.p7b"
+          },
+          {
+            "location": "trust.jks"
+          },
+          {
+            "location": "same-name.der"
+          },
+          {
+            "location": "trust.p12"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        },
+        "oid": "2.16.840.1.101.3.4.2.1"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "ECDSA P-256",
+      "bom-ref": "p256",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "shared.pem"
+          },
+          {
+            "location": "shared-copy.pem"
+          },
+          {
+            "location": "repeated.pem"
+          },
+          {
+            "location": "signed.zip!/META-INF/FIXTURE.EC"
+          },
+          {
+            "location": "standalone.p7b"
+          },
+          {
+            "location": "trust.jks"
+          },
+          {
+            "location": "same-name.der"
+          },
+          {
+            "location": "trust.p12"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "parameterSetIdentifier": "P-256"
+        },
+        "oid": "1.2.840.10045.3.1.7"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "ML-DSA-65",
+      "bom-ref": "ml-dsa-65",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "ml-dsa-65.pem"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "parameterSetIdentifier": "65"
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "ECDSA P-256 public key",
+      "bom-ref": "shared-public-key",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "shared.pem"
+          },
+          {
+            "location": "shared-copy.pem"
+          },
+          {
+            "location": "repeated.pem"
+          },
+          {
+            "location": "signed.zip!/META-INF/FIXTURE.EC"
+          },
+          {
+            "location": "standalone.p7b"
+          },
+          {
+            "location": "trust.jks"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "public-key",
+          "value": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE76+KZ6xOln3PvWDV4epsla49ODQvm49Ec5HQioy8U29r6JjL0fCbGuZ0P2wGfFH8CU+jsAYA5FQDqrBTaGZIqw==",
+          "size": 256,
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "p256"
+            }
+          ]
+        },
+        "oid": "1.2.840.10045.3.1.7"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "ECDSA P-256 public key",
+      "bom-ref": "same-name-public-key",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "same-name.der"
+          },
+          {
+            "location": "trust.p12"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "public-key",
+          "value": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOLQcEwEy5vdaCRJtb9+QkdgIDUymtLjKaUuS6McKCzEybOzE5O1PiHRAve0yNW90kDiSBzUYzVbRU+YW/fNrFA==",
+          "size": 256,
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "p256"
+            }
+          ]
+        },
+        "oid": "1.2.840.10045.3.1.7"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "name": "ML-DSA-65 public key",
+      "bom-ref": "ml-dsa-65-public-key",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "ml-dsa-65.pem"
+          }
+        ]
+      },
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "public-key",
+          "value": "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",
+          "relatedCryptographicAssets": [
+            {
+              "type": "algorithm",
+              "ref": "ml-dsa-65"
+            }
+          ]
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "ecdsa-sha256",
+      "dependsOn": [
+        "sha256",
+        "p256"
+      ]
+    }
+  ]
+}

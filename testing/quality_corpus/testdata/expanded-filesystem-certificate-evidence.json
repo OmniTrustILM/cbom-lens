@@ -1,0 +1,17 @@
+[
+  {
+    "certificate": "shared-certificate",
+    "locations": ["shared.pem", "shared-copy.pem", "repeated.pem"],
+    "assets": ["shared-public-key", "ecdsa-sha256", "p256", "sha256"]
+  },
+  {
+    "certificate": "same-name-certificate",
+    "locations": ["same-name.der"],
+    "assets": ["same-name-public-key", "ecdsa-sha256", "p256", "sha256"]
+  },
+  {
+    "certificate": "ml-dsa-65-certificate",
+    "locations": ["ml-dsa-65.pem"],
+    "assets": ["ml-dsa-65-public-key", "ml-dsa-65"]
+  }
+]

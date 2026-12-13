@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "proxyEvents": "complete-events.json",
+  "profiles": {
+    "proxy-complete": [
+      "synthetic-proxy"
+    ]
+  },
+  "fixtures": [
+    {
+      "path": "shared.der",
+      "sha256": "f8b165f183a0b365e7abc3429beb8bee057522464b1282869df9499ccec9597c",
+      "provenance": "Public DER from the Phase 4 reference-a fixture, originally generated as the Phase 2 self-signed P-256 certificate with OpenSSL 3.6.2 (serial 4101).",
+      "license": "Apache-2.0"
+    },
+    {
+      "path": "complete-events.json",
+      "sha256": "6b308c08facc03fae64d41f6352aad37b9e1e01c6bd3b90e7bd48d336133baa9",
+      "provenance": "Hand-authored synthetic proxy event input, version 1. Targets use the TEST-NET-1 documentation range.",
+      "license": "Apache-2.0"
+    }
+  ],
+  "assets": [
+    {
+      "id": "shared-certificate",
+      "kind": "certificate",
+      "sha256": "f8b165f183a0b365e7abc3429beb8bee057522464b1282869df9499ccec9597c",
+      "sources": [
+        "synthetic-proxy"
+      ]
+    },
+    {
+      "id": "tls-client-facing",
+      "kind": "protocol",
+      "protocol": "tls",
+      "version": "1.2",
+      "target": "tcp://192.0.2.10:24443",
+      "sources": [
+        "synthetic-proxy"
+      ]
+    },
+    {
+      "id": "tls-backend",
+      "kind": "protocol",
+      "protocol": "tls",
+      "version": "1.2",
+      "target": "tcp://192.0.2.20:25443",
+      "sources": [
+        "synthetic-proxy"
+      ]
+    }
+  ],
+  "occurrences": [
+    {
+      "asset": "shared-certificate",
+      "source": "synthetic-proxy",
+      "location": "tcp://192.0.2.10:24443",
+      "method": "synthetic-handshake-record",
+      "target": "tcp://192.0.2.10:24443",
+      "side": "client-facing",
+      "observedAt": "2026-01-15T12:00:00.100Z"
+    },
+    {
+      "asset": "tls-client-facing",
+      "source": "synthetic-proxy",
+      "location": "tcp://192.0.2.10:24443",
+      "method": "synthetic-handshake-record",
+      "target": "tcp://192.0.2.10:24443",
+      "side": "client-facing",
+      "observedAt": "2026-01-15T12:00:00.100Z"
+    },
+    {
+      "asset": "shared-certificate",
+      "source": "synthetic-proxy",
+      "location": "tcp://192.0.2.20:25443",
+      "method": "synthetic-handshake-record",
+      "target": "tcp://192.0.2.20:25443",
+      "side": "backend",
+      "observedAt": "2026-01-15T12:00:00.200Z"
+    },
+    {
+      "asset": "tls-backend",
+      "source": "synthetic-proxy",
+      "location": "tcp://192.0.2.20:25443",
+      "method": "synthetic-handshake-record",
+      "target": "tcp://192.0.2.20:25443",
+      "side": "backend",
+      "observedAt": "2026-01-15T12:00:00.200Z"
+    }
+  ],
+  "relationships": [
+    {
+      "type": "cipher-suite",
+      "from": "tls-client-facing",
+      "source": "synthetic-proxy",
+      "target": "tcp://192.0.2.10:24443",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+    },
+    {
+      "type": "protocol-certificate",
+      "from": "tls-client-facing",
+      "source": "synthetic-proxy",
+      "target": "tcp://192.0.2.10:24443",
+      "to": "shared-certificate"
+    },
+    {
+      "type": "cipher-suite",
+      "from": "tls-backend",
+      "source": "synthetic-proxy",
+      "target": "tcp://192.0.2.20:25443",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+    },
+    {
+      "type": "protocol-certificate",
+      "from": "tls-backend",
+      "source": "synthetic-proxy",
+      "target": "tcp://192.0.2.20:25443",
+      "to": "shared-certificate"
+    }
+  ],
+  "prohibited": [
+    {
+      "type": "cipher-suite",
+      "from": "tls-client-facing",
+      "source": "synthetic-proxy",
+      "target": "tcp://192.0.2.10:24443",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+      "reason": "The independent handshake record associates this suite with the opposite proxy leg."
+    },
+    {
+      "type": "cipher-suite",
+      "from": "tls-backend",
+      "source": "synthetic-proxy",
+      "target": "tcp://192.0.2.20:25443",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+      "reason": "The independent handshake record associates this suite with the opposite proxy leg."
+    }
+  ],
+  "skips": [
+    {
+      "source": "live-proxy",
+      "case": "live-proxy-session-correlation",
+      "reason": "The inspected scanner CLI exposes direct endpoint capability probes. It has no application-session event input or proxy leg correlation.",
+      "status": "unsupported"
+    }
+  ]
+}

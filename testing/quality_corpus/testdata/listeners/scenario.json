@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "address": "127.0.0.1",
+  "protocol": "TLS 1.2",
+  "certificate": {
+    "name": "direct.fixture.test",
+    "key": "ECDSA P-256",
+    "signature": "ECDSA-SHA256"
+  },
+  "listeners": [
+    { "id": "listener-a", "suite": "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "suiteID": 49195 },
+    { "id": "listener-b", "suite": "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "suiteID": 49196 }
+  ]
+}

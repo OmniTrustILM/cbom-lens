@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "reference": "localhost/cbom-quality-corpus:phase6-v1",
+  "architecture": "arm64",
+  "imagePath": "/certificate.p7b",
+  "fixture": "certificate.p7b",
+  "fixtureSha256": "5312088e160ae1e9e749a09ea37eae48a85db1230009a8fce0e9ab5a421c3eb0",
+  "recipeSha256": "97727d8e346dd948cb2eb6dd3adbc939c98d05b1cb1f944435a2f170c42bd016",
+  "layerDiffId": "sha256:dbeff5b2408d29aa3053d4c8c962f76e0c875bd8c065c1c9016906bcc2565d6e",
+  "imageId": "sha256:8516eca949ba12624f24ba3d5a365e6c9f0102bef9e3e5b2d0a03be1d7f14ee6",
+  "manifestDigest": "sha256:dc0a34841c385d7ff6d0a687368e1c6e59c161a61fccd6eded2bb2a9ba2fe6ea",
+  "archiveSha256": "sha256:665a001186e63bd4749a49bfb6e43c3dfc3ed229297eff3af94108f830671959"
+}

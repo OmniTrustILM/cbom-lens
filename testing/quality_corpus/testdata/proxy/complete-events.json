@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "scenario": "proxy-complete",
+  "expectedLegs": [
+    {
+      "side": "client-facing",
+      "target": "tcp://192.0.2.10:24443"
+    },
+    {
+      "side": "backend",
+      "target": "tcp://192.0.2.20:25443"
+    }
+  ],
+  "events": [
+    {
+      "kind": "handshake",
+      "side": "client-facing",
+      "target": "tcp://192.0.2.10:24443",
+      "method": "synthetic-handshake-record",
+      "observedAt": "2026-01-15T12:00:00.100Z",
+      "protocol": "tls",
+      "protocolVersion": "1.2",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+      "certificateSHA256": "f8b165f183a0b365e7abc3429beb8bee057522464b1282869df9499ccec9597c"
+    },
+    {
+      "kind": "handshake",
+      "side": "backend",
+      "target": "tcp://192.0.2.20:25443",
+      "method": "synthetic-handshake-record",
+      "observedAt": "2026-01-15T12:00:00.200Z",
+      "protocol": "tls",
+      "protocolVersion": "1.2",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+      "certificateSHA256": "f8b165f183a0b365e7abc3429beb8bee057522464b1282869df9499ccec9597c"
+    },
+    {
+      "kind": "handshake",
+      "side": "client-facing",
+      "target": "tcp://192.0.2.10:24443",
+      "method": "synthetic-handshake-record",
+      "observedAt": "2026-01-15T12:00:00.100Z",
+      "protocol": "tls",
+      "protocolVersion": "1.2",
+      "suite": "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+      "certificateSHA256": "f8b165f183a0b365e7abc3429beb8bee057522464b1282869df9499ccec9597c"
+    }
+  ]
+}

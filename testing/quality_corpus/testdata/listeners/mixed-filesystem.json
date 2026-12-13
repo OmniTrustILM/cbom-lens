@@ -1,0 +1,98 @@
+{
+  "fixtures": [
+    {
+      "path": "mixed-fixture/shared.der",
+      "sha256": "@certificate-sha256@",
+      "provenance": "Exact public DER copy independently verified on both fixture listeners and planted in the isolated filesystem root.",
+      "license": "Apache-2.0"
+    }
+  ],
+  "occurrences": [
+    {
+      "asset": "shared-certificate",
+      "source": "filesystem",
+      "location": "shared.der",
+      "method": "der-parse",
+      "target": "shared.der",
+      "offset": 0
+    },
+    {
+      "asset": "shared-public-key",
+      "source": "filesystem",
+      "location": "shared.der",
+      "method": "der-parse",
+      "target": "shared.der",
+      "offset": 0
+    },
+    {
+      "asset": "ecdsa-sha256",
+      "source": "filesystem",
+      "location": "shared.der",
+      "method": "der-parse",
+      "target": "shared.der",
+      "offset": 0
+    },
+    {
+      "asset": "p256",
+      "source": "filesystem",
+      "location": "shared.der",
+      "method": "der-parse",
+      "target": "shared.der",
+      "offset": 0
+    },
+    {
+      "asset": "sha256",
+      "source": "filesystem",
+      "location": "shared.der",
+      "method": "der-parse",
+      "target": "shared.der",
+      "offset": 0
+    }
+  ],
+  "relationships": [
+    {
+      "type": "depends-on",
+      "from": "ecdsa-sha256",
+      "to": "sha256",
+      "source": "filesystem"
+    },
+    {
+      "type": "depends-on",
+      "from": "ecdsa-sha256",
+      "to": "p256",
+      "source": "filesystem"
+    }
+  ],
+  "prohibited": [
+    {
+      "type": "unsupported-platform",
+      "asset": "ecdsa-sha256",
+      "fields": [
+        "implementationPlatform",
+        "executionEnvironment"
+      ],
+      "source": "filesystem",
+      "reason": "Fixture DER and measured TLS handshakes establish identities and endpoint capabilities. These observations provide no independent platform evidence."
+    },
+    {
+      "type": "unsupported-platform",
+      "asset": "p256",
+      "fields": [
+        "implementationPlatform",
+        "executionEnvironment"
+      ],
+      "source": "filesystem",
+      "reason": "Fixture DER and measured TLS handshakes establish identities and endpoint capabilities. These observations provide no independent platform evidence."
+    },
+    {
+      "type": "unsupported-platform",
+      "asset": "sha256",
+      "fields": [
+        "implementationPlatform",
+        "executionEnvironment"
+      ],
+      "source": "filesystem",
+      "reason": "Fixture DER and measured TLS handshakes establish identities and endpoint capabilities. These observations provide no independent platform evidence."
+    }
+  ]
+}

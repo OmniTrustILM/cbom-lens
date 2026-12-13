@@ -150,12 +150,9 @@ func (auth KeyAuthenticationAlgorithm) info(keyLen string) (algorithmInfo, bool)
 	switch auth {
 	case KauthECDSA:
 		return algorithmInfo{
-			name:                   "ECDSA-" + keyLen,
-			oid:                    "1.2.840.10045.4.3.2",
-			algorithmName:          "crypto/algorithm/ecdsa",
-			paramSetID:             keyLen,
-			cryptoFunctions:        []cdx.CryptoFunction{cdx.CryptoFunctionSign, cdx.CryptoFunctionVerify},
-			classicalSecurityLevel: ptr(inferECDSASecurityLevel(keyLen)),
+			name:            "ECDSA",
+			algorithmName:   "crypto/algorithm/ecdsa",
+			cryptoFunctions: []cdx.CryptoFunction{cdx.CryptoFunctionSign, cdx.CryptoFunctionVerify},
 		}, true
 	case KauthRSA:
 		return algorithmInfo{

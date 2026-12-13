@@ -12,10 +12,10 @@ type cipherAlgorithmObservation struct {
 	components []cdx.Component
 }
 
-func (cv Converter) addTLSCipherAlgorithms(target *cipherSuite, raw model.SSLCipher, suite CipherSuite, authKeyLen string, row model.SSLEnumCiphers) {
+func (cv Converter) addTLSCipherAlgorithms(target *cipherSuite, raw model.SSLCipher, suite CipherSuite, key tlsAuthKey, row model.SSLEnumCiphers) {
 	observedOnly := row.LegacyProbe || row.STARTTLS != ""
 	if len(raw.Observations) == 0 && (!observedOnly && !row.DirectProbe || len(raw.Detectors) == 0) {
-		target.compos = cv.tlsCipherAlgorithms(suite, authKeyLen, observedOnly, row)
+		target.compos = cv.tlsCipherAlgorithms(suite, key, observedOnly, row)
 		return
 	}
 
@@ -27,15 +27,15 @@ func (cv Converter) addTLSCipherAlgorithms(target *cipherSuite, raw model.SSLCip
 	}
 	for _, observation := range observations {
 		suite.KexInfo = observation.KexInfo
-		components := cv.tlsCipherAlgorithms(suite, "", true, row)
+		components := cv.tlsCipherAlgorithms(suite, tlsAuthKey{}, true, row)
 		target.addAlgorithms(observation.Detector, components)
 	}
-	target.addAlgorithms(model.GoTLSCipherDetector, cv.tlsLeafSuiteAlgorithms(suite, authKeyLen, row))
+	target.addAlgorithms(model.GoTLSCipherDetector, cv.tlsLeafSuiteAlgorithms(suite, key, row))
 }
 
-func (cv Converter) tlsLeafSuiteAlgorithms(suite CipherSuite, authKeyLen string, row model.SSLEnumCiphers) []cdx.Component {
+func (cv Converter) tlsLeafSuiteAlgorithms(suite CipherSuite, key tlsAuthKey, row model.SSLEnumCiphers) []cdx.Component {
 	if !row.DirectProbe || row.Certificate == nil || row.Certificate.Source != "TLS" ||
-		uint16(suite.Code) != row.CertificateCipherSuite || authKeyLen == "" {
+		uint16(suite.Code) != row.CertificateCipherSuite || key.size == "" {
 		return nil
 	}
 	// Go verified the exact suite and certificate but did not report an ephemeral group.
@@ -43,7 +43,7 @@ func (cv Converter) tlsLeafSuiteAlgorithms(suite CipherSuite, authKeyLen string,
 	if suite.KeyExchange.Exchange != KexRSA {
 		suite.KeyExchange.Exchange = ""
 	}
-	return cv.tlsCipherAlgorithms(suite, authKeyLen, false, row)
+	return cv.tlsCipherAlgorithms(suite, key, false, row)
 }
 
 func (c *cipherSuite) addAlgorithms(detector string, components []cdx.Component) {
