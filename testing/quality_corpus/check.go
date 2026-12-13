@@ -150,21 +150,7 @@ func checkDocument(validator bom.Validator, truth manifest, options checkOptions
 	if err != nil {
 		return report{}, err
 	}
-	result := report{
-		Status: "fail", Profile: options.Profile, Fixtures: truth.Fixtures,
-		Sources: []sourceStatus{}, Skips: slices.Clone(truth.Skips), Issues: []issue{},
-	}
-	listed := make(map[string]bool)
-	for _, source := range sources {
-		result.Sources = append(result.Sources, sourceStatus{Source: source, Status: "not-checked"})
-		listed[source] = true
-	}
-	for _, entry := range truth.Skips {
-		if !listed[entry.Source] {
-			result.Sources = append(result.Sources, sourceStatus{Source: entry.Source, Status: "skipped"})
-			listed[entry.Source] = true
-		}
-	}
+	result := newReport(truth, options.Profile, sources)
 	if err := validator.ValidateBytes(raw); err != nil {
 		// Validator details can include arbitrary input field values.
 		result.addIssue("schema-validation", "document", "document failed offline CycloneDX 1.6 or 1.7 validation")
@@ -180,46 +166,14 @@ func checkDocument(validator bom.Validator, truth manifest, options checkOptions
 		result.addIssue("unexpected-spec-version", "specVersion", "document version differs from the selected truth manifest")
 	}
 
-	selected := func(source string) bool { return slices.Contains(sources, source) }
-	expected := newFacts()
+	expected := selectExpectedFacts(truth, sources)
 	p := projection{
 		refs: make(map[string]bool), nodes: make(map[string]node),
-		selectors: make(map[assetKey]string), roots: roots, facts: newFacts(), result: &result,
-	}
-	for _, asset := range truth.Assets {
-		for _, source := range asset.Sources {
-			if selected(source) {
-				expected.identities[asset.ID] = 1
-				p.selectors[asset.key()] = asset.ID
-			}
-		}
-	}
-	locations := make(map[string]bool)
-	for _, occurrence := range truth.Occurrences {
-		locations[occurrence.Location] = true
-		if selected(occurrence.Source) {
-			fact := occurrenceFact{occurrence.Asset, occurrence.Location, position(occurrence.Line), position(occurrence.Offset)}
-			expected.occurrences[fact] = 1
-		}
-	}
-	suites := make(map[string]bool)
-	for _, link := range truth.Relationships {
-		if link.Suite != "" {
-			suites[link.Suite] = true
-		}
-		if selected(link.Source) {
-			expected.relationships[link.fact()] = 1
-		}
-	}
-	for _, rule := range truth.Prohibited {
-		if rule.Suite != "" {
-			suites[rule.Suite] = true
-		}
+		selectors: expected.selectors, roots: roots, facts: newFacts(), result: &result,
 	}
 	describeLink := func(fact relationshipFact) string {
-		return fact.describe(locations, suites)
+		return fact.describe(expected.locations, expected.suites)
 	}
-
 	var rawTree any
 	if err := json.Unmarshal(raw, &rawTree); err != nil {
 		result.addIssue("document-projection", "document", "document reference index could not be decoded")
@@ -228,30 +182,15 @@ func checkDocument(validator bom.Validator, truth manifest, options checkOptions
 	collectRefs(rawTree, "", p.refs, &result)
 	p.scan(doc)
 	for _, rule := range truth.Prohibited {
-		if selected(rule.Source) {
+		if slices.Contains(sources, rule.Source) {
 			p.checkProhibition(rule, describeLink)
 		}
 	}
 
-	for i, source := range result.Sources {
-		if source.Status != "skipped" {
-			result.Sources[i].Status = "checked"
-			if source.Source == syntheticProxySource {
-				result.Sources[i].ProxyEvidence = checkProxyEvidence(truth, &result)
-			}
-		}
-	}
-	if options.Profile == "filesystem" && !checkFilesystemCounters(doc, &result) {
-		for i, source := range result.Sources {
-			if source.Source == "filesystem" {
-				result.Sources[i].Status = "incomplete"
-				break
-			}
-		}
-	}
+	result.finishSources(truth, doc)
 	result.Identities = compare(expected.identities, p.facts.identities, func(asset string) string { return asset })
 	result.Occurrences = compare(expected.occurrences, p.facts.occurrences, func(fact occurrenceFact) string {
-		return fact.describe(locations)
+		return fact.describe(expected.locations)
 	})
 	result.Relationships = compare(expected.relationships, p.facts.relationships, describeLink)
 	if len(result.Issues) == 0 && !result.Identities.hasDifference() &&
@@ -259,6 +198,89 @@ func checkDocument(validator bom.Validator, truth manifest, options checkOptions
 		result.Status = "pass"
 	}
 	return result, nil
+}
+
+func newReport(truth manifest, profile string, sources []string) report {
+	result := report{
+		Status: "fail", Profile: profile, Fixtures: truth.Fixtures,
+		Sources: []sourceStatus{}, Skips: slices.Clone(truth.Skips), Issues: []issue{},
+	}
+	listed := make(map[string]bool)
+	for _, source := range sources {
+		result.Sources = append(result.Sources, sourceStatus{Source: source, Status: "not-checked"})
+		listed[source] = true
+	}
+	for _, entry := range truth.Skips {
+		if !listed[entry.Source] {
+			result.Sources = append(result.Sources, sourceStatus{Source: entry.Source, Status: "skipped"})
+			listed[entry.Source] = true
+		}
+	}
+	return result
+}
+
+type expectedFacts struct {
+	facts
+	selectors map[assetKey]string
+	locations map[string]bool
+	suites    map[string]bool
+}
+
+func selectExpectedFacts(truth manifest, sources []string) expectedFacts {
+	selected := func(source string) bool { return slices.Contains(sources, source) }
+	expected := expectedFacts{
+		facts: newFacts(), selectors: make(map[assetKey]string),
+		locations: make(map[string]bool), suites: make(map[string]bool),
+	}
+	for _, asset := range truth.Assets {
+		if slices.ContainsFunc(asset.Sources, selected) {
+			expected.identities[asset.ID] = 1
+			expected.selectors[asset.key()] = asset.ID
+		}
+	}
+	for _, occurrence := range truth.Occurrences {
+		expected.locations[occurrence.Location] = true
+		if selected(occurrence.Source) {
+			fact := occurrenceFact{occurrence.Asset, occurrence.Location, position(occurrence.Line), position(occurrence.Offset)}
+			expected.occurrences[fact] = 1
+		}
+	}
+	for _, link := range truth.Relationships {
+		if link.Suite != "" {
+			expected.suites[link.Suite] = true
+		}
+		if selected(link.Source) {
+			expected.relationships[link.fact()] = 1
+		}
+	}
+	for _, rule := range truth.Prohibited {
+		if rule.Suite != "" {
+			expected.suites[rule.Suite] = true
+		}
+	}
+	return expected
+}
+
+func (result *report) finishSources(truth manifest, doc document) {
+	for i := range result.Sources {
+		source := &result.Sources[i]
+		if source.Status == "skipped" {
+			continue
+		}
+		source.Status = "checked"
+		if source.Source == syntheticProxySource {
+			source.ProxyEvidence = checkProxyEvidence(truth, result)
+		}
+	}
+	if result.Profile != "filesystem" || checkFilesystemCounters(doc, result) {
+		return
+	}
+	for i := range result.Sources {
+		if result.Sources[i].Source == "filesystem" {
+			result.Sources[i].Status = "incomplete"
+			break
+		}
+	}
 }
 
 func checkFilesystemCounters(doc document, result *report) bool {

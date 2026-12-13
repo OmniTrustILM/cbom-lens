@@ -94,7 +94,7 @@ func loadManifest(path string) (manifest, error) {
 	if err := decoder.Decode(&truth); err != nil {
 		return truth, fmt.Errorf("decode truth manifest: %w", err)
 	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
+	if decoder.Decode(new(any)) != io.EOF {
 		return truth, fmt.Errorf("truth manifest must contain one JSON document")
 	}
 	if err := truth.validate(); err != nil {
@@ -128,27 +128,59 @@ func (m manifest) validate() error {
 	if m.Version != 1 || len(m.Fixtures) == 0 || len(m.Assets) == 0 || len(m.Profiles) == 0 {
 		return fmt.Errorf("truth manifest requires version 1, fixtures, assets, and profiles")
 	}
-	if m.SpecVersion != "" && m.SpecVersion != "1.6" && m.SpecVersion != "1.7" {
+	switch m.SpecVersion {
+	case "", "1.6", "1.7":
+	default:
 		return fmt.Errorf("invalid CycloneDX version in truth manifest")
 	}
-	assets := make(map[string]expectedAsset)
-	selectors := make(map[assetKey]bool)
+	assets, sources, err := m.indexAssets()
+	if err != nil {
+		return err
+	}
+	if err := m.validateProfiles(sources); err != nil {
+		return err
+	}
+	for _, occurrence := range m.Occurrences {
+		if occurrence.Location == "" || !slices.Contains(assets[occurrence.Asset].Sources, occurrence.Source) {
+			return fmt.Errorf("invalid occurrence for %q in source %q", occurrence.Asset, occurrence.Source)
+		}
+	}
+	for _, link := range m.Relationships {
+		if err := link.validate(assets); err != nil {
+			return err
+		}
+	}
+	for _, rule := range m.Prohibited {
+		if err := rule.validate(assets); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m manifest) indexAssets() (map[string]expectedAsset, map[string]bool, error) {
+	assets := make(map[string]expectedAsset, len(m.Assets))
+	selectors := make(map[assetKey]bool, len(m.Assets))
 	knownSources := make(map[string]bool)
 	for _, asset := range m.Assets {
 		key := asset.key()
-		if asset.ID == "" || assets[asset.ID].ID != "" || !key.valid() || selectors[key] || len(asset.Sources) == 0 ||
-			(asset.Kind == "protocol" && key.target == "" && m.SpecVersion != "1.6") {
-			return fmt.Errorf("invalid or duplicate asset selector for %q", asset.ID)
+		unscopedProtocol := asset.Kind == "protocol" && key.target == "" && m.SpecVersion != "1.6"
+		if asset.ID == "" || assets[asset.ID].ID != "" || !key.valid() || selectors[key] || len(asset.Sources) == 0 || unscopedProtocol {
+			return nil, nil, fmt.Errorf("invalid or duplicate asset selector for %q", asset.ID)
 		}
 		assets[asset.ID] = asset
 		selectors[key] = true
 		for _, source := range asset.Sources {
 			if source == "" {
-				return fmt.Errorf("empty source for asset %q", asset.ID)
+				return nil, nil, fmt.Errorf("empty source for asset %q", asset.ID)
 			}
 			knownSources[source] = true
 		}
 	}
+	return assets, knownSources, nil
+}
+
+func (m manifest) validateProfiles(knownSources map[string]bool) error {
 	for _, name := range slices.Sorted(maps.Keys(m.Profiles)) {
 		sources := m.Profiles[name]
 		if name == "" || len(sources) == 0 {
@@ -162,31 +194,19 @@ func (m manifest) validate() error {
 			seen[source] = true
 		}
 	}
+	return nil
+}
 
-	for _, occurrence := range m.Occurrences {
-		if occurrence.Location == "" || !slices.Contains(assets[occurrence.Asset].Sources, occurrence.Source) {
-			return fmt.Errorf("invalid occurrence for %q in source %q", occurrence.Asset, occurrence.Source)
-		}
+func (rule prohibition) validate(assets map[string]expectedAsset) error {
+	if rule.Type != "unsupported-platform" {
+		return rule.expectedRelation.validate(assets)
 	}
-	for _, link := range m.Relationships {
-		if err := link.validate(assets); err != nil {
-			return err
-		}
+	if !slices.Contains(assets[rule.Asset].Sources, rule.Source) || len(rule.Fields) == 0 {
+		return fmt.Errorf("invalid platform prohibition for %q", rule.Asset)
 	}
-	for _, rule := range m.Prohibited {
-		if rule.Type != "unsupported-platform" {
-			if err := rule.validate(assets); err != nil {
-				return err
-			}
-			continue
-		}
-		if !slices.Contains(assets[rule.Asset].Sources, rule.Source) || len(rule.Fields) == 0 {
-			return fmt.Errorf("invalid platform prohibition for %q", rule.Asset)
-		}
-		for _, field := range rule.Fields {
-			if field != "executionEnvironment" && field != "implementationPlatform" {
-				return fmt.Errorf("unknown platform field %q", field)
-			}
+	for _, field := range rule.Fields {
+		if field != "executionEnvironment" && field != "implementationPlatform" {
+			return fmt.Errorf("unknown platform field %q", field)
 		}
 	}
 	return nil

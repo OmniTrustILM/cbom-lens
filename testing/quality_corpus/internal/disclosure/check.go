@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -39,6 +40,14 @@ func NewProbe(fixtures []Fixture) Probe {
 			encoded := hex.EncodeToString(value)
 			patterns = append(patterns, []byte(encoded), []byte(strings.ToUpper(encoded)), []byte(url.QueryEscape(string(value))))
 		}
+		if fixture.Material == "credential" {
+			if user, password, ok := strings.Cut(string(fixture.Copy), ":"); ok {
+				patterns = append(patterns,
+					[]byte(url.UserPassword(user, password).String()),
+					[]byte(strings.TrimPrefix(url.UserPassword("", password).String(), ":")),
+				)
+			}
+		}
 		probe.patterns = append(probe.patterns, patterns)
 	}
 	return probe
@@ -55,34 +64,14 @@ func (p Probe) Inspect(raw []byte) []Finding {
 	paths := make([]string, len(p.ids))
 	inspect := func(value []byte, path string) {
 		for i, patterns := range p.patterns {
-			if paths[i] != "" {
-				continue
-			}
-			for _, pattern := range patterns {
-				if bytes.Contains(value, pattern) {
-					paths[i] = path
-					break
-				}
+			if paths[i] == "" && slices.ContainsFunc(patterns, func(pattern []byte) bool {
+				return bytes.Contains(value, pattern)
+			}) {
+				paths[i] = path
 			}
 		}
 	}
-	if json.Valid(raw) {
-		scanJSON(raw, "$", inspect)
-	} else {
-		for index, line := range bytes.Split(raw, []byte{'\n'}) {
-			path := fmt.Sprintf("$/line/%d", index)
-			if json.Valid(line) {
-				scanJSON(line, path, inspect)
-				continue
-			}
-			for i, token := range quotedString.FindAll(line, -1) {
-				var value string
-				if json.Unmarshal(token, &value) == nil {
-					inspect([]byte(value), fmt.Sprintf("%s/quoted/%d", path, i))
-				}
-			}
-		}
-	}
+	scanArtifact(raw, inspect)
 	inspect(raw, "$/bytes")
 	var findings []Finding
 	for i, path := range paths {
@@ -91,6 +80,26 @@ func (p Probe) Inspect(raw []byte) []Finding {
 		}
 	}
 	return findings
+}
+
+func scanArtifact(raw []byte, inspect func([]byte, string)) {
+	if json.Valid(raw) {
+		scanJSON(raw, "$", inspect)
+		return
+	}
+	for index, line := range bytes.Split(raw, []byte{'\n'}) {
+		path := fmt.Sprintf("$/line/%d", index)
+		if json.Valid(line) {
+			scanJSON(line, path, inspect)
+			continue
+		}
+		for i, token := range quotedString.FindAll(line, -1) {
+			var value string
+			if json.Unmarshal(token, &value) == nil {
+				inspect([]byte(value), fmt.Sprintf("%s/quoted/%d", path, i))
+			}
+		}
+	}
 }
 
 func scanJSON(data []byte, path string, inspect func([]byte, string)) {

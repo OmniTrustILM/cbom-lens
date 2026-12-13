@@ -6,55 +6,14 @@ import (
 )
 
 func (p *projection) scan(doc document) {
-	var visit func(component, string)
-	visit = func(c component, index string) {
-		if c.Type == "cryptographic-asset" {
-			asset, found := p.selectors[c.key()]
-			if !found {
-				asset = index
-			}
-			n := node{asset: asset, index: index, component: c}
-			p.components = append(p.components, n)
-			if c.Ref == "" {
-				p.result.addIssue("missing-reference", index, "cryptographic component has no bom-ref")
-			} else if _, exists := p.nodes[c.Ref]; !exists {
-				p.nodes[c.Ref] = n
-			}
-			p.facts.identities[asset]++
-			for _, occurrence := range c.Evidence.Occurrences {
-				fact := occurrenceFact{
-					asset: asset, location: normalizeLocation(occurrence.Location, p.roots),
-					line: position(occurrence.Line), offset: position(occurrence.Offset),
-				}
-				p.facts.occurrences[fact] = 1
-			}
-		}
-		for i, child := range c.Children {
-			visit(child, fmt.Sprintf("%s/components/%d", index, i))
-		}
-	}
 	for i, c := range doc.Components {
-		visit(c, fmt.Sprintf("/components/%d", i))
+		p.scanComponent(c, fmt.Sprintf("/components/%d", i))
 	}
 	if doc.Metadata.Component != nil {
-		visit(*doc.Metadata.Component, "/metadata/component")
+		p.scanComponent(*doc.Metadata.Component, "/metadata/component")
 	}
 	for _, n := range p.components {
-		var target string
-		if n.component.Crypto.Kind == "protocol" {
-			target = n.component.listenerTarget()
-		}
-		for _, link := range n.component.links() {
-			p.addLink(n, link, target, "")
-		}
-		for _, suite := range n.component.Crypto.Protocol.CipherSuites {
-			p.facts.relationships[relationshipFact{
-				kind: "cipher-suite", from: n.asset, target: target, suite: suite.Name,
-			}] = 1
-			for _, ref := range suite.Algorithms {
-				p.addLink(n, declaredLink{Type: "suite-algorithm", Ref: ref}, target, suite.Name)
-			}
-		}
+		p.scanComponentLinks(n)
 	}
 	for i, dep := range doc.Dependencies {
 		source := fmt.Sprintf("/dependencies/%d", i)
@@ -66,6 +25,51 @@ func (p *projection) scan(doc document) {
 		}
 		for _, ref := range dep.Provides {
 			p.addLink(n, declaredLink{Type: "provides", Ref: ref}, "", "")
+		}
+	}
+}
+
+func (p *projection) scanComponent(c component, index string) {
+	if c.Type == "cryptographic-asset" {
+		asset, found := p.selectors[c.key()]
+		if !found {
+			asset = index
+		}
+		n := node{asset: asset, index: index, component: c}
+		p.components = append(p.components, n)
+		if c.Ref == "" {
+			p.result.addIssue("missing-reference", index, "cryptographic component has no bom-ref")
+		} else if _, exists := p.nodes[c.Ref]; !exists {
+			p.nodes[c.Ref] = n
+		}
+		p.facts.identities[asset]++
+		for _, occurrence := range c.Evidence.Occurrences {
+			fact := occurrenceFact{
+				asset: asset, location: normalizeLocation(occurrence.Location, p.roots),
+				line: position(occurrence.Line), offset: position(occurrence.Offset),
+			}
+			p.facts.occurrences[fact] = 1
+		}
+	}
+	for i, child := range c.Children {
+		p.scanComponent(child, fmt.Sprintf("%s/components/%d", index, i))
+	}
+}
+
+func (p *projection) scanComponentLinks(n node) {
+	var target string
+	if n.component.Crypto.Kind == "protocol" {
+		target = n.component.listenerTarget()
+	}
+	for _, link := range n.component.links() {
+		p.addLink(n, link, target, "")
+	}
+	for _, suite := range n.component.Crypto.Protocol.CipherSuites {
+		p.facts.relationships[relationshipFact{
+			kind: "cipher-suite", from: n.asset, target: target, suite: suite.Name,
+		}] = 1
+		for _, ref := range suite.Algorithms {
+			p.addLink(n, declaredLink{Type: "suite-algorithm", Ref: ref}, target, suite.Name)
 		}
 	}
 }

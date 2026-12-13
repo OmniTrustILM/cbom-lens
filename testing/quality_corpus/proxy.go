@@ -58,9 +58,22 @@ func decodeProxyEvents(raw []byte) (*proxyEvents, error) {
 	if records.Version != 1 || records.Scenario == "" || len(records.ExpectedLegs) != 2 {
 		return nil, fmt.Errorf("proxy evidence requires version 1, a scenario and two expected legs")
 	}
-	expected := make(map[proxyLeg]bool)
-	sides, targets := make(map[string]bool), make(map[string]bool)
-	for i, leg := range records.ExpectedLegs {
+	expected, err := proxyExpectedLegs(records.ExpectedLegs)
+	if err != nil {
+		return nil, err
+	}
+	for i, event := range records.Events {
+		if !expected[event.proxyLeg] || !event.valid() {
+			return nil, fmt.Errorf("proxy evidence events/%d has invalid observation fields", i)
+		}
+	}
+	return &records, nil
+}
+
+func proxyExpectedLegs(legs []proxyLeg) (map[proxyLeg]bool, error) {
+	expected := make(map[proxyLeg]bool, len(legs))
+	sides, targets := make(map[string]bool, len(legs)), make(map[string]bool, len(legs))
+	for i, leg := range legs {
 		address, tcp := strings.CutPrefix(leg.Target, "tcp://")
 		endpoint, err := netip.ParseAddrPort(address)
 		if (leg.Side != "client-facing" && leg.Side != "backend") || !tcp || err != nil || endpoint.Port() == 0 ||
@@ -69,17 +82,16 @@ func decodeProxyEvents(raw []byte) (*proxyEvents, error) {
 		}
 		sides[leg.Side], targets[leg.Target], expected[leg] = true, true, true
 	}
-	for i, event := range records.Events {
-		_, timestampErr := time.Parse(time.RFC3339Nano, event.ObservedAt)
-		kindMatchesMethod := (event.Kind == "handshake" && event.Method == handshakeRecord) ||
-			(event.Kind == "configuration" && event.Method == configRecord)
-		certificate := assetKey{kind: "certificate", value: event.CertificateSHA256}
-		if !kindMatchesMethod || !expected[event.proxyLeg] || timestampErr != nil ||
-			event.Protocol != "tls" || event.ProtocolVersion == "" || event.Suite == "" || !certificate.valid() {
-			return nil, fmt.Errorf("proxy evidence events/%d has invalid observation fields", i)
-		}
-	}
-	return &records, nil
+	return expected, nil
+}
+
+func (event proxyEvent) valid() bool {
+	_, timestampErr := time.Parse(time.RFC3339Nano, event.ObservedAt)
+	kindMatchesMethod := (event.Kind == "handshake" && event.Method == handshakeRecord) ||
+		(event.Kind == "configuration" && event.Method == configRecord)
+	certificate := assetKey{kind: "certificate", value: event.CertificateSHA256}
+	return kindMatchesMethod && timestampErr == nil && event.Protocol == "tls" &&
+		event.ProtocolVersion != "" && event.Suite != "" && certificate.valid()
 }
 
 type proxyClaim struct {
@@ -97,7 +109,17 @@ type proxyHandshakeClaims struct {
 }
 
 func checkProxyEvidence(truth manifest, r *report) *proxyEvidenceReport {
-	records := truth.proxyEvents
+	claims, eventClaims, evidence := truth.proxyEvents.observedClaims()
+	truth.matchProxyClaims(claims, r)
+	for _, event := range eventClaims {
+		if !claims[event.protocol] || !claims[event.certificate] {
+			r.addIssue("unaccounted-proxy-handshake", fmt.Sprintf("events/%d", event.index), "independent handshake lacks matching protocol or certificate truth")
+		}
+	}
+	return evidence
+}
+
+func (records *proxyEvents) observedClaims() (map[proxyClaim]bool, []proxyHandshakeClaims, *proxyEvidenceReport) {
 	evidence := &proxyEvidenceReport{
 		Visibility: "complete", RawEvents: len(records.Events), MissingHandshakeLegs: []proxyLeg{},
 	}
@@ -135,6 +157,10 @@ func checkProxyEvidence(truth manifest, r *report) *proxyEvidenceReport {
 		}
 	}
 
+	return claims, eventClaims, evidence
+}
+
+func (truth manifest) matchProxyClaims(claims map[proxyClaim]bool, r *report) {
 	assets := make(map[string]expectedAsset)
 	for _, asset := range truth.Assets {
 		assets[asset.ID] = asset
@@ -159,12 +185,6 @@ func checkProxyEvidence(truth manifest, r *report) *proxyEvidenceReport {
 		}
 		claims[claim] = true
 	}
-	for _, event := range eventClaims {
-		if !claims[event.protocol] || !claims[event.certificate] {
-			r.addIssue("unaccounted-proxy-handshake", fmt.Sprintf("events/%d", event.index), "independent handshake lacks matching protocol or certificate truth")
-		}
-	}
-	return evidence
 }
 
 func proxyNegotiationLinks(links []expectedRelation, assets map[string]expectedAsset, occurrence expectedOccurrence) (suite, certificateSHA256 string) {
