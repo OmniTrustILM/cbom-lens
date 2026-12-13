@@ -26,28 +26,16 @@ func LocalImage(ctx context.Context, counter *stats.Stats, config model.LocalIma
 func LocalImageWithCoverage(ctx context.Context, counter *stats.Stats, config model.LocalImageConfig, observe func(model.ImageIdentity), observeExcluded func(stats.CoverageReason), opts ...Option) iter.Seq2[model.Entry, error] {
 	globs := resolveZIPGlobs(opts)
 	return func(yield func(model.Entry, error) bool) {
-		counter.IncSources()
-		image, err := imagesource.Open(ctx, config.Path, config.Reference, config.Platform, model.MaxScanFileSize)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			counter.IncErrSources()
-			yield(nil, fmt.Errorf("%w: %w", ErrLocalImageInput, err))
+		image := openLocalImage(ctx, counter, config, yield)
+		if image == nil {
 			return
 		}
 		refs := newImageRefs(func() { _ = image.Close() })
 		defer refs.release()
 
-		origin := model.ObservationOrigin{
-			Kind: model.OriginImage, Scope: image.Reference, Digest: image.ManifestDigest,
-			ConfigDigest: image.ConfigDigest, Platform: image.Platform,
-		}
-		if image.Repository != "" && image.ManifestDigest != "" {
-			origin.Image = model.ImageIdentity{Repository: image.Repository, Digest: image.ManifestDigest}
-			if observe != nil {
-				observe(origin.Image)
-			}
+		origin := localImageOrigin(image)
+		if observe != nil && origin.Image.Repository != "" {
+			observe(origin.Image)
 		}
 
 		recordLocalImageExclusions(counter, observeExcluded, image.OversizedFiles, stats.ReasonSizeLimit)
@@ -65,6 +53,30 @@ func LocalImageWithCoverage(ctx context.Context, counter *stats.Stats, config mo
 			}
 		}
 	}
+}
+
+func openLocalImage(ctx context.Context, counter *stats.Stats, config model.LocalImageConfig, yield func(model.Entry, error) bool) *imagesource.Image {
+	counter.IncSources()
+	image, err := imagesource.Open(ctx, config.Path, config.Reference, config.Platform, model.MaxScanFileSize)
+	if err == nil {
+		return image
+	}
+	if ctx.Err() == nil {
+		counter.IncErrSources()
+		yield(nil, fmt.Errorf("%w: %w", ErrLocalImageInput, err))
+	}
+	return nil
+}
+
+func localImageOrigin(image *imagesource.Image) model.ObservationOrigin {
+	origin := model.ObservationOrigin{
+		Kind: model.OriginImage, Scope: image.Reference, Digest: image.ManifestDigest,
+		ConfigDigest: image.ConfigDigest, Platform: image.Platform,
+	}
+	if image.Repository != "" && image.ManifestDigest != "" {
+		origin.Image = model.ImageIdentity{Repository: image.Repository, Digest: image.ManifestDigest}
+	}
+	return origin
 }
 
 func recordLocalImageExclusions(counter *stats.Stats, observe func(stats.CoverageReason), count int, reason stats.CoverageReason) {

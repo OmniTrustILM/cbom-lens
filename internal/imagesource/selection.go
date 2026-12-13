@@ -2,8 +2,8 @@ package imagesource
 
 import (
 	"context"
-	_ "crypto/sha256" // Register the standard OCI digest algorithms.
-	_ "crypto/sha512"
+	_ "crypto/sha256" // Register SHA-256 for OCI digest verification.
+	_ "crypto/sha512" // Register SHA-384 and SHA-512 for OCI digest verification.
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,12 +45,11 @@ type layerSource struct {
 }
 
 type metadataReader struct {
-	ctx       context.Context
 	input     input
 	remaining int64
 }
 
-func (m *metadataReader) read(path string, expected digest.Digest, size int64, value any) (digest.Digest, error) {
+func (m *metadataReader) read(ctx context.Context, path string, expected digest.Digest, size int64, value any) (digest.Digest, error) {
 	file, err := m.input.open(path)
 	if err != nil {
 		return "", fmt.Errorf("open image metadata %q: %w", path, err)
@@ -62,7 +61,7 @@ func (m *metadataReader) read(path string, expected digest.Digest, size int64, v
 	if file.size > maxDocumentBytes || file.size > m.remaining {
 		return "", errors.New("image metadata exceeds size limit")
 	}
-	data, err := io.ReadAll(io.LimitReader(contextReader{m.ctx, file}, file.size+1))
+	data, err := io.ReadAll(io.LimitReader(contextReader(ctx, file), file.size+1))
 	if err != nil {
 		return "", err
 	}
@@ -83,7 +82,7 @@ func (m *metadataReader) read(path string, expected digest.Digest, size int64, v
 	return actual, nil
 }
 
-func (m *metadataReader) descriptor(d oci.Descriptor, value any) error {
+func (m *metadataReader) descriptor(ctx context.Context, d oci.Descriptor, value any) error {
 	path, err := blobPath(d.Digest)
 	if err != nil {
 		return err
@@ -93,7 +92,7 @@ func (m *metadataReader) descriptor(d oci.Descriptor, value any) error {
 	}
 	// The bytes are always read from the local blob, even for descriptors
 	// that also advertise URLs or inline data.
-	_, err = m.read(path, d.Digest, d.Size, value)
+	_, err = m.read(ctx, path, d.Digest, d.Size, value)
 	return err
 }
 
@@ -121,32 +120,26 @@ func selectImage(ctx context.Context, input input, reference, platform string) (
 	if len(reference) > maxReference {
 		return selection{}, errors.New("image reference exceeds length limit")
 	}
+	parts, err := parsePlatformSelector(platform)
+	if err != nil {
+		return selection{}, err
+	}
 	s := imageSelector{
-		metadata:  &metadataReader{ctx: ctx, input: input, remaining: maxMetadataBytes},
+		metadata:  &metadataReader{input: input, remaining: maxMetadataBytes},
 		reference: reference,
+		platform:  parts,
 		matches:   make(map[imageKey]selection),
 	}
-	if platform != "" {
-		s.platform = strings.Split(platform, "/")
-		if len(s.platform) < 2 || len(s.platform) > 3 {
-			return selection{}, errors.New("image platform must be os/architecture or os/architecture/variant")
-		}
-		for _, part := range s.platform {
-			if !platformPart(part) {
-				return selection{}, errors.New("invalid image platform")
-			}
-		}
-	}
 	var layout oci.ImageLayout
-	_, err := s.metadata.read("oci-layout", "", -1, &layout)
+	_, err = s.metadata.read(ctx, "oci-layout", "", -1, &layout)
 	switch {
 	case err == nil:
 		if layout.Version != oci.ImageLayoutVersion {
 			return selection{}, fmt.Errorf("unsupported OCI layout version %q", layout.Version)
 		}
-		err = s.ociLayout()
+		err = s.ociLayout(ctx)
 	case !input.directory && errors.Is(err, fs.ErrNotExist):
-		err = s.savedArchive()
+		err = s.savedArchive(ctx)
 	}
 	if err != nil {
 		return selection{}, err
@@ -162,19 +155,35 @@ func selectImage(ctx context.Context, input input, reference, platform string) (
 	return selection{}, fmt.Errorf("ambiguous image selection for reference %q and platform %q: specify an image reference or digest and platform", reference, platform)
 }
 
+func parsePlatformSelector(platform string) ([]string, error) {
+	if platform == "" {
+		return nil, nil
+	}
+	parts := strings.Split(platform, "/")
+	if len(parts) < 2 || len(parts) > 3 {
+		return nil, errors.New("image platform must be os/architecture or os/architecture/variant")
+	}
+	for _, part := range parts {
+		if !platformPart(part) {
+			return nil, errors.New("invalid image platform")
+		}
+	}
+	return parts, nil
+}
+
 func platformPart(value string) bool {
 	return value != "" && len(value) <= 64 && strings.Trim(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == ""
 }
 
-func (s *imageSelector) ociLayout() error {
+func (s *imageSelector) ociLayout(ctx context.Context) error {
 	var index oci.Index
-	if _, err := s.metadata.read("index.json", "", -1, &index); err != nil {
+	if _, err := s.metadata.read(ctx, "index.json", "", -1, &index); err != nil {
 		return err
 	}
-	return s.visitIndex(index, nil, nil, 1)
+	return s.visitIndex(ctx, index, nil, nil, 1)
 }
 
-func (s *imageSelector) visitIndex(index oci.Index, labels []string, indexes []digest.Digest, depth int) error {
+func (s *imageSelector) visitIndex(ctx context.Context, index oci.Index, labels []string, indexes []digest.Digest, depth int) error {
 	if index.SchemaVersion != 2 || depth > maxIndexDepth {
 		return errors.New("unsupported OCI index version or nesting depth")
 	}
@@ -183,41 +192,44 @@ func (s *imageSelector) visitIndex(index oci.Index, labels []string, indexes []d
 		if s.descriptors > maxDescriptors {
 			return errors.New("OCI image index exceeds descriptor limit")
 		}
-		if err := s.metadata.ctx.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		names := append(slices.Clone(labels), descriptor.Annotations["org.opencontainers.image.ref.name"], descriptor.Annotations["io.containerd.image.name"])
-		if p := descriptor.Platform; p != nil {
-			if p.OS == "unknown" || p.Architecture == "unknown" || !s.matchesPlatform(*p, true) {
-				continue
-			}
-		}
-		switch types.MediaType(descriptor.MediaType) {
-		case types.OCIImageIndex, types.DockerManifestList:
-			var child oci.Index
-			if err := s.metadata.descriptor(descriptor, &child); err != nil {
-				return err
-			}
-			childIndexes := append(slices.Clone(indexes), descriptor.Digest)
-			if err := s.visitIndex(child, names, childIndexes, depth+1); err != nil {
-				return err
-			}
-		case types.OCIManifestSchema1, types.DockerManifestSchema2:
-			if s.matchesReference(names, descriptor.Digest) || slices.ContainsFunc(indexes, func(d digest.Digest) bool {
-				return s.matchesReference(names, d)
-			}) {
-				if err := s.ociManifest(descriptor, names); err != nil {
-					return err
-				}
-			}
+		if err := s.visitDescriptor(ctx, descriptor, labels, indexes, depth); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func (s *imageSelector) ociManifest(descriptor oci.Descriptor, names []string) error {
+func (s *imageSelector) visitDescriptor(ctx context.Context, descriptor oci.Descriptor, labels []string, indexes []digest.Digest, depth int) error {
+	if p := descriptor.Platform; p != nil {
+		if p.OS == "unknown" || p.Architecture == "unknown" || !s.matchesPlatform(*p, true) {
+			return nil
+		}
+	}
+	names := append(slices.Clone(labels), descriptor.Annotations["org.opencontainers.image.ref.name"], descriptor.Annotations["io.containerd.image.name"])
+	switch types.MediaType(descriptor.MediaType) {
+	case types.OCIImageIndex, types.DockerManifestList:
+		var child oci.Index
+		if err := s.metadata.descriptor(ctx, descriptor, &child); err != nil {
+			return err
+		}
+		childIndexes := append(slices.Clone(indexes), descriptor.Digest)
+		return s.visitIndex(ctx, child, names, childIndexes, depth+1)
+	case types.OCIManifestSchema1, types.DockerManifestSchema2:
+		if s.matchesReference(names, descriptor.Digest) || slices.ContainsFunc(indexes, func(d digest.Digest) bool {
+			return s.matchesReference(names, d)
+		}) {
+			return s.ociManifest(ctx, descriptor, names)
+		}
+	}
+	return nil
+}
+
+func (s *imageSelector) ociManifest(ctx context.Context, descriptor oci.Descriptor, names []string) error {
 	var manifest oci.Manifest
-	if err := s.metadata.descriptor(descriptor, &manifest); err != nil {
+	if err := s.metadata.descriptor(ctx, descriptor, &manifest); err != nil {
 		return err
 	}
 	if manifest.ArtifactType != "" || manifest.Config.MediaType != oci.MediaTypeImageConfig &&
@@ -228,18 +240,11 @@ func (s *imageSelector) ociManifest(descriptor oci.Descriptor, names []string) e
 		return errors.New("unsupported OCI image manifest version or layer count")
 	}
 	var config oci.Image
-	if err := s.metadata.descriptor(manifest.Config, &config); err != nil {
+	if err := s.metadata.descriptor(ctx, manifest.Config, &config); err != nil {
 		return err
 	}
-	if descriptor.Platform != nil {
-		p := *descriptor.Platform
-		if p.OS != "" && p.OS != config.OS || p.Architecture != "" && p.Architecture != config.Architecture ||
-			p.Variant != "" && config.Variant != "" && p.Variant != config.Variant {
-			return errors.New("OCI descriptor platform disagrees with image configuration")
-		}
-		if config.Variant == "" {
-			config.Variant = p.Variant
-		}
+	if err := reconcileOCIPlatform(descriptor.Platform, &config.Platform); err != nil {
+		return err
 	}
 	if !s.matchesPlatform(config.Platform, false) {
 		return nil
@@ -265,29 +270,44 @@ func (s *imageSelector) ociManifest(descriptor oci.Descriptor, names []string) e
 	return nil
 }
 
+func reconcileOCIPlatform(descriptor, config *oci.Platform) error {
+	if descriptor == nil {
+		return nil
+	}
+	if descriptor.OS != "" && descriptor.OS != config.OS ||
+		descriptor.Architecture != "" && descriptor.Architecture != config.Architecture ||
+		descriptor.Variant != "" && config.Variant != "" && descriptor.Variant != config.Variant {
+		return errors.New("OCI descriptor platform disagrees with image configuration")
+	}
+	if config.Variant == "" {
+		config.Variant = descriptor.Variant
+	}
+	return nil
+}
+
 type savedManifest struct {
 	Config   string
 	RepoTags []string
 	Layers   []string
 }
 
-func (s *imageSelector) savedArchive() error {
+func (s *imageSelector) savedArchive(ctx context.Context) error {
 	var images []savedManifest
-	if _, err := s.metadata.read("manifest.json", "", -1, &images); err != nil {
+	if _, err := s.metadata.read(ctx, "manifest.json", "", -1, &images); err != nil {
 		return err
 	}
 	if len(images) > maxDescriptors {
 		return errors.New("saved image archive exceeds image count limit")
 	}
 	for _, image := range images {
-		if err := s.savedImage(image); err != nil {
+		if err := s.savedImage(ctx, image); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *imageSelector) savedImage(image savedManifest) error {
+func (s *imageSelector) savedImage(ctx context.Context, image savedManifest) error {
 	requestedDigest := s.reference
 	if _, pin, ok := strings.Cut(s.reference, "@"); ok {
 		requestedDigest = pin
@@ -300,7 +320,7 @@ func (s *imageSelector) savedImage(image savedManifest) error {
 		return err
 	}
 	var config oci.Image
-	configDigest, err := s.metadata.read(configPath, archiveMemberDigest(configPath), -1, &config)
+	configDigest, err := s.metadata.read(ctx, configPath, archiveMemberDigest(configPath), -1, &config)
 	if err != nil {
 		return err
 	}

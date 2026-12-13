@@ -74,6 +74,7 @@ func TestLocalImageFinalFilesystemAcrossFormats(t *testing.T) {
 			localFile("etc/ssl/.wh.current #1.pem", ""),
 			localFile("etc/ssl/.wh.deleted.pem", ""),
 			localFile("formerly-dir", "now a file"),
+			localFile("formerly-dir/.wh.deleted.pem", ""),
 			{name: "formerly-file", kind: tar.TypeDir},
 			localFile("formerly-file/new.pem", cert),
 			{name: "formerly-link", kind: tar.TypeSymlink, link: "etc/ssl/keep.pem"},

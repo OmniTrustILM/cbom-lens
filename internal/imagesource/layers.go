@@ -89,7 +89,7 @@ func readLayer(ctx context.Context, source input, layer layerSource, store *laye
 	if file.size > maxLayerBytes-budget.encoded {
 		return errors.New("image layers exceed encoded size limit")
 	}
-	limited := &io.LimitedReader{R: contextReader{ctx, file}, N: file.size + 1}
+	limited := &io.LimitedReader{R: contextReader(ctx, file), N: file.size + 1}
 	encoded := digest.SHA256.Digester()
 	if layer.digest != "" {
 		encoded = layer.digest.Algorithm().Digester()
@@ -101,10 +101,10 @@ func readLayer(ctx context.Context, source input, layer layerSource, store *laye
 	defer func() { _ = decoder.Close() }()
 	budget.encoded += file.size
 
-	unpacked := &io.LimitedReader{R: contextReader{ctx, decoder}, N: maxLayerBytes - budget.decoded + 1}
+	unpacked := &io.LimitedReader{R: contextReader(ctx, decoder), N: maxLayerBytes - budget.decoded + 1}
 	diff := layer.diffID.Algorithm().Digester()
 	decoded := io.TeeReader(unpacked, diff.Hash())
-	changes, hidden, err := readLayerTar(decoded, layer.diffID.String(), store, budget, layer.legacyWhiteouts)
+	contents, err := readLayerTar(decoded, layer.diffID.String(), store, budget, layer.legacyWhiteouts)
 	if err == nil {
 		// Tar reads through its end marker. The DiffID includes the entire uncompressed stream.
 		_, err = io.Copy(io.Discard, decoded)
@@ -129,15 +129,7 @@ func readLayer(ctx context.Context, source input, layer layerSource, store *laye
 	if layer.diffID != diff.Digest() {
 		return errors.New("layer DiffID mismatch")
 	}
-	for _, mark := range hidden {
-		tree.hide(mark)
-	}
-	for _, change := range changes {
-		if err := tree.apply(change); err != nil {
-			return err
-		}
-	}
-	return nil
+	return tree.applyLayer(contents)
 }
 
 func layerDecoder(reader *bufio.Reader, mediaType string) (io.ReadCloser, error) {
@@ -168,65 +160,71 @@ func layerDecoder(reader *bufio.Reader, mediaType string) (io.ReadCloser, error)
 	}
 }
 
-func readLayerTar(decoded io.Reader, diffID string, store *layerStore, budget *layerBudget, legacy bool) ([]layerChange, []whiteout, error) {
+type layerContents struct {
+	changes   []layerChange
+	whiteouts []whiteout
+}
+
+func readLayerTar(decoded io.Reader, diffID string, store *layerStore, budget *layerBudget, legacy bool) (layerContents, error) {
 	reader := tar.NewReader(decoded)
-	var changes []layerChange
-	var hidden []whiteout
+	var contents layerContents
 	for {
 		header, err := reader.Next()
 		if err == io.EOF {
-			return changes, hidden, nil
+			return contents, nil
 		}
 		if err != nil {
-			return nil, nil, err
+			return layerContents{}, err
 		}
 		budget.entries++
 		budget.pathBytes += len(header.Name)
 		if budget.entries > maxLayerEntries || budget.pathBytes > maxPathTotal {
-			return nil, nil, errors.New("image layers exceed entry or path limit")
+			return layerContents{}, errors.New("image layers exceed entry or path limit")
 		}
 		if header.Typeflag == tar.TypeXGlobalHeader {
 			continue
 		}
-		if isSparse(header) {
-			return nil, nil, errors.New("sparse image layer entries are unsupported")
+		if err := contents.readEntry(reader, header, diffID, store, legacy); err != nil {
+			return layerContents{}, err
 		}
-		directory := header.Typeflag == tar.TypeDir
-		name, err := tarPath(header.Name, directory)
-		if err != nil {
-			return nil, nil, err
-		}
-		if name == "." {
-			continue
-		}
-		parent, base := path.Dir(name), path.Base(name)
-		metadata, err := layerWhiteoutMetadata(parent, base, legacy)
-		if err != nil {
-			return nil, nil, err
-		}
-		if metadata {
-			continue
-		}
-		if target, ok := strings.CutPrefix(base, whiteoutPrefix); ok {
-			if header.Typeflag != tar.TypeReg || header.Size != 0 || target == "" || target == "." || target == ".." {
-				return nil, nil, errors.New("invalid image layer whiteout")
-			}
-			if base == opaqueWhiteout {
-				hidden = append(hidden, whiteout{name: parent, opaque: true})
-			} else {
-				hidden = append(hidden, whiteout{name: path.Join(parent, target)})
-			}
-			if parent != "." {
-				changes = append(changes, layerChange{name: parent, dir: true})
-			}
-			continue
-		}
-		file, err := store.save(reader, header, name, diffID)
-		if err != nil {
-			return nil, nil, err
-		}
-		changes = append(changes, layerChange{name, file, directory})
 	}
+}
+
+func (c *layerContents) readEntry(reader io.Reader, header *tar.Header, diffID string, store *layerStore, legacy bool) error {
+	if isSparse(header) {
+		return errors.New("sparse image layer entries are unsupported")
+	}
+	directory := header.Typeflag == tar.TypeDir
+	name, err := tarPath(header.Name, directory)
+	if err != nil || name == "." {
+		return err
+	}
+	parent, base := path.Dir(name), path.Base(name)
+	metadata, err := layerWhiteoutMetadata(parent, base, legacy)
+	if err != nil || metadata {
+		return err
+	}
+	if target, ok := strings.CutPrefix(base, whiteoutPrefix); ok {
+		return c.addWhiteout(header, parent, base, target)
+	}
+	file, err := store.save(reader, header, name, diffID)
+	if err != nil {
+		return err
+	}
+	c.changes = append(c.changes, layerChange{name, file, directory})
+	return nil
+}
+
+func (c *layerContents) addWhiteout(header *tar.Header, parent, base, target string) error {
+	if header.Typeflag != tar.TypeReg || header.Size != 0 || target == "" || target == "." || target == ".." {
+		return errors.New("invalid image layer whiteout")
+	}
+	if base == opaqueWhiteout {
+		c.whiteouts = append(c.whiteouts, whiteout{name: parent, opaque: true})
+	} else {
+		c.whiteouts = append(c.whiteouts, whiteout{name: path.Join(parent, target)})
+	}
+	return nil
 }
 
 func layerWhiteoutMetadata(parent, base string, legacy bool) (bool, error) {
@@ -260,11 +258,35 @@ func newOverlay() overlay {
 	return overlay{root: overlayNode{children: make(map[string]*overlayNode)}}
 }
 
-func (t *overlay) hide(mark whiteout) {
-	parent := path.Dir(mark.name)
-	if mark.opaque {
-		parent = mark.name
+func (t *overlay) applyLayer(contents layerContents) error {
+	for _, mark := range contents.whiteouts {
+		t.hide(mark)
 	}
+	// Materialize whiteout parents before explicit entries so they cannot mask a replacement.
+	for _, mark := range contents.whiteouts {
+		if parent := mark.parent(); parent != "." {
+			if err := t.apply(layerChange{name: parent, dir: true}); err != nil {
+				return err
+			}
+		}
+	}
+	for _, change := range contents.changes {
+		if err := t.apply(change); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w whiteout) parent() string {
+	if w.opaque {
+		return w.name
+	}
+	return path.Dir(w.name)
+}
+
+func (t *overlay) hide(mark whiteout) {
+	parent := mark.parent()
 	node := &t.root
 	if parent != "." {
 		for part := range strings.SplitSeq(parent, "/") {

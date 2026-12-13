@@ -215,19 +215,19 @@ func TestImageMetadataRejectsUnverifiedDescriptors(t *testing.T) {
 	path, err := blobPath(descriptor.Digest)
 	require.NoError(t, err)
 	var index oci.Index
-	reader := metadataReader{ctx: t.Context(), input: files.source(true), remaining: descriptor.Size - 1}
-	require.ErrorContains(t, reader.descriptor(descriptor, &index), "exceeds size limit")
+	reader := metadataReader{input: files.source(true), remaining: descriptor.Size - 1}
+	require.ErrorContains(t, reader.descriptor(t.Context(), descriptor, &index), "exceeds size limit")
 	reader.remaining = maxMetadataBytes
 	badSize := descriptor
 	badSize.Size++
-	require.ErrorContains(t, reader.descriptor(badSize, &index), "unexpected size")
+	require.ErrorContains(t, reader.descriptor(t.Context(), badSize, &index), "unexpected size")
 	badSize.Size = -1
-	require.ErrorContains(t, reader.descriptor(badSize, &index), "negative image descriptor size")
+	require.ErrorContains(t, reader.descriptor(t.Context(), badSize, &index), "negative image descriptor size")
 	files[path] = bytes.Clone(files[path])
 	files[path][0] ^= 1
-	require.ErrorContains(t, reader.descriptor(descriptor, &index), "digest mismatch")
+	require.ErrorContains(t, reader.descriptor(t.Context(), descriptor, &index), "digest mismatch")
 	delete(files, path)
-	require.ErrorIs(t, reader.descriptor(descriptor, &index), fs.ErrNotExist)
+	require.ErrorIs(t, reader.descriptor(t.Context(), descriptor, &index), fs.ErrNotExist)
 }
 
 func TestImageSelectionRejectsInvalidSelectors(t *testing.T) {

@@ -131,7 +131,7 @@ func archiveTar(ctx context.Context, path string) (*os.File, int64, func() error
 		_ = file.Close()
 		return nil, 0, nil, errors.New("image archive exceeds size limit")
 	}
-	reader := bufio.NewReader(contextReader{ctx, io.NewSectionReader(file, 0, archive.size)})
+	reader := bufio.NewReader(contextReader(ctx, io.NewSectionReader(file, 0, archive.size)))
 	magic, _ := reader.Peek(2)
 	if len(magic) != 2 || magic[0] != 0x1f || magic[1] != 0x8b {
 		return file, archive.size, file.Close, nil
@@ -151,7 +151,7 @@ func gunzipArchive(ctx context.Context, input io.Reader) (*os.File, int64, func(
 		return nil, 0, nil, err
 	}
 	closeArchive := func() error { return closeTemp(file) }
-	size, err := io.Copy(file, io.LimitReader(contextReader{ctx, reader}, maxArchiveBytes+1))
+	size, err := io.Copy(file, io.LimitReader(contextReader(ctx, reader), maxArchiveBytes+1))
 	if size > maxArchiveBytes {
 		err = errors.New("expanded image archive exceeds size limit")
 	}
@@ -185,30 +185,37 @@ func indexArchive(ctx context.Context, file io.ReaderAt, size int64) (map[string
 		if header.Typeflag == tar.TypeXGlobalHeader {
 			continue
 		}
-		name, err := tarPath(header.Name, header.Typeflag == tar.TypeDir)
-		if err != nil {
+		if err := addArchiveMember(members, input, header); err != nil {
 			return nil, err
 		}
-		if _, exists := members[name]; exists {
-			return nil, fmt.Errorf("duplicate image archive entry %q", name)
-		}
-		if isSparse(header) {
-			return nil, errors.New("sparse image archive entries are unsupported")
-		}
-		if header.Typeflag != tar.TypeReg {
-			// A referenced entry must fail even when a missing entry would allow format fallback.
-			members[name] = archiveMember{}
-			continue
-		}
-		offset, err := input.Seek(0, io.SeekCurrent)
-		if err != nil {
-			return nil, err
-		}
-		if header.Size > size-offset {
-			return nil, io.ErrUnexpectedEOF
-		}
-		members[name] = archiveMember{offset: offset, size: header.Size, regular: true}
 	}
+}
+
+func addArchiveMember(members map[string]archiveMember, input *io.SectionReader, header *tar.Header) error {
+	name, err := tarPath(header.Name, header.Typeflag == tar.TypeDir)
+	if err != nil {
+		return err
+	}
+	if _, exists := members[name]; exists {
+		return fmt.Errorf("duplicate image archive entry %q", name)
+	}
+	if isSparse(header) {
+		return errors.New("sparse image archive entries are unsupported")
+	}
+	if header.Typeflag != tar.TypeReg {
+		// A referenced entry must fail even when a missing entry would allow format fallback.
+		members[name] = archiveMember{}
+		return nil
+	}
+	offset, err := input.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	if header.Size > input.Size()-offset {
+		return io.ErrUnexpectedEOF
+	}
+	members[name] = archiveMember{offset: offset, size: header.Size, regular: true}
+	return nil
 }
 
 func isSparse(header *tar.Header) bool {
@@ -244,14 +251,17 @@ func closeTemp(file *os.File) error {
 	return errors.Join(file.Close(), os.Remove(file.Name()))
 }
 
-type contextReader struct {
-	ctx context.Context
-	io.Reader
+type readerFunc func([]byte) (int, error)
+
+func (r readerFunc) Read(data []byte) (int, error) {
+	return r(data)
 }
 
-func (r contextReader) Read(data []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.Reader.Read(data)
+func contextReader(ctx context.Context, reader io.Reader) io.Reader {
+	return readerFunc(func(data []byte) (int, error) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		return reader.Read(data)
+	})
 }

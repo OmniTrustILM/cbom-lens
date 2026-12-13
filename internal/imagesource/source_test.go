@@ -69,7 +69,7 @@ func TestImageLayerGlobalPAXBudget(t *testing.T) {
 	}))
 	require.NoError(t, writer.Close())
 	for _, budget := range []layerBudget{{entries: maxLayerEntries}, {pathBytes: maxPathTotal}} {
-		_, _, err := readLayerTar(bytes.NewReader(output.Bytes()), "", testStore(t, 1024), &budget, false)
+		_, err := readLayerTar(bytes.NewReader(output.Bytes()), "", testStore(t, 1024), &budget, false)
 		require.ErrorContains(t, err, "entry or path limit")
 	}
 }
@@ -88,7 +88,7 @@ func TestImageLayerRejectsSparseEntries(t *testing.T) {
 	// The writer omits sparse records, so set the sparse marker in the PAX body.
 	raw := bytes.Replace(output.Bytes(), []byte("Lens.budget.foo"), []byte("GNU.sparse.test"), 1)
 	store := testStore(t, 1024)
-	_, _, err := readLayerTar(bytes.NewReader(raw), "", store, &layerBudget{}, false)
+	_, err := readLayerTar(bytes.NewReader(raw), "", store, &layerBudget{}, false)
 	require.ErrorContains(t, err, "sparse image layer")
 	require.Zero(t, store.offset)
 }
