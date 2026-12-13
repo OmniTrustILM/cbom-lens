@@ -34,6 +34,7 @@ Lens validates YAML using its embedded CUE schema, decodes the fields, and expan
 | `version` | Configuration version, fixed at the integer `0`. Defaults to `0` when omitted. |
 | `service` | Optional service settings. Omit to use manual mode with default destinations and logging. |
 | `filesystem`, `containers`, `ports`, `registry` | Optional source objects. Each source's `enabled` flag defaults to `false`. |
+| `tls_records` | Optional [offline TLS source](#tls-connection-records) for Zeek JSON logs, packet captures, or CBOM Lens JSONL exports. |
 | `cbom` | Optional output-format object. |
 
 See [Scanning sources](scanning-sources.md) for examples. The [manual YAML example](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/manual-config.yaml) shows how the sections fit together.
@@ -102,6 +103,23 @@ If the engine uses client TLS settings from `DOCKER_CERT_PATH` or `DOCKER_TLS_VE
 | `network_id` | Optional public identifier for the network that contains the remote targets. Use 1–128 ASCII letters, digits, dots, underscores, or hyphens, beginning with a letter or digit. The identifier is literal and appears in report metadata for an enabled remote scan. Loopback uses the local source namespace. |
 
 See [TCP endpoints](scanning-sources.md#tcp-endpoints) for backend selection, compatibility, and target examples.
+
+## TLS connection records
+
+Include `tls_records` to import one offline file. See [Offline TLS connection records](scanning-sources.md#offline-tls-connection-records) for scan examples and evidence limits.
+
+| Field | Type and default |
+| --- | --- |
+| `path` | Required local regular file containing Zeek JSON `ssl.log`, uncompressed pcap or pcapng, or a CBOM Lens JSONL export. A relative path uses the configuration file's directory, or the process working directory when YAML comes from stdin. |
+| `format` | Optional `zeek`, `capture`, or `jsonl`. Omit to detect the format from the capture header or text rows. When the prefix is inconclusive, `ssl.log`, `ssl.json`, and `ssl.jsonl` select Zeek, `.pcap` and `.pcapng` select capture, and other names select Lens JSONL. |
+| `listener` | Required for Zeek and captures. The responder's numeric `tcp://IP:port` with a nonzero port. Enclose IPv6 in brackets, as in `tcp://[2001:db8::20]:443`. Lens JSONL supplies listeners in its records. |
+| `side` | Required for Zeek and captures. Use `client-facing` or `backend` to attribute the selected listener. Lens JSONL supplies sides in its records. |
+| `source` | Optional public source alias for Zeek and captures. Defaults to `zeek` or `capture`. Lens JSONL supplies its own source aliases. |
+| `scope` | Optional public scope alias for Zeek and captures. Defaults to an opaque identifier derived from the bounded file prefix. Lens JSONL supplies scopes in its records. |
+
+Omit `listener`, `side`, `source`, and `scope` for Lens JSONL. Aliases use 1–128 ASCII letters, digits, dots, underscores, or hyphens, beginning with a letter or digit. Choose values suitable for publication in the CBOM.
+
+`tls_records` selects its own format reader. Set [`detectors`](scanning-sources.md#content-detectors) only on filesystem, image, and Registry sources. Their policies apply independently of the records import, and all enabled sources contribute to the same CBOM. Configure `tls_records` alone to run an offline records-only scan.
 
 ## Registry
 

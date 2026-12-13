@@ -1,0 +1,253 @@
+package tlsrecords
+
+import (
+	"bytes"
+	"encoding/binary"
+	"net/netip"
+	"slices"
+	"time"
+
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
+)
+
+const (
+	maxStreamBytes  = 64 << 10
+	maxStreamRanges = 64
+)
+
+type captureDecoder struct {
+	parsers   map[layers.LinkType]*gopacket.DecodingLayerParser
+	decoded   []gopacket.LayerType
+	ip4       layers.IPv4
+	ip6       layers.IPv6
+	extension layers.IPv6ExtensionSkipper
+	fragment  layers.IPv6Fragment
+	tcp       layers.TCP
+}
+
+func (d *captureDecoder) parser(link layers.LinkType, data []byte) *gopacket.DecodingLayerParser {
+	if parser := d.parsers[link]; parser != nil {
+		return parser
+	}
+	var start gopacket.LayerType
+	switch link {
+	case layers.LinkTypeEthernet:
+		start = layers.LayerTypeEthernet
+	case layers.LinkTypeLinuxSLL:
+		start = layers.LayerTypeLinuxSLL
+	case layers.LinkTypeLinuxSLL2:
+		start = layers.LayerTypeLinuxSLL2
+	case layers.LinkTypeNull, layers.LinkTypeLoop:
+		start = layers.LayerTypeLoopback
+	case layers.LinkTypeRaw, 12, 14:
+		if len(data) == 0 {
+			return nil
+		}
+		switch data[0] >> 4 {
+		case 4:
+			return d.parser(layers.LinkTypeIPv4, data)
+		case 6:
+			return d.parser(layers.LinkTypeIPv6, data)
+		default:
+			return nil
+		}
+	case layers.LinkTypeIPv4:
+		start = layers.LayerTypeIPv4
+	case layers.LinkTypeIPv6:
+		start = layers.LayerTypeIPv6
+	default:
+		return nil
+	}
+	parser := gopacket.NewDecodingLayerParser(start, &layers.Ethernet{}, &layers.Dot1Q{},
+		&layers.LinuxSLL{}, &layers.LinuxSLL2{}, &layers.Loopback{}, &d.ip4, &d.ip6,
+		&d.extension, &d.fragment, &d.tcp)
+	parser.IgnoreUnsupported = true
+	d.parsers[link] = parser
+	return parser
+}
+
+type serverPacket struct {
+	peer    netip.AddrPort
+	seq     uint32
+	syn     bool
+	closed  bool
+	payload []byte
+}
+
+func (d *captureDecoder) serverPacket(link layers.LinkType, data []byte, listener netip.AddrPort) (serverPacket, IssueCode) {
+	parser := d.parser(link, data)
+	if parser == nil {
+		return serverPacket{}, UnsupportedCapture
+	}
+	err := parser.DecodeLayers(data, &d.decoded)
+	var src, dst netip.Addr
+	var ips int
+	var ipv6, fragment bool
+	var protocol layers.IPProtocol
+	var transport []byte
+	for _, layer := range d.decoded {
+		switch layer {
+		case layers.LayerTypeIPv4:
+			src, _ = netip.AddrFromSlice(d.ip4.SrcIP)
+			dst, _ = netip.AddrFromSlice(d.ip4.DstIP)
+			ips++
+			ipv6 = false
+			fragment = d.ip4.FragOffset != 0 || d.ip4.Flags&layers.IPv4MoreFragments != 0
+			protocol, transport = d.ip4.Protocol, d.ip4.Payload
+			if d.ip4.FragOffset != 0 {
+				transport = nil
+			}
+		case layers.LayerTypeIPv6:
+			src, _ = netip.AddrFromSlice(d.ip6.SrcIP)
+			dst, _ = netip.AddrFromSlice(d.ip6.DstIP)
+			ips++
+			ipv6, fragment = true, false
+			protocol, transport = d.ip6.NextHeader, d.ip6.Payload
+			if d.ip6.HopByHop != nil {
+				protocol = d.ip6.HopByHop.NextHeader
+			}
+		case layers.LayerTypeIPv6HopByHop, layers.LayerTypeIPv6Routing, layers.LayerTypeIPv6Destination:
+			protocol, transport = d.extension.NextHeader, d.extension.Payload
+		case layers.LayerTypeIPv6Fragment:
+			fragment = true
+			protocol, transport = d.fragment.NextHeader, d.fragment.Payload
+			if d.fragment.FragmentOffset != 0 {
+				transport = nil
+			}
+		}
+	}
+	if src.Unmap() != listener.Addr() {
+		return serverPacket{}, ""
+	}
+	if protocol != layers.IPProtocolTCP {
+		if !ipv6 || !layers.LayerClassIPv6Extension.Contains(protocol.LayerType()) {
+			return serverPacket{}, ""
+		}
+	} else if len(transport) >= 2 && binary.BigEndian.Uint16(transport[:2]) != listener.Port() {
+		return serverPacket{}, ""
+	}
+	if ips != 1 || fragment || err != nil {
+		return serverPacket{}, CaptureGap
+	}
+	if !slices.Contains(d.decoded, layers.LayerTypeTCP) {
+		return serverPacket{}, CaptureGap
+	}
+	packet := serverPacket{
+		peer: netip.AddrPortFrom(dst.Unmap(), uint16(d.tcp.DstPort)),
+		seq:  d.tcp.Seq, syn: d.tcp.SYN, closed: d.tcp.FIN || d.tcp.RST,
+		payload: d.tcp.Payload,
+	}
+	if parser.Truncated {
+		packet.closed = false
+		return packet, CaptureGap
+	}
+	return packet, ""
+}
+
+// captureStream retains only a bounded server prefix until a final
+// ServerHello is decoded. Ranges prevent filling capture gaps with zero bytes.
+type captureStream struct {
+	base   uint32
+	end    uint32
+	id     int
+	syn    bool
+	ending bool
+	done   bool
+	at     time.Time
+	status helloStatus
+	data   []byte
+	ranges []captureRange
+}
+
+func (s *captureStream) pending() bool {
+	return !s.done && s.status == helloPending && (len(s.ranges) != 0 || (s.syn && s.ending && int32(s.end-s.base) > 0))
+}
+
+type captureRange struct {
+	start, end int
+}
+
+func (s *captureStream) insert(seq uint32, payload []byte, budget int) IssueCode {
+	offset := int(int32(seq - s.base))
+	if offset < 0 && s.syn {
+		skip := min(len(payload), -offset)
+		offset += skip
+		payload = payload[skip:]
+	}
+	if len(payload) == 0 {
+		return ""
+	}
+	if offset < -maxStreamBytes || offset >= maxStreamBytes {
+		return InputLimit
+	}
+	shift := max(0, -offset)
+	offset += shift
+	end := offset + min(len(payload), maxStreamBytes-offset)
+	if len(s.data)+shift > maxStreamBytes {
+		return InputLimit
+	}
+	needed := max(len(s.data)+shift, end)
+	if needed > cap(s.data) && min(maxStreamBytes, max(needed, 2*cap(s.data)))-cap(s.data) > budget {
+		return InputLimit
+	}
+	s.grow(needed)
+	if shift > 0 {
+		copy(s.data[shift:], s.data[:needed-shift])
+		s.base = seq
+		for i := range s.ranges {
+			s.ranges[i].start += shift
+			s.ranges[i].end += shift
+		}
+	}
+	if !s.include(offset, payload[:end-offset]) {
+		return CaptureGap
+	}
+	if end-offset != len(payload) {
+		return InputLimit
+	}
+	return ""
+}
+
+func (s *captureStream) grow(needed int) {
+	if needed > cap(s.data) {
+		data := make([]byte, needed, min(maxStreamBytes, max(needed, 2*cap(s.data))))
+		copy(data, s.data)
+		s.data = data
+	} else {
+		s.data = s.data[:needed]
+	}
+}
+
+func (s *captureStream) include(offset int, payload []byte) bool {
+	end := offset + len(payload)
+	merged := captureRange{offset, end}
+	first := 0
+	for first < len(s.ranges) && s.ranges[first].end < offset {
+		first++
+	}
+	last := first
+	for last < len(s.ranges) && s.ranges[last].start <= end {
+		existing := s.ranges[last]
+		left, right := max(offset, existing.start), min(end, existing.end)
+		if left < right && !bytes.Equal(s.data[left:right], payload[left-offset:right-offset]) {
+			return false
+		}
+		merged.start = min(merged.start, existing.start)
+		merged.end = max(merged.end, existing.end)
+		last++
+	}
+	if first == last && len(s.ranges) == maxStreamRanges {
+		return false
+	}
+	copy(s.data[offset:end], payload)
+	s.ranges = slices.Replace(s.ranges, first, last, merged)
+	return true
+}
+
+func (s *captureStream) contiguous() []byte {
+	if len(s.ranges) == 0 || s.ranges[0].start != 0 {
+		return nil
+	}
+	return s.data[:s.ranges[0].end]
+}

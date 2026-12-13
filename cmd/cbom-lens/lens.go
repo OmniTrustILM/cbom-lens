@@ -61,6 +61,9 @@ func newLens(ctx context.Context, counter *stats.Stats, config model.Scan, newLe
 	if err := config.ValidateDetectorSelections(); err != nil {
 		return Lens{}, err
 	}
+	if err := config.TLSRecords.Validate(); err != nil {
+		return Lens{}, err
+	}
 	targets, err := config.Ports.TargetPrefixes()
 	if err != nil {
 		return Lens{}, err
@@ -169,6 +172,14 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 		g.Go(func() error {
 			s.scanRegistry(ctx, detections)
 			return nil
+		})
+	}
+	if s.config.TLSRecords != nil {
+		finish := s.coverage.Reserve(stats.SourceObservation, stats.ScopeObservationWindow)
+		g.Go(func() error {
+			coverage, err := s.scanTLSRecords(ctx, detections)
+			finish(coverage)
+			return err
 		})
 	}
 

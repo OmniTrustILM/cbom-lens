@@ -1,0 +1,97 @@
+package tlsrecords
+
+import (
+	"fmt"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"encoding/json/jsontext"
+
+	"github.com/OmniTrustILM/cbom-lens/internal/model"
+	"github.com/stretchr/testify/require"
+)
+
+func TestImportZeek(t *testing.T) {
+	scope := ImportScope{Source: "edge", Scope: "zeek-export", Side: model.ConnectionServerFacing, Listener: netip.MustParseAddrPort("192.0.2.20:443")}
+	const selected = `"id.resp_h":"192.0.2.20","id.resp_p":443`
+	fresh := `{"uid":"PRIVATE-fresh",` + selected + `,"ts":1598377391.921726,"version":"TLSv12","cipher":"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256","curve":"secp256r1","established":true,"resumed":false,"cert_chain_fuids":["PRIVATE-server","PRIVATE-chain"],"client_cert_chain_fuids":["PRIVATE-client"],"server_name":"PRIVATE-sni","id.orig_h":"198.51.100.96","id.orig_p":15432,"subject":"PRIVATE-subject","client_subject":"PRIVATE-client-subject","pem":"PRIVATE-cert"}`
+	fingerprint := strings.Repeat("ba", 32)
+	resumed := `{"uid":"PRIVATE-resumed",` + selected + `,"ts":"2026-01-15T12:00:00.123Z","version":"TLSv13","cipher":"TLS_AES_256_GCM_SHA384","curve":"X25519MLKEM768","established":true,"resumed":true,"cert_chain_fps":["` + fingerprint + `"]}`
+	unknown := `{"uid":"PRIVATE-unknown",` + selected + `,"version":"TLSv10","established":true}`
+	invalid := `{"uid":"PRIVATE-invalid",` + selected + `,"version":"TLSv11","cipher":"PRIVATE-unsupported","curve":"PRIVATE-group","ts":"PRIVATE-time","established":false,"resumed":false}`
+	rows := []string{fresh, fresh, resumed, unknown, invalid,
+		`{"uid":"PRIVATE-other","id.resp_h":"192.0.2.99","id.resp_p":443,"cipher":123}`,
+		`{"uid":"PRIVATE-dtls",` + selected + `,"version":"DTLSv12"}`,
+		`{"uid":"PRIVATE-no-listener","cipher":"TLS_AES_128_GCM_SHA256"}`}
+	detections, report := ImportZeek(strings.NewReader(strings.Join(rows, "\n")), scope)
+	require.Len(t, detections, 4)
+	require.Equal(t, uint64(8), report.RecordsRead)
+	require.Equal(t, uint64(4), report.RecordsInspected)
+	require.Equal(t, uint64(2), report.RecordsExcluded)
+	require.Equal(t, 1, report.DuplicateObservations)
+	require.Nil(t, report.Connections)
+	require.Equal(t, []Issue{{5, InvalidConnection}, {8, InvalidRecord}}, report.Issues)
+	for _, version := range []string{"1.6", "1.7"} {
+		components, raw := standalone(t, version, detections)
+		require.Len(t, components, 4)
+		want := map[string][]string{
+			"1.0": {"unknown", "", ""}, "1.1": {"unknown", "", ""},
+			"1.2": {"success", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "secp256r1"},
+			"1.3": {"resumed", "TLS_AES_256_GCM_SHA384", "X25519MLKEM768"},
+		}
+		for _, component := range components {
+			record := details(t, component)
+			require.Equal(t, want[record.TLSVersion], []string{record.Outcome, record.Cipher, record.Group})
+			switch record.Outcome {
+			case "success":
+				require.NotEmpty(t, record.ServerCertificate)
+				require.NotEmpty(t, record.ClientCertificate)
+				require.NotEqual(t, record.ServerCertificate, record.ClientCertificate)
+			case "resumed":
+				require.NotEmpty(t, record.ServerCertificate)
+				require.Empty(t, record.ClientCertificate)
+			}
+		}
+		for _, canary := range []string{"PRIVATE-", "198.51.100.96", "15432", fingerprint, "192.0.2.99"} {
+			require.NotContains(t, raw, canary)
+			require.NotContains(t, fmt.Sprint(report), canary)
+		}
+	}
+	context := detections[0].Observations[0].Context
+	require.Equal(t, scope.Side, context.Side)
+	require.Equal(t, "tcp://192.0.2.20:443", context.Target.Endpoint)
+	require.Equal(t, "offline-zeek-ssl-log", context.Method)
+	require.Equal(t, "zeek-ssl-log", context.Detector)
+	require.Equal(t, "edge", context.Origin.Source)
+	require.Equal(t, "zeek-export", context.Origin.Scope)
+	require.Equal(t, time.Unix(1598377391, 921726000).UTC(), context.ObservedAt)
+	require.Equal(t, time.Date(2026, 1, 15, 12, 0, 0, 123000000, time.UTC), detections[1].Observations[0].Context.ObservedAt)
+
+	scope.Scope = "another-export"
+	other, _ := ImportZeek(strings.NewReader(fresh), scope)
+	require.NotEqual(t, detections[0].Components[0].BOMRef, other[0].Components[0].BOMRef)
+	require.NotEqual(t, details(t, detections[0].Components[0]).ServerCertificate, details(t, other[0].Components[0]).ServerCertificate)
+}
+
+func TestZeekTimeAndScopeValidation(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		want  time.Time
+		valid bool
+	}{
+		{"", time.Time{}, true}, {"null", time.Time{}, true},
+		{"-0.2500123456", time.Unix(-1, 749987655).UTC(), true},
+		{"1.25e2", time.Unix(125, 0).UTC(), true},
+		{"1e1000", time.Time{}, false}, {"253402300800", time.Time{}, false},
+		{"true", time.Time{}, false}, {`"bad-time"`, time.Time{}, false},
+	} {
+		got, valid := zeekTimestamp(jsontext.Value(test.value))
+		require.Equal(t, test.valid, valid, test.value)
+		require.Equal(t, test.want, got, test.value)
+	}
+	_, report := ImportZeek(strings.NewReader(""), ImportScope{})
+	require.True(t, report.Incomplete)
+	require.Equal(t, []Issue{{Code: InvalidZeekScope}}, report.Issues)
+}

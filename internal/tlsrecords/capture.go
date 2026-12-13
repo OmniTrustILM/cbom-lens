@@ -1,0 +1,244 @@
+package tlsrecords
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/netip"
+	"strconv"
+	"time"
+
+	"github.com/OmniTrustILM/cbom-lens/internal/model"
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
+)
+
+const (
+	maxCaptureBytes      = 64 << 20
+	maxCapturePackets    = 250000
+	maxCaptureStreams    = 4096
+	maxCaptureIdentities = 32768
+	maxCaptureBuffers    = 16 << 20
+)
+
+// ImportScope supplies publication-safe evidence attribution and the one
+// listener from which to accept traffic.
+type ImportScope struct {
+	Source   model.SourceID
+	Scope    model.SourceID
+	Side     model.ConnectionSide
+	Listener netip.AddrPort
+}
+
+func (s ImportScope) valid() bool {
+	return s.Source.Valid() && s.Scope.Valid() &&
+		(s.Side == model.ConnectionClientFacing || s.Side == model.ConnectionServerFacing) &&
+		s.Listener.IsValid() && s.Listener.Port() != 0 && s.Listener.Addr().Zone() == ""
+}
+
+func (s ImportScope) key(id model.SourceID) connectionKey {
+	return connectionKey{
+		Source: s.Source, Scope: s.Scope, Side: s.Side,
+		Listener: "tcp://" + s.Listener.String(), ID: id,
+	}
+}
+
+// ImportCapture reads saved pcap/pcapng data and reports only observed
+// plaintext server negotiations for the selected listener.
+func ImportCapture(ctx context.Context, reader io.Reader, scope ImportScope) ([]model.Detection, Report) {
+	scan := captureScan{
+		scope: scope, report: Report{Capture: true},
+		decoder: captureDecoder{parsers: make(map[layers.LinkType]*gopacket.DecodingLayerParser)},
+		streams: make(map[captureFlow]*captureStream),
+	}
+	if !scope.valid() {
+		scan.report.Incomplete = true
+		scan.issue(0, InvalidCaptureScope)
+		return nil, scan.report
+	}
+	scan.scope.Listener = netip.AddrPortFrom(scope.Listener.Addr().Unmap(), scope.Listener.Port())
+	r := &captureInput{ctx: ctx, r: reader, n: maxCaptureBytes}
+	file, err := openCapture(r)
+	if err != nil {
+		scan.stop(0, err)
+		return nil, scan.report
+	}
+	scan.read(ctx, file)
+	return scan.detections, scan.report
+}
+
+type captureFlow struct {
+	peer    netip.AddrPort
+	section uint32
+	iface   int
+}
+
+type captureScan struct {
+	scope      ImportScope
+	report     Report
+	decoder    captureDecoder
+	streams    map[captureFlow]*captureStream
+	detections []model.Detection
+	buffered   int
+	active     int
+	identities int
+}
+
+func (c *captureScan) read(ctx context.Context, file *captureFile) {
+	for ordinal := 1; ; ordinal++ {
+		if err := ctx.Err(); err != nil {
+			c.stop(ordinal, err)
+			break
+		}
+		data, info, link, err := file.next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			c.stop(ordinal, err)
+			break
+		}
+		if ordinal > maxCapturePackets {
+			c.stop(ordinal, errCaptureLimit)
+			break
+		}
+		packet, issue := c.decoder.serverPacket(link, data, c.scope.Listener)
+		if issue != "" {
+			c.issue(ordinal, issue)
+		}
+		if packet.peer.IsValid() {
+			key := captureFlow{packet.peer, file.section, info.InterfaceIndex}
+			c.observe(key, packet, info.Timestamp, ordinal)
+		}
+	}
+	for _, stream := range c.streams {
+		if stream.pending() {
+			c.issue(0, CaptureGap)
+			break
+		}
+	}
+}
+
+func (c *captureScan) observe(key captureFlow, packet serverPacket, timestamp time.Time, ordinal int) {
+	stream := c.streams[key]
+	seq := packet.seq
+	if packet.syn {
+		seq++
+	}
+	if stream == nil || (packet.syn && (stream.base != seq || (!stream.syn && stream.done))) {
+		if len(packet.payload) == 0 && !packet.syn {
+			return
+		}
+		if stream != nil {
+			c.closeStream(stream, ordinal)
+		}
+		if c.active == maxCaptureStreams || c.identities == maxCaptureIdentities {
+			c.issue(ordinal, InputLimit)
+			return
+		}
+		stream = &captureStream{base: seq, id: ordinal, syn: packet.syn}
+		c.streams[key] = stream
+		c.active++
+		c.identities++
+	}
+	if stream.done {
+		return
+	}
+	if len(packet.payload) > 0 {
+		c.inspect(stream, packet, seq, timestamp, ordinal)
+	}
+	if packet.closed && !stream.ending {
+		stream.end, stream.ending = seq+uint32(len(packet.payload)), true
+	}
+	end := int32(stream.end - stream.base)
+	if !stream.done && stream.syn && stream.ending && end >= 0 && end <= int32(len(stream.contiguous())) {
+		c.closeStream(stream, ordinal)
+	}
+}
+
+func (c *captureScan) inspect(stream *captureStream, packet serverPacket, seq uint32, timestamp time.Time, ordinal int) {
+	base, length := stream.base, len(stream.contiguous())
+	old := cap(stream.data)
+	issue := stream.insert(seq, packet.payload, maxCaptureBuffers-c.buffered)
+	c.buffered += cap(stream.data) - old
+	if issue != "" {
+		c.issue(ordinal, issue)
+		if issue == CaptureGap {
+			c.finish(stream)
+			return
+		}
+	}
+	if !timestamp.IsZero() && (stream.at.IsZero() || timestamp.Before(stream.at)) {
+		stream.at = timestamp.UTC()
+	}
+	prefix := stream.contiguous()
+	if stream.base != base || len(prefix) != length {
+		fields, status := serverNegotiation(prefix)
+		stream.status = status
+		switch status {
+		case helloFound:
+			at := stream.at
+			if at.Year() < 0 || at.Year() > 9999 {
+				at = time.Time{}
+			}
+			id := model.SourceID("capture-" + strconv.Itoa(stream.id))
+			detection := claim{Negotiation: fields, ObservedAt: at}.detection(c.scope.key(id), 0)
+			detection.Observations[0].Context.Method = "offline-packet-capture"
+			c.detections = append(c.detections, detection)
+			c.finish(stream)
+		case helloInvalid:
+			c.issue(ordinal, InvalidCapture)
+			c.finish(stream)
+		case helloNonTLS:
+			if stream.syn {
+				c.finish(stream)
+			}
+		}
+	}
+	if !stream.done && (issue == InputLimit || len(prefix) == maxStreamBytes) {
+		c.issue(ordinal, InputLimit)
+		c.finish(stream)
+	}
+}
+
+func (c *captureScan) closeStream(stream *captureStream, ordinal int) {
+	if stream.pending() {
+		c.issue(ordinal, CaptureGap)
+	}
+	c.finish(stream)
+}
+
+func (c *captureScan) finish(stream *captureStream) {
+	if stream.done {
+		return
+	}
+	c.buffered -= cap(stream.data)
+	c.active--
+	stream.done = true
+	stream.data, stream.ranges = nil, nil
+}
+
+func (c *captureScan) stop(ordinal int, err error) {
+	c.report.Incomplete = true
+	switch {
+	case errors.Is(err, errCaptureLimit):
+		c.issue(ordinal, InputLimit)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		c.issue(ordinal, CaptureCancelled)
+	case errors.Is(err, errCaptureRead):
+		c.issue(ordinal, ReadFailure)
+	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
+		c.issue(ordinal, CaptureGap)
+	default:
+		c.issue(ordinal, InvalidCapture)
+	}
+}
+
+func (c *captureScan) issue(ordinal int, code IssueCode) {
+	for _, issue := range c.report.Issues {
+		if issue.Code == code {
+			return
+		}
+	}
+	c.report.Issues = append(c.report.Issues, Issue{Line: ordinal, Code: code})
+}
