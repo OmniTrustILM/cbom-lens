@@ -3,9 +3,11 @@ package registry
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"iter"
 	"net/url"
 	"regexp"
 	"strings"
@@ -21,8 +23,6 @@ const (
 	regExpandSZ uint32 = 2
 	regBinary   uint32 = 3
 	regMultiSZ  uint32 = 7
-	regDWORD    uint32 = 4
-	regQWORD    uint32 = 11
 )
 
 // compiled holds pre-compiled regex filters.
@@ -91,133 +91,145 @@ func normaliseKey(keyPath string) string {
 	return strings.ReplaceAll(keyPath, `\`, "/")
 }
 
-// walkKey recursively walks key and its subkeys, yielding a registryEntry per matching value.
-// keyPath is the path relative to the hive root (backslash-separated, as from the Windows API).
-// Returns false if the yield function signalled stop.
-func walkKey(
-	ctx context.Context,
-	key RegistryKey,
-	keyPath string,
-	hive string,
-	view string,
-	depth int,
-	cfg model.Registry,
-	c compiled,
-	yield func(model.Entry, error) bool,
-) bool {
+type registryTraversal struct {
+	cfg     model.Registry
+	filters compiled
+	hive    string
+	view    string
+	observe func(stats.CoverageReason)
+	yield   func(model.Entry, error) bool
+}
+
+func (w registryTraversal) walk(ctx context.Context, key RegistryKey, keyPath string, depth int) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-
 	normPath := normaliseKey(keyPath)
-
-	// Exclude filter prunes the entire subtree (values and all subkeys).
-	if len(c.excludeKeys) > 0 && matchesAny(normPath, c.excludeKeys) {
+	if matchesAny(normPath, w.filters.excludeKeys) {
 		return true
 	}
 
-	// Include filter applies only to value emission.  Subkey traversal
-	// continues regardless so that a pattern like "CryptoStore" can match
-	// SOFTWARE/CryptoStore even when the scan root is SOFTWARE.
-	if len(c.includeKeys) == 0 || matchesAny(normPath, c.includeKeys) {
-		names, err := key.ReadValueNames()
-		if err != nil {
-			if !yield(nil, fmt.Errorf("registry: ReadValueNames %s:%s/%s: %w", hive, view, normPath, err)) {
-				return false
-			}
-		}
-		for _, name := range names {
-			if ctx.Err() != nil {
-				return false
-			}
-			if !valueAllowed(name, c) {
-				continue
-			}
-			// Skip oversized values before reading them into memory. The
-			// Windows API reports the value size without allocating the data,
-			// so this caps memory use rather than allocating then discarding.
-			if cfg.MaxValueSize > 0 {
-				size, err := key.ReadValueSize(name)
-				if err != nil {
-					if !yield(nil, fmt.Errorf("%s:%s/%s: %w", hive, view, normPath, err)) {
-						return false
-					}
-					continue
-				}
-				if size > int64(cfg.MaxValueSize) {
-					continue
-				}
-			}
-			data, ok, err := convertValue(key, name)
-			if err != nil {
-				if !yield(nil, fmt.Errorf("%s:%s/%s: %w", hive, view, normPath, err)) {
-					return false
-				}
-				continue
-			}
-			if !ok {
-				continue // unsupported type — silently skip
-			}
-			// Exact post-read guard: the pre-read size is a byte count that for
-			// string types differs from the converted UTF-8 length, so re-check.
-			if cfg.MaxValueSize > 0 && len(data) > cfg.MaxValueSize {
-				continue
-			}
-			statName := name
-			if statName == "" {
-				statName = "(Default)"
-			}
-			entry := registryEntry{
-				location: buildLocation(hive, view, keyPath, name),
-				scope:    hive + ":" + view,
-				name:     statName,
-				data:     data,
-			}
-			if !yield(entry, nil) {
-				return false
-			}
-		}
+	// Include filters select values while allowing descent to matching subkeys.
+	if (len(w.filters.includeKeys) == 0 || matchesAny(normPath, w.filters.includeKeys)) &&
+		!w.walkValues(ctx, key, keyPath, normPath) {
+		return false
 	}
-
-	// Recurse into subkeys unless at depth limit.
-	// When MaxDepth == 0 (unlimited) the guard is skipped and the entire
-	// subtree is walked.  This is safe because the Windows registry is a
-	// strict tree — the hive format cannot contain cycles or symbolic links
-	// between keys, so recursion always terminates.
-	if cfg.MaxDepth > 0 && depth >= cfg.MaxDepth {
+	if w.cfg.MaxDepth > 0 && depth >= w.cfg.MaxDepth {
 		return true
 	}
-	subNames, err := key.ReadSubKeyNames()
-	if err != nil {
-		return yield(nil, fmt.Errorf("registry: ReadSubKeyNames %s:%s/%s: %w", hive, view, normPath, err))
+	return w.walkSubkeys(ctx, key, keyPath, normPath, depth)
+}
+
+func (w registryTraversal) walkValues(ctx context.Context, key RegistryKey, keyPath, normPath string) bool {
+	names, err := key.ReadValueNames()
+	if err != nil && !w.yield(nil, fmt.Errorf("registry: ReadValueNames %s:%s/%s: %w", w.hive, w.view, normPath, err)) {
+		return false
 	}
-	for _, sub := range subNames {
+	for _, name := range names {
 		if ctx.Err() != nil {
 			return false
 		}
-		subPath := sub
-		if keyPath != "" {
-			subPath = keyPath + `\` + sub
-		}
-		normSubPath := normaliseKey(subPath)
-		// Pre-check exclude on the subkey path before opening it
-		if len(c.excludeKeys) > 0 && matchesAny(normSubPath, c.excludeKeys) {
-			continue
-		}
-		subKey, err := key.OpenSubKey(sub)
-		if err != nil {
-			if !yield(nil, fmt.Errorf("registry: OpenSubKey %s:%s/%s: %w", hive, view, normSubPath, err)) {
-				return false
-			}
-			continue
-		}
-		cont := walkKey(ctx, subKey, subPath, hive, view, depth+1, cfg, c, yield)
-		_ = subKey.Close()
-		if !cont {
+		if valueAllowed(name, w.filters) && !w.walkValue(key, keyPath, normPath, name) {
 			return false
 		}
 	}
 	return true
+}
+
+func (w registryTraversal) walkValue(key RegistryKey, keyPath, normPath, name string) bool {
+	maxSize := w.cfg.MaxValueSize
+	if maxSize > 0 {
+		// Read metadata before allocating a value's payload.
+		size, err := key.ReadValueSize(name)
+		if err != nil {
+			return w.yield(nil, fmt.Errorf("%s:%s/%s: %w", w.hive, w.view, normPath, err))
+		}
+		if size > int64(maxSize) {
+			w.observeOversizedValue(key, name)
+			return true
+		}
+	}
+	data, ok, err := convertValue(key, name)
+	if err != nil {
+		return w.yield(nil, fmt.Errorf("%s:%s/%s: %w", w.hive, w.view, normPath, err))
+	}
+	if !ok {
+		return true
+	}
+	// The stored byte count can differ from the converted UTF-8 length.
+	if maxSize > 0 && len(data) > maxSize {
+		if w.observe != nil {
+			w.observe(stats.ReasonSizeLimit)
+		}
+		return true
+	}
+	statName := name
+	if statName == "" {
+		statName = "(Default)"
+	}
+	return w.yield(registryEntry{
+		location: buildLocation(w.hive, w.view, keyPath, name),
+		scope:    w.hive + ":" + w.view,
+		name:     statName,
+		data:     data,
+	}, nil)
+}
+
+func (w registryTraversal) observeOversizedValue(key RegistryKey, name string) {
+	if w.observe == nil {
+		return
+	}
+	valType, err := key.ReadValueType(name)
+	switch {
+	case err != nil:
+		w.observe(stats.ReasonReadError)
+	case contentValueType(valType) != 0:
+		w.observe(stats.ReasonSizeLimit)
+	}
+}
+
+func (w registryTraversal) walkSubkeys(ctx context.Context, key RegistryKey, keyPath, normPath string, depth int) bool {
+	names, err := key.ReadSubKeyNames()
+	if err != nil {
+		return w.yield(nil, fmt.Errorf("registry: ReadSubKeyNames %s:%s/%s: %w", w.hive, w.view, normPath, err))
+	}
+	for _, name := range names {
+		if ctx.Err() != nil {
+			return false
+		}
+		subPath := name
+		if keyPath != "" {
+			subPath = keyPath + "\\" + name
+		}
+		normSubPath := normaliseKey(subPath)
+		if matchesAny(normSubPath, w.filters.excludeKeys) {
+			continue
+		}
+		if !w.walkSubkey(ctx, key, name, subPath, normSubPath, depth+1) {
+			return false
+		}
+	}
+	return true
+}
+
+func (w registryTraversal) walkSubkey(ctx context.Context, key RegistryKey, name, subPath, normSubPath string, depth int) bool {
+	subKey, err := key.OpenSubKey(name)
+	if err != nil {
+		return w.yield(nil, fmt.Errorf("registry: OpenSubKey %s:%s/%s: %w", w.hive, w.view, normSubPath, err))
+	}
+	defer func() { _ = subKey.Close() }()
+	return w.walk(ctx, subKey, subPath, depth)
+}
+
+func contentValueType(valType uint32) uint32 {
+	switch valType {
+	case regSZ, regExpandSZ:
+		return regSZ
+	case regBinary, regMultiSZ:
+		return valType
+	default:
+		return 0
+	}
 }
 
 // convertValue reads and converts a registry value to bytes.
@@ -229,14 +241,14 @@ func convertValue(key RegistryKey, name string) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, fmt.Errorf("registry: ReadValueType %s: %w", name, err)
 	}
-	switch valType {
+	switch contentValueType(valType) {
 	case regBinary:
 		b, err := key.ReadBinaryValue(name)
 		if err != nil {
 			return nil, false, fmt.Errorf("registry: ReadBinaryValue %s: %w", name, err)
 		}
 		return b, true, nil
-	case regSZ, regExpandSZ:
+	case regSZ:
 		s, err := key.ReadStringValue(name)
 		if err != nil {
 			return nil, false, fmt.Errorf("registry: ReadStringValue %s: %w", name, err)
@@ -248,10 +260,6 @@ func convertValue(key RegistryKey, name string) ([]byte, bool, error) {
 			return nil, false, fmt.Errorf("registry: ReadStringsValue %s: %w", name, err)
 		}
 		return []byte(strings.Join(ss, "\n")), true, nil
-	case regDWORD, regQWORD:
-		// Numeric scalar types cannot hold certificates, keys, or PEM/DER
-		// blobs, so they are intentionally excluded from crypto discovery.
-		return nil, false, nil
 	default:
 		return nil, false, nil // unsupported type — silently skip
 	}
@@ -303,55 +311,96 @@ func selectViews(cfg model.Registry, access64, access32 uint32) []regView {
 	return views
 }
 
-// walkAll is the platform-neutral orchestration behind Walk: for each
-// configured path and view it opens the root key via open, walks it, updates
-// counter, and yields entries/errors. Per-path open errors are non-fatal and
-// skip to the next path/view. Extracted from the Windows Walk so the path/view
-// iteration can be unit-tested with a fake opener.
-func walkAll(
-	ctx context.Context,
-	counter *stats.Stats,
-	cfg model.Registry,
-	views []regView,
-	open func(hive, key string, access uint32) (RegistryKey, error),
-	yield func(model.Entry, error) bool,
-) {
-	if !cfg.Enabled {
-		return
-	}
-	c, err := compile(cfg)
-	if err != nil {
-		yield(nil, err)
-		return
-	}
-	for _, p := range cfg.Paths {
-		for _, view := range views {
-			if ctx.Err() != nil {
-				return
-			}
-			counter.IncSources()
-			k, err := open(p.Hive, p.Key, view.access)
-			if err != nil {
-				counter.IncErrSources()
-				if !yield(nil, fmt.Errorf("registry: open %s\\%s: %w", p.Hive, p.Key, err)) {
-					return
-				}
-				continue
-			}
-			countingYield := func(entry model.Entry, err error) bool {
-				if err != nil {
-					counter.IncErrFiles()
-				} else {
-					counter.IncFiles()
-				}
-				return yield(entry, err)
-			}
-			cont := walkKey(ctx, k, p.Key, p.Hive, view.label, 0, cfg, c, countingYield)
-			_ = k.Close()
-			if !cont {
+// ErrUnavailable means the Registry scanner is unavailable on this platform.
+var ErrUnavailable = errors.New("registry scanner is only supported on Windows")
+
+// Scope visits one configured Registry subtree and view. The optional observer
+// receives coverage reasons for omitted values and failures to identify their types.
+type Scope func(observe func(stats.CoverageReason)) iter.Seq2[model.Entry, error]
+
+type openRegistryKey func(hive, key string, access uint32) (RegistryKey, error)
+
+// walkAll preserves the flat walker for callers that do not track scopes.
+func walkAll(ctx context.Context, counter *stats.Stats, cfg model.Registry, views []regView, open openRegistryKey, yield func(model.Entry, error) bool) {
+	for scope, err := range walkScopes(ctx, counter, cfg, views, open) {
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		for entry, err := range scope(nil) {
+			if !yield(entry, err) {
 				return
 			}
 		}
+	}
+}
+
+// walkScopes keeps the Registry opener injectable so views and failures can
+// be exercised on any host.
+func walkScopes(ctx context.Context, counter *stats.Stats, cfg model.Registry, views []regView, open openRegistryKey) iter.Seq2[Scope, error] {
+	return func(yield func(Scope, error) bool) {
+		if !cfg.Enabled {
+			return
+		}
+		filters, err := compile(cfg)
+		if err != nil {
+			yieldInvalidScopes(cfg.Paths, views, err, yield)
+			return
+		}
+		for _, path := range cfg.Paths {
+			for _, view := range views {
+				walk := registryTraversal{cfg: cfg, filters: filters, hive: path.Hive, view: view.label}
+				if !yield(func(observe func(stats.CoverageReason)) iter.Seq2[model.Entry, error] {
+					return walk.entries(ctx, counter, path.Key, view.access, open, observe)
+				}, nil) {
+					return
+				}
+			}
+		}
+	}
+}
+
+func yieldInvalidScopes(paths []model.RegistryPath, views []regView, err error, yield func(Scope, error) bool) {
+	if len(paths) == 0 {
+		yield(nil, err)
+		return
+	}
+	for range paths {
+		for range views {
+			if !yield(nil, err) {
+				return
+			}
+		}
+	}
+}
+
+func (w registryTraversal) entries(ctx context.Context, counter *stats.Stats, keyPath string, access uint32, open openRegistryKey, observe func(stats.CoverageReason)) iter.Seq2[model.Entry, error] {
+	return func(yield func(model.Entry, error) bool) {
+		if ctx.Err() != nil {
+			return
+		}
+		counter.IncSources()
+		key, err := open(w.hive, keyPath, access)
+		if err != nil {
+			counter.IncErrSources()
+			yield(nil, fmt.Errorf("registry: open %s\\%s: %w", w.hive, keyPath, err))
+			return
+		}
+		defer func() { _ = key.Close() }()
+		walk := w
+		walk.observe = observe
+		walk.yield = func(entry model.Entry, err error) bool {
+			if err != nil {
+				counter.IncErrFiles()
+			} else {
+				counter.IncFiles()
+			}
+			return yield(entry, err)
+		}
+		walk.walk(ctx, key, keyPath, 0)
 	}
 }
 

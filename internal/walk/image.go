@@ -38,82 +38,102 @@ func Images(parentContext context.Context, counter *stats.Stats, configs model.C
 
 // ImagesWithObserver reports verified images before walking their files.
 func ImagesWithObserver(parentContext context.Context, counter *stats.Stats, configs model.ContainersConfig, sourceID string, observe func(model.ImageIdentity), opts ...Option) iter.Seq2[model.Entry, error] {
-	walker := imageWalker{counter: counter, sourceID: sourceID, observe: observe, globs: resolveZIPGlobs(opts)}
 	return func(yield func(model.Entry, error) bool) {
 		for _, config := range configs {
-			if !walker.walkDaemon(parentContext, config, yield) {
+			for scope, err := range ImageScopes(parentContext, counter, config, sourceID, observe) {
+				if !yieldImageEntries(scope, err, yield, opts...) {
+					return
+				}
+			}
+		}
+	}
+}
+
+func yieldImageEntries(scope ImageScope, err error, yield func(model.Entry, error) bool, opts ...Option) bool {
+	if err != nil {
+		return yield(nil, err)
+	}
+
+	keepGoing := true
+	_, err = scope(func(entries iter.Seq2[model.Entry, error]) {
+		for entry, err := range entries {
+			if !yield(entry, err) {
+				keepGoing = false
+				return
+			}
+		}
+	}, nil, opts...)
+	return keepGoing && (err == nil || yield(nil, err))
+}
+
+// ImageScope loads a selected image and visits its merged filesystem while
+// the engine is open. The boolean reports whether an image was loaded.
+type ImageScope func(visit func(iter.Seq2[model.Entry, error]), observeWalkError func(error), opts ...Option) (bool, error)
+
+// ImageScopes yields each selected image in one engine. An iterator error
+// means the engine was inaccessible or its image list could not be obtained.
+// Call each scope before advancing the iterator.
+func ImageScopes(parentContext context.Context, counter *stats.Stats, config model.ContainerConfig, sourceID string, observe func(model.ImageIdentity)) iter.Seq2[ImageScope, error] {
+	return func(yield func(ImageScope, error) bool) {
+		counter.IncSources()
+		source := containerSource(config, sourceID)
+		ctx := log.ContextAttrs(parentContext, slog.String("container_source", source))
+		cli, err := newClient(ctx, config)
+		if err != nil {
+			counter.IncErrSources()
+			slog.WarnContext(ctx, "can't connect to container host, skipping", "error", err)
+			yield(nil, err)
+			return
+		}
+		slog.DebugContext(ctx, "connected to container host")
+		defer func() { _ = cli.Close() }()
+
+		names, err := imageNames(ctx, cli, config)
+		if err != nil {
+			counter.IncErrSources()
+			slog.WarnContext(ctx, "can't list images on container host, skipping", "error", err)
+			yield(nil, err)
+			return
+		}
+		for _, reference := range names {
+			scope := newImageScope(ctx, counter, config, cli, source, reference, observe)
+			if !yield(scope, nil) {
 				return
 			}
 		}
 	}
 }
 
-type imageWalker struct {
-	counter  *stats.Stats
-	sourceID string
-	observe  func(model.ImageIdentity)
-	globs    zipGlobs
-}
-
-func (w imageWalker) walkDaemon(parentContext context.Context, config model.ContainerConfig, yield func(model.Entry, error) bool) bool {
-	w.counter.IncSources()
-	source := containerSource(config, w.sourceID)
-	ctx := log.ContextAttrs(parentContext, slog.String("container_source", source))
-	cli, err := newClient(ctx, config)
-	if err != nil {
-		w.counter.IncErrSources()
-		slog.WarnContext(ctx, "can't connect to container host, skipping", "error", err)
-		return yield(nil, err)
-	}
-	slog.DebugContext(ctx, "connected to container host")
-	defer func() { _ = cli.Close() }()
-
-	names, err := imageNames(ctx, cli, config)
-	if err != nil {
-		w.counter.IncErrSources()
-		slog.WarnContext(ctx, "can't list images on container host, skipping", "error", err)
-		return yield(nil, err)
-	}
-	for _, reference := range names {
-		if !w.walkImage(ctx, cli, config, reference, source, yield) {
-			return false
+func newImageScope(ctx context.Context, counter *stats.Stats, config model.ContainerConfig, cli *client.Client, source, reference string, observe func(model.ImageIdentity)) ImageScope {
+	return func(visit func(iter.Seq2[model.Entry, error]), observeWalkError func(error), opts ...Option) (bool, error) {
+		img, err := loadImage(ctx, cli, reference)
+		if err != nil {
+			counter.IncErrFiles()
+			slog.DebugContext(ctx, "can't load image, skipping", "image", reference, "error", err)
+			return false, err
 		}
-	}
-	return true
-}
-
-func (w imageWalker) walkImage(ctx context.Context, cli *client.Client, config model.ContainerConfig, reference, source string, yield func(model.Entry, error) bool) bool {
-	img, err := loadImage(ctx, cli, reference)
-	if err != nil {
-		w.counter.IncErrFiles()
-		slog.DebugContext(ctx, "can't load image, skipping", "image", reference, "error", err)
-		return yield(nil, err)
-	}
-	if img == nil {
-		slog.DebugContext(ctx, "img is nil skipping")
-		return true
-	}
-
-	ident := img.Metadata.ID
-	if len(img.Metadata.Tags) != 0 {
-		ident = img.Metadata.Tags[0].String()
-	}
-	slog.DebugContext(ctx, "scanning", "image", ident)
-	origin := resolvedImageOrigin(ctx, cli, img.Metadata, reference, len(config.Images) == 0)
-	origin.Source = source
-	if w.observe != nil && origin.Image.Repository != "" {
-		w.observe(origin.Image)
-	}
-	for entry, err := range image1(ctx, w.counter, config.Name, img, origin, w.globs) {
-		if !yield(entry, err) {
-			return false
+		if img == nil {
+			slog.DebugContext(ctx, "img is nil skipping")
+			return false, nil
 		}
+
+		ident := img.Metadata.ID
+		if len(img.Metadata.Tags) != 0 {
+			ident = img.Metadata.Tags[0].String()
+		}
+		slog.DebugContext(ctx, "scanning", "image", ident)
+		origin := resolvedImageOrigin(ctx, cli, img.Metadata, reference, len(config.Images) == 0)
+		origin.Source = source
+		if observe != nil && origin.Image.Repository != "" {
+			observe(origin.Image)
+		}
+		visit(image1(ctx, counter, config.Name, img, origin, resolveZIPGlobs(opts), observeWalkError))
+		return true, nil
 	}
-	return true
 }
 
 // image1 walks regular files and supported ZIP members in an OCI image's squashed layers.
-func image1(ctx context.Context, counter *stats.Stats, name string, image *image.Image, origin model.ObservationOrigin, globs zipGlobs) iter.Seq2[model.Entry, error] {
+func image1(ctx context.Context, counter *stats.Stats, name string, image *image.Image, origin model.ObservationOrigin, globs zipGlobs, observeWalkError func(error)) iter.Seq2[model.Entry, error] {
 	if image == nil {
 		return func(yield func(model.Entry, error) bool) {
 			yield(nil, errors.New("image is nil"))
@@ -160,7 +180,9 @@ func image1(ctx context.Context, counter *stats.Stats, name string, image *image
 			},
 			LinkOptions: nil,
 		}
-		_ = image.SquashedTree().Walk(fn, &cond)
+		if err := image.SquashedTree().Walk(fn, &cond); err != nil && observeWalkError != nil {
+			observeWalkError(err)
+		}
 	}
 }
 

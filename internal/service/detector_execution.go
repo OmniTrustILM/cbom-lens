@@ -84,6 +84,10 @@ func (s *Scan) WithDetectorPolicy(policy DetectorPolicy) *Scan {
 }
 
 func (s *Scan) recordExecution(result *scanResult, name model.DetectorName, requested, executed bool, findings *int, skip DetectorSkipReason) {
+	if s.observeEntry != nil {
+		result.entry.Inspected = result.entry.Inspected || (executed && findings != nil)
+		result.entry.MissingCapability = result.entry.MissingCapability || skip == DetectorSkipUnavailable
+	}
 	if s.policy == nil || s.policy.Observe == nil || (name == model.DetectorTLSConfig && !s.policy.TrackTLSConfig) {
 		return
 	}

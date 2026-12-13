@@ -4,7 +4,6 @@ package registry
 
 import (
 	"context"
-	"errors"
 	"iter"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
@@ -16,7 +15,24 @@ import (
 func Walk(_ context.Context, _ *stats.Stats, cfg model.Registry) iter.Seq2[model.Entry, error] {
 	return func(yield func(model.Entry, error) bool) {
 		if cfg.Enabled {
-			yield(nil, errors.New("registry scanner is only supported on Windows"))
+			yield(nil, ErrUnavailable)
+		}
+	}
+}
+
+// Scopes reports unavailable capability for each selected subtree and view.
+func Scopes(_ context.Context, _ *stats.Stats, cfg model.Registry) iter.Seq2[Scope, error] {
+	return func(yield func(Scope, error) bool) {
+		if !cfg.Enabled {
+			return
+		}
+		views := selectViews(cfg, 0, 0)
+		for range cfg.Paths {
+			for range views {
+				if !yield(nil, ErrUnavailable) {
+					return
+				}
+			}
 		}
 	}
 }

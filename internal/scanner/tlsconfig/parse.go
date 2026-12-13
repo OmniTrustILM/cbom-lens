@@ -68,9 +68,10 @@ type Profile struct {
 // Result is static evidence. Incomplete means the parser could not determine
 // the full selection or precedence. Individual values can also be unresolved.
 type Result struct {
-	Profiles   []Profile
-	Issues     []Issue
-	Incomplete bool
+	Profiles     []Profile
+	Issues       []Issue
+	Incomplete   bool
+	inputLimited bool
 }
 
 // Parse reads entry and its literal includes inside root. The caller chooses
@@ -134,6 +135,8 @@ type parser struct {
 
 func (p *parser) report(code IssueCode, at Position) {
 	p.result.Incomplete = true
+	// Retain input limits even when the diagnostic buffer is full.
+	p.result.inputLimited = p.result.inputLimited || code == InputLimit
 	if len(p.result.Issues) < maxIssues {
 		p.result.Issues = append(p.result.Issues, Issue{Code: code, Source: at})
 	}

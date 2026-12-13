@@ -83,8 +83,8 @@ func TestStandaloneMixedCollectorProvenance(t *testing.T) {
 	firstOrigin.Image = firstIdentity
 	secondOrigin := imageOrigin(second.Metadata, secondImage)
 	secondOrigin.Image = secondIdentity
-	imageA := scanProvenanceEntries(t, scanner, image1(ctx, counter, "fixture", first, firstOrigin, zipGlobs{}))
-	imageB := scanProvenanceEntries(t, scanner, image1(ctx, counter, "fixture", second, secondOrigin, zipGlobs{}))
+	imageA := scanProvenanceEntries(t, scanner, image1(ctx, counter, "fixture", first, firstOrigin, zipGlobs{}, nil))
+	imageB := scanProvenanceEntries(t, scanner, image1(ctx, counter, "fixture", second, secondOrigin, zipGlobs{}, nil))
 
 	observedAt := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
 	completed := observedAt.Add(time.Minute)

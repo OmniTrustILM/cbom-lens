@@ -39,10 +39,11 @@ type Builder struct {
 	// with the converter's raw refs; model() canonicalises them alongside the
 	// components, so an edge and its endpoints cannot end up on different
 	// sides of the safeRefs rewrite.
-	rels    map[cbom.Relationship]struct{}
-	counter *stats.Stats
-	clock   func() time.Time
-	serial  func() string
+	rels     map[cbom.Relationship]struct{}
+	counter  *stats.Stats
+	coverage *stats.Coverage
+	clock    func() time.Time
+	serial   func() string
 }
 
 func NewBuilder(config model.CBOM) (*Builder, error) {
@@ -107,6 +108,12 @@ func (b *Builder) WithImageSubject(enabled bool) *Builder {
 
 func (b *Builder) WithCounter(counter *stats.Stats) *Builder {
 	b.counter = counter
+	return b
+}
+
+// WithCoverage attaches a scan's per-source coverage collector.
+func (b *Builder) WithCoverage(coverage *stats.Coverage) *Builder {
+	b.coverage = coverage
 	return b
 }
 
@@ -527,6 +534,20 @@ func (b *Builder) model(ctx context.Context) cbom.BOMModel {
 	var statsProps []cdx.Property
 	if b.counter != nil {
 		statsProps = bomStatistics(b.counter)
+	}
+	if b.coverage != nil {
+		report := b.coverage.Report()
+		if len(report.Sources) > 0 {
+			raw, err := json.Marshal(report)
+			if err != nil {
+				slog.WarnContext(ctx, "cannot encode scan coverage")
+			} else {
+				statsProps = append(statsProps, cdx.Property{
+					Name:  "cbom-lens:scan:coverage:v1",
+					Value: string(raw),
+				})
+			}
+		}
 	}
 
 	return cbom.BOMModel{

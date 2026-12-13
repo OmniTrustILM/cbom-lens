@@ -185,9 +185,13 @@ func TestParseInputLimits(t *testing.T) {
 	writeInput(t, root, "entry.cnf", strings.Repeat(".include empty.cnf\n", maxFiles))
 	checkIssues(t, parseResult(t, root, "entry.cnf"), []IssueCode{InputLimit})
 
-	writeInput(t, root, "entry.cnf", strings.Repeat("invalid\n", maxIssues+1))
-	if result := parseResult(t, root, "entry.cnf"); !result.Incomplete || len(result.Issues) != maxIssues {
+	writeInput(t, root, "entry.cnf", strings.Repeat("invalid\n", maxIssues+1)+strings.Repeat("x", maxLineBytes+1))
+	result := parseResult(t, root, "entry.cnf")
+	if !result.Incomplete || len(result.Issues) != maxIssues {
 		t.Fatalf("issues were not bounded: %d", len(result.Issues))
+	}
+	if !result.inputLimited {
+		t.Fatal("parser lost the input limit after the diagnostic buffer filled")
 	}
 }
 

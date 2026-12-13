@@ -87,24 +87,30 @@ func hiveRoot(hive string) (registry.Key, error) {
 // On 64-bit Windows with WOW64 enabled, the walk is performed twice (64-bit and 32-bit views).
 func Walk(ctx context.Context, counter *stats.Stats, cfg model.Registry) iter.Seq2[model.Entry, error] {
 	return func(yield func(model.Entry, error) bool) {
-		if !cfg.Enabled {
-			return
-		}
-		if !cfg.WOW64 {
-			slog.DebugContext(ctx, "registry: scanning 64-bit view only; set wow64:true to also scan the 32-bit WOW6432Node view")
-		}
-		views := selectViews(cfg, registry.READ|registry.WOW64_64KEY, registry.READ|registry.WOW64_32KEY)
-		open := func(hive, key string, access uint32) (RegistryKey, error) {
-			root, err := hiveRoot(hive)
-			if err != nil {
-				return nil, err
-			}
-			k, err := registry.OpenKey(root, key, access)
-			if err != nil {
-				return nil, err
-			}
-			return windowsKey{k: k, access: access}, nil
-		}
-		walkAll(ctx, counter, cfg, views, open, yield)
+		walkAll(ctx, counter, cfg, registryViews(ctx, cfg), openWindowsKey, yield)
 	}
+}
+
+// Scopes yields each selected Registry subtree and view.
+func Scopes(ctx context.Context, counter *stats.Stats, cfg model.Registry) iter.Seq2[Scope, error] {
+	return walkScopes(ctx, counter, cfg, registryViews(ctx, cfg), openWindowsKey)
+}
+
+func registryViews(ctx context.Context, cfg model.Registry) []regView {
+	if cfg.Enabled && !cfg.WOW64 {
+		slog.DebugContext(ctx, "registry: scanning 64-bit view only; set wow64:true to also scan the 32-bit WOW6432Node view")
+	}
+	return selectViews(cfg, registry.READ|registry.WOW64_64KEY, registry.READ|registry.WOW64_32KEY)
+}
+
+func openWindowsKey(hive, key string, access uint32) (RegistryKey, error) {
+	root, err := hiveRoot(hive)
+	if err != nil {
+		return nil, err
+	}
+	k, err := registry.OpenKey(root, key, access)
+	if err != nil {
+		return nil, err
+	}
+	return windowsKey{k: k, access: access}, nil
 }

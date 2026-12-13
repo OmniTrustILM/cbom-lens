@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"iter"
 	"log/slog"
@@ -69,19 +70,37 @@ func ScanTargets(ctx context.Context, addresses iter.Seq[netip.Addr], selection 
 			yield(model.Nmap{}, fmt.Errorf("port discovery requires a TLS probe"))
 			return
 		}
-		scanCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		workers := parallel.NewMap(scanCtx, concurrentHosts, func(ctx context.Context, address netip.Addr) (model.Nmap, error) {
+		scanTargetResults(ctx, addresses, func(ctx context.Context, address netip.Addr) (model.Nmap, error) {
 			return scanTarget(ctx, address, ports, probe)
-		})
-		for result, err := range workers.Iter(targetScanInputs(scanCtx, addresses)) {
-			if !yield(result, err) {
-				return
+		}, yield)
+	}
+}
+
+func scanTargetResults(ctx context.Context, addresses iter.Seq[netip.Addr], scan func(context.Context, netip.Addr) (model.Nmap, error), yield func(model.Nmap, error) bool) {
+	scanCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	// Drain host results after interruption while keeping target work cancelable.
+	workers := parallel.NewMap(context.WithoutCancel(scanCtx), concurrentHosts, func(_ context.Context, address netip.Addr) (model.Nmap, error) {
+		if err := scanCtx.Err(); err != nil {
+			return model.Nmap{}, err
+		}
+		return scan(scanCtx, address)
+	})
+	reportedInterruption := false
+	for result, err := range workers.Iter(targetScanInputs(scanCtx, addresses)) {
+		if scopeErr := ctx.Err(); scopeErr != nil && errors.Is(err, scopeErr) {
+			if len(result.Ports) == 0 {
+				continue
 			}
+			reportedInterruption = true
 		}
-		if err := ctx.Err(); err != nil {
-			yield(model.Nmap{}, err)
+		if !yield(result, err) {
+			return
 		}
+	}
+	if err := ctx.Err(); err != nil && !reportedInterruption {
+		yield(model.Nmap{}, err)
 	}
 }
 

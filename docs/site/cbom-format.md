@@ -188,3 +188,38 @@ Look in `metadata.properties` for the following counters. CycloneDX represents t
 The Registry walker skips values excluded by its filters, above its size limit, or of an unsupported type. Those values leave both `cbom_lens_files_total` and `cbom_lens_files_excluded` unchanged.
 
 Check the counters and logs before interpreting a CBOM with few or no assets. See [Missing evidence](troubleshooting.md#missing-evidence).
+
+### Per-source coverage
+
+When a scan supplies coverage records, CycloneDX 1.6 and 1.7 include them in `metadata.properties` under `cbom-lens:scan:coverage:v1`. Parse the property's string `value` as JSON to read the report. Coverage is available with optional extensions disabled. A missing property means the document supplies no coverage records. A successful empty scope has a `complete` record with a known zero inspected count.
+
+Each record in `sources` describes a selected scope and has a report-local identifier such as `source-1`. Identifiers are assigned in submission order. Scope values describe what was selected, and the `unit` field identifies what each count measures.
+
+| Kind | Scope | Unit |
+| --- | --- | --- |
+| `filesystem` | `filesystem_root` | `filesystem_entries` counts regular files and eligible archive members. |
+| `container_engine` | `explicit_images` or `discovered_images` | `images` counts selected images. An inspected image loaded successfully. Its own coverage record describes file inspection. |
+| `container_image` | `image` | `image_entries` counts entries in the merged image filesystem and eligible archive members. |
+| `network` | `network_target`, `local_interface`, or `loopback` | `tcp_endpoints` counts TCP address-port pairs. |
+| `registry` | `registry_subtree` | `registry_values` counts values in a selected subtree and view. |
+| `observation` | `observation_window` | `observation_records` counts input records. |
+
+Within each unit, `counts.considered` measures identified inputs, `inspected` measures processed inputs, `excluded` measures deliberately skipped inputs, and `failed` measures inputs that could not be processed. An integer zero is a measured value. JSON `null` means the count is unknown or inapplicable. Read the existing aggregate counters alongside coverage. The aggregate excluded-file count includes symbolic links and special files skipped by the filesystem walker. Source counts have their own units and may describe overlapping selections, as when an engine counts images and each image counts entries.
+
+| Outcome | Meaning within the selected scope |
+| --- | --- |
+| `complete` | Inspection finished, including a successful empty scope. |
+| `partial` | Some inspection succeeded and some in-scope work was missed. |
+| `failed` | A failure prevented inspection across the scope. |
+| `excluded` | Policy intentionally skipped the entire scope. |
+| `unknown` | Available evidence was insufficient to assess coverage. |
+
+Intentional selection filters define the scope for completeness. Limits within that scope, such as a size limit or unavailable capability, can reduce coverage. Bounded `reasons` identify conditions such as `permission_denied`, `size_limit`, `unavailable`, and `timeout`. Treat partial, failed, excluded, and unknown records as insufficient evidence of absence or removal. Findings from successful inspection remain available in the document. For Registry scans, key and value filters, supported value types, and the configured traversal depth define the selected values. Values within that scope that exceed the size limit are recorded as excluded.
+
+Network coverage reports one scope per loopback address or one for the explicit target set. Backend inventories can omit endpoints, so endpoint totals and whole-scope completion stay unknown when only an inventory is available. Usable TCP observations from an interrupted inventory can establish partial coverage and supply timing bounds. The document retains findings from successful inventories and findings confirmed by the native scanner before interruption. An interruption or unavailable scanner can fail the scope before it supplies usable evidence.
+
+`selection` records explicit detector selection, legacy defaults, or unknown policy. Each `analyses` row records whether an analysis was `requested` by the effective policy, `enabled` for the source, and `executed`. Each field accepts `yes`, `no`, `mixed`, or `unknown`. Mixed means both yes and no occurred across inputs. `skipReasons` can explain an earlier match or an unavailable capability. A zero `findings` count records a measured result for executed work. A null count means unknown or inapplicable. The execution status of an analysis with no row is unknown.
+
+For time-bounded sources, `observation.available` gives the available interval in UTC, and `gaps`, `discarded`, and `visibilityLimits` report supplied gaps, discarded record counts, and known constraints. An empty gap or visibility list means none was reported. Null denotes unknown bounds, gaps, discarded counts, or visibility limits. An idle interval can have complete coverage and zero inspected records. An unavailable source has a failed or unknown outcome. For network results with timestamps, the available interval spans the earliest reported start and latest reported end. Gap and loss counts remain unknown.
+
+The report keeps the first 64 source records and the first eight gaps per source. It keeps at most one row per recognized analysis and one for unknown analyses. Reasons and visibility limits use a fixed vocabulary. The report's `omittedSources` counts source records dropped at the limit, and `truncated` flags omitted report detail. A source's own `truncated` flag identifies omitted detail within its record. Truncation describes the report, independently of the inspection outcome. Coverage values use generated identifiers, fixed categories, counts, and timestamps, keeping raw paths, credentials, errors, and configuration out of the property.

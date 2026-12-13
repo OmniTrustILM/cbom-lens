@@ -2,7 +2,9 @@ package nmap
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"os/exec"
 	"strconv"
@@ -12,6 +14,16 @@ import (
 	nmapv4 "github.com/Ullaakut/nmap/v4"
 	"github.com/stretchr/testify/require"
 )
+
+func TestScanErrorCause(t *testing.T) {
+	for _, test := range []struct{ err, cause error }{
+		{nmapv4.ErrScanTimeout, context.DeadlineExceeded},
+		{nmapv4.ErrScanInterrupt, context.Canceled},
+		{nmapv4.ErrNmapNotInstalled, exec.ErrNotFound},
+	} {
+		require.ErrorIs(t, ScanErrorCause(fmt.Errorf("scanner failed: %w", test.err)), test.cause)
+	}
+}
 
 func TestScanner(t *testing.T) {
 	if testing.Short() {

@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"os"
+	"slices"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
@@ -13,6 +16,7 @@ import (
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/tlsconfig"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/x509"
 	"github.com/OmniTrustILM/cbom-lens/internal/service"
+	"github.com/OmniTrustILM/cbom-lens/internal/stats"
 	"github.com/OmniTrustILM/cbom-lens/internal/walk"
 	"github.com/OmniTrustILM/cbom-lens/internal/walk/registry"
 )
@@ -99,57 +103,179 @@ func contentDetectors(requested map[model.DetectorName]bool, converter cdxprops.
 }
 
 func (s Lens) scanFilesystems(ctx context.Context, out chan<- model.Detection) {
-	var detectEntry func(context.Context, model.Entry) []model.Detection
+	var detectEntry func(context.Context, model.Entry) ([]model.Detection, error)
 	if s.config.Filesystem.TLSConfig {
-		detectEntry = tlsconfig.EntryDetector(s.sourceID)
+		detectEntry = tlsconfig.EntryDetectorWithError(s.sourceID)
 	}
 	for _, source := range s.filesystems {
-		if ctx.Err() != nil {
-			return
-		}
 		s.scanFilesystem(ctx, source, detectEntry, out)
 	}
 }
 
-func (s Lens) scanFilesystem(ctx context.Context, source filesystemScanSource, detectEntry func(context.Context, model.Entry) []model.Detection, out chan<- model.Detection) {
-	scanner, report := s.sourceScanner(ctx, 4, source.policy, s.sourceID)
+func (s Lens) scanFilesystem(ctx context.Context, source filesystemScanSource, detectEntry func(context.Context, model.Entry) ([]model.Detection, error), out chan<- model.Detection) {
+	coverage := newSourceCoverage(stats.SourceFilesystem, stats.ScopeFilesystemRoot, source.policy, detectEntry != nil)
+	defer func() { s.coverage.Add(coverage.finish(ctx)) }()
+	if ctx.Err() != nil {
+		return
+	}
+	scanner, report := s.sourceScanner(ctx, 4, source.policy, s.sourceID, func() *sourceCoverage { return coverage })
 	defer report()
-	scanner.WithEntryDetector(detectEntry)
+	scanner.WithReportingEntryDetector(detectEntry)
 	s.counter.IncSources()
 	root, err := os.OpenRoot(source.path)
 	if err != nil {
 		slog.WarnContext(ctx, "can't open dir, skipping", "dir", source.path, "error", err)
 		s.counter.IncErrSources()
+		coverage.recordError(err)
 		return
 	}
 	defer func() { _ = root.Close() }()
 
-	goScan(ctx, scanner, walk.Roots(ctx, s.counter, root), out)
+	entries := walk.Root(ctx, s.counter, root, walk.WithArchiveCoverage(coverage.recordArchive))
+	goScan(ctx, scanner, entries, out)
 }
 
 func (s Lens) scanContainers(ctx context.Context, out chan<- model.Detection) {
 	observeImage := func(identity model.ImageIdentity) { out <- model.Detection{Image: identity} }
 	for _, source := range s.containers {
-		if ctx.Err() != nil {
-			return
-		}
-		scanner, report := s.sourceScanner(ctx, 2, source.policy, "")
-		entries := walk.ImagesWithObserver(ctx, s.counter, model.ContainersConfig{source.config}, s.sourceID, observeImage)
-		goScan(ctx, scanner, entries, out)
-		report()
+		s.scanContainerEngine(ctx, source, observeImage, out)
 	}
 }
 
-func (s Lens) scanRegistry(ctx context.Context, out chan<- model.Detection) {
-	scanner, report := s.sourceScanner(ctx, 2, s.registry, s.sourceID)
+func (s Lens) scanContainerEngine(ctx context.Context, source containerScanSource, observeImage func(model.ImageIdentity), out chan<- model.Detection) {
+	scope := stats.ScopeDiscoveredImages
+	if len(source.config.Images) != 0 {
+		scope = stats.ScopeExplicitImages
+	}
+	finishEngine := s.coverage.Reserve(stats.SourceContainerEngine, scope)
+	var coverage *sourceCoverage
+	scanner, report := s.sourceScanner(ctx, 2, source.policy, "", func() *sourceCoverage { return coverage })
 	defer report()
-	goScan(ctx, scanner, registry.Walk(ctx, s.counter, s.config.Registry), out)
+
+	var selected, loaded uint64
+	var selectionError error
+	var reasons []stats.CoverageReason
+	addReason := func(reason stats.CoverageReason) {
+		if !slices.Contains(reasons, reason) {
+			reasons = append(reasons, reason)
+		}
+	}
+	recordUnavailableImage := func(reason stats.CoverageReason) {
+		coverage := newSourceCoverage(stats.SourceContainerImage, stats.ScopeImage, source.policy, false)
+		coverage.recordSourceFailure(reason)
+		s.coverage.Add(coverage.finish(ctx))
+	}
+
+	for image, err := range s.containerImageScopes(ctx, source, observeImage) {
+		if err != nil {
+			selectionError = err
+			break
+		}
+		selected++
+		if err := ctx.Err(); err != nil {
+			reason := imageUnavailableReason(err)
+			addReason(reason)
+			recordUnavailableImage(reason)
+			continue
+		}
+		coverage = newSourceCoverage(stats.SourceContainerImage, stats.ScopeImage, source.policy, false)
+		available, err := image(func(entries iter.Seq2[model.Entry, error]) {
+			goScan(ctx, scanner, entries, out)
+		}, coverage.recordError, walk.WithArchiveCoverage(coverage.recordArchive))
+		if available {
+			loaded++
+		} else {
+			reason := imageUnavailableReason(err)
+			addReason(reason)
+			coverage.recordSourceFailure(reason)
+		}
+		s.coverage.Add(coverage.finish(ctx))
+	}
+
+	if selectionError != nil {
+		reason := imageUnavailableReason(selectionError)
+		addReason(reason)
+		for range source.config.Images {
+			selected++
+			recordUnavailableImage(reason)
+		}
+	}
+	finishEngine(containerEngineCoverage(scope, selected, loaded, selectionError, reasons))
 }
 
-func (s Lens) sourceScanner(ctx context.Context, limit int, policy service.DetectorPolicy, sourceID string) (*service.Scan, func()) {
+func (s Lens) containerImageScopes(ctx context.Context, source containerScanSource, observeImage func(model.ImageIdentity)) iter.Seq2[walk.ImageScope, error] {
+	if err := ctx.Err(); err != nil {
+		return func(yield func(walk.ImageScope, error) bool) { yield(nil, err) }
+	}
+	return walk.ImageScopes(ctx, s.counter, source.config, s.sourceID, observeImage)
+}
+
+func containerEngineCoverage(scope stats.CoverageScope, selected, loaded uint64, selectionError error, reasons []stats.CoverageReason) stats.CoverageEvent {
+	outcome := stats.OutcomeComplete
+	if selected != loaded || selectionError != nil {
+		outcome = stats.OutcomeFailed
+		if loaded > 0 {
+			outcome = stats.OutcomePartial
+		}
+	}
+	counts := stats.CoverageCounts{Considered: new(selected), Inspected: new(loaded), Excluded: new(uint64(0)), Failed: new(selected - loaded)}
+	if selectionError != nil && scope == stats.ScopeDiscoveredImages {
+		counts.Considered, counts.Failed = nil, nil
+	}
+	slices.Sort(reasons)
+	return stats.CoverageEvent{Outcome: outcome, Counts: counts, Reasons: reasons}
+}
+
+func imageUnavailableReason(err error) stats.CoverageReason {
+	reason := coverageReason(err)
+	if reason == stats.ReasonReadError {
+		return stats.ReasonUnavailable
+	}
+	return reason
+}
+
+func (s Lens) scanRegistry(ctx context.Context, out chan<- model.Detection) {
+	var coverage *sourceCoverage
+	scanner, report := s.sourceScanner(ctx, 2, s.registry, s.sourceID, func() *sourceCoverage { return coverage })
+	defer report()
+	for scope, err := range registry.Scopes(ctx, s.counter, s.config.Registry) {
+		if err != nil && len(s.config.Registry.Paths) == 0 {
+			slog.WarnContext(ctx, "cannot configure Registry scan")
+			return
+		}
+		coverage = newSourceCoverage(stats.SourceRegistry, stats.ScopeRegistrySubtree, s.registry, false)
+		switch {
+		case errors.Is(err, registry.ErrUnavailable):
+			coverage.recordSourceFailure(stats.ReasonCapabilityUnavailable)
+		case err != nil:
+			coverage.recordError(err)
+		case ctx.Err() == nil:
+			goScan(ctx, scanner, scope(func(reason stats.CoverageReason) {
+				if reason == stats.ReasonSizeLimit {
+					coverage.recordExcluded(reason)
+				} else {
+					coverage.recordSourceFailure(reason)
+				}
+			}), out)
+		}
+		s.coverage.Add(coverage.finish(ctx))
+	}
+}
+
+func (s Lens) sourceScanner(ctx context.Context, limit int, policy service.DetectorPolicy, sourceID string, coverage func() *sourceCoverage) (*service.Scan, func()) {
 	observe, report := s.detectorObserver(ctx, policy)
 	policy.Observe = observe
-	return service.New(limit, s.counter, s.detectors).WithSourceID(sourceID).WithDetectorPolicy(policy), report
+	scanner := service.New(limit, s.counter, s.detectors).WithSourceID(sourceID)
+	if coverage != nil {
+		policy.Observe = func(event service.DetectorExecution) {
+			coverage().recordAnalysis(event)
+			if observe != nil {
+				observe(event)
+			}
+		}
+		scanner.WithEntryObserver(func(event service.EntryExecution) { coverage().recordEntry(event) })
+	}
+	return scanner.WithDetectorPolicy(policy), report
 }
 
 type detectorRunStats struct {
