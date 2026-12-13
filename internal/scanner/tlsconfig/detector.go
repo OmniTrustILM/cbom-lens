@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
@@ -51,13 +52,16 @@ func EntryDetectorWithError(sourceID string) func(context.Context, model.Entry) 
 
 func detectEntry(ctx context.Context, entry model.Entry, sourceID string) ([]model.Detection, error) {
 	config, ok, err := discoverEntry(ctx, entry)
+	if err == nil && config.result.Incomplete {
+		err = errIncomplete
+		if slices.ContainsFunc(config.result.Issues, func(issue Issue) bool { return issue.Code == InputLimit }) {
+			err = ErrLimit
+		}
+	}
 	if !ok {
 		return nil, err
 	}
 	config.sourceID = sourceID
-	if config.result.Incomplete {
-		err = errIncomplete
-	}
 	return []model.Detection{config.detection()}, err
 }
 
@@ -86,10 +90,7 @@ func discoverEntry(ctx context.Context, entry model.Entry) (configuration, bool,
 		return configuration{}, false, err
 	}
 	if !recognized {
-		if result.Incomplete {
-			return configuration{}, false, errIncomplete
-		}
-		return configuration{}, false, nil
+		return configuration{result: result}, false, nil
 	}
 
 	rootName, err := filepath.Abs(root.Name())

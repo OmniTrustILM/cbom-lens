@@ -202,6 +202,7 @@ func TestLensLegacyDetectorFailureKeepsUnknownFindings(t *testing.T) {
 
 func TestLensTLSConfigCoverageReportsInspectionFailures(t *testing.T) {
 	oversized, incomplete, unrecognized := t.TempDir(), t.TempDir(), t.TempDir()
+	longRecognized, longUnresolved := t.TempDir(), t.TempDir()
 	entry := filepath.Join(oversized, "tls.cnf")
 	require.NoError(t, os.WriteFile(entry, nil, 0o600))
 	require.NoError(t, os.Truncate(entry, 1<<20))
@@ -209,18 +210,21 @@ func TestLensTLSConfigCoverageReportsInspectionFailures(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(incomplete, "tls.cnf"), []byte(config), 0o600))
 	const unresolvedSelector = "openssl_conf=init\n.include missing.part\n"
 	require.NoError(t, os.WriteFile(filepath.Join(unrecognized, "tls.cnf"), []byte(unresolvedSelector), 0o600))
+	longLine := bytes.Repeat([]byte{'x'}, 32<<10)
+	require.NoError(t, os.WriteFile(filepath.Join(longRecognized, "tls.cnf"), append([]byte(config), longLine...), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(longUnresolved, "tls.cnf"), append([]byte("openssl_conf=init\n"), longLine...), 0o600))
 
 	for _, version := range []string{"1.6", "1.7"} {
 		t.Run(version, func(t *testing.T) {
 			counter := stats.New(t.Name())
 			lens, err := NewLens(t.Context(), counter, model.Scan{
-				Filesystem: model.Filesystem{Enabled: true, TLSConfig: true, Paths: []string{oversized, incomplete, unrecognized}, Detectors: &model.DetectorSelection{}},
+				Filesystem: model.Filesystem{Enabled: true, TLSConfig: true, Paths: []string{oversized, incomplete, unrecognized, longRecognized, longUnresolved}, Detectors: &model.DetectorSelection{}},
 				CBOM:       model.CBOM{Version: version, Extensions: []string{}},
 			})
 			require.NoError(t, err)
 			doc := doCoverageScan(t, t.Context(), lens)
 			report, _ := sourceCoverageProperty(t, doc)
-			require.Len(t, report.Sources, 3)
+			require.Len(t, report.Sources, 5)
 
 			limited, partial, unresolved := report.Sources[0], report.Sources[1], report.Sources[2]
 			zero, one := new(uint64(0)), new(uint64(1))
@@ -244,9 +248,24 @@ func TestLensTLSConfigCoverageReportsInspectionFailures(t *testing.T) {
 			require.Contains(t, unresolved.Analyses, stats.AnalysisEvidence{
 				Name: stats.AnalysisTLSConfig, Requested: stats.StateYes, Enabled: stats.StateYes, Executed: stats.StateYes,
 			})
+
+			sizeLimited, unresolvedLimit := report.Sources[3], report.Sources[4]
+			require.Equal(t, stats.OutcomePartial, sizeLimited.Outcome)
+			require.Equal(t, []stats.CoverageReason{stats.ReasonSizeLimit}, sizeLimited.Reasons)
+			require.Equal(t, stats.CoverageCounts{Considered: one, Inspected: one, Excluded: one, Failed: zero}, sizeLimited.Counts)
+			require.Contains(t, sizeLimited.Analyses, stats.AnalysisEvidence{
+				Name: stats.AnalysisTLSConfig, Requested: stats.StateYes, Enabled: stats.StateYes, Executed: stats.StateYes, Findings: one,
+			})
+
+			require.Equal(t, stats.OutcomeExcluded, unresolvedLimit.Outcome)
+			require.Equal(t, []stats.CoverageReason{stats.ReasonSizeLimit}, unresolvedLimit.Reasons)
+			require.Equal(t, stats.CoverageCounts{Considered: one, Inspected: zero, Excluded: one, Failed: zero}, unresolvedLimit.Counts)
+			require.Contains(t, unresolvedLimit.Analyses, stats.AnalysisEvidence{
+				Name: stats.AnalysisTLSConfig, Requested: stats.StateYes, Enabled: stats.StateYes, Executed: stats.StateYes,
+			})
 			require.NotNil(t, doc.Components)
 			require.NotEmpty(t, *doc.Components)
-			require.Contains(t, *doc.Metadata.Properties, cdx.Property{Name: t.Name() + "_files_total", Value: "3"})
+			require.Contains(t, *doc.Metadata.Properties, cdx.Property{Name: t.Name() + "_files_total", Value: "5"})
 			require.Contains(t, *doc.Metadata.Properties, cdx.Property{Name: t.Name() + "_files_errors", Value: "0"})
 			require.Contains(t, *doc.Metadata.Properties, cdx.Property{Name: t.Name() + "_files_excluded", Value: "0"})
 		})
