@@ -144,7 +144,7 @@ cbom:
 
 Manual and timer scans use the declaration from their configuration. Discovery job settings replace the startup scan settings for one run, so a `cbom.subject` in a job applies only to that job. The next discovery job uses the configured default unless it supplies its own settings.
 
-An undeclared run can identify its subject automatically when it enables only container scanning, configures one engine, and explicitly selects one image in `containers.config[].images`. Lens uses the resolved image repository and manifest digest. Scans with other enabled sources, image enumeration, or an unresolved image can leave the subject absent and still report source evidence for each finding. A declaration takes precedence over automatic identification.
+An undeclared run can identify its subject automatically when it enables only container scanning and selects one local image or explicitly selects one engine image in `containers.config[].images`. Lens uses the resolved image repository and manifest digest. Scans with other enabled sources, image enumeration, or an unresolved image can leave the subject absent and still report source evidence for each finding. A declaration takes precedence over automatic identification.
 
 Use a stable `source_id` for the inventory namespace when a worker scans a mounted filesystem or when public reports should use an asset label in place of its hostname. The label appears in report metadata and in applicable occurrence evidence, where it helps distinguish identical paths on different sources. The subject describes the scope of the CBOM, so the two fields can identify different things. Remote endpoint evidence carries the address and port of the listener.
 

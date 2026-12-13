@@ -25,6 +25,7 @@ import (
 	"github.com/OmniTrustILM/cbom-lens/internal/service"
 	"github.com/OmniTrustILM/cbom-lens/internal/stats"
 	"github.com/OmniTrustILM/cbom-lens/internal/tlsprobe"
+	"github.com/OmniTrustILM/cbom-lens/internal/walk"
 
 	"golang.org/x/sync/errgroup"
 )
@@ -53,6 +54,9 @@ func NewLens(ctx context.Context, counter *stats.Stats, config model.Scan) (Lens
 func newLens(ctx context.Context, counter *stats.Stats, config model.Scan, newLeaks func() (*gitleaks.Scanner, error)) (Lens, error) {
 	if config.Version != 0 {
 		return Lens{}, fmt.Errorf("config version %d is not supported, expected 0", config.Version)
+	}
+	if err := config.Containers.ValidateLocalImages(); err != nil {
+		return Lens{}, err
 	}
 	if err := config.ValidateDetectorSelections(); err != nil {
 		return Lens{}, err
@@ -158,10 +162,7 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 	}
 
 	if len(s.containers) != 0 {
-		g.Go(func() error {
-			s.scanContainers(ctx, detections)
-			return nil
-		})
+		g.Go(func() error { return s.scanContainers(ctx, detections) })
 	}
 
 	if s.config.Registry.Enabled {
@@ -192,10 +193,12 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 		})
 	}
 
-	_ = g.Wait()
+	err = g.Wait()
 	close(detections)
-
 	<-processed
+	if err != nil {
+		return err
+	}
 	b = b.WithCounter(s.counter).WithCoverage(s.coverage).WithGeneratorVersion(version)
 	err = b.AsJSON(ctx, out)
 	if err != nil {
@@ -264,8 +267,11 @@ func yieldPrefixAddresses(ctx context.Context, prefix netip.Prefix, yield func(n
 	return true
 }
 
-func goScan(ctx context.Context, scanner *service.Scan, seq iter.Seq2[model.Entry, error], detections chan<- model.Detection) {
+func goScan(ctx context.Context, scanner *service.Scan, seq iter.Seq2[model.Entry, error], detections chan<- model.Detection) error {
 	for results, err := range scanner.Do(ctx, seq) {
+		if errors.Is(err, walk.ErrLocalImageInput) {
+			return err
+		}
 		if err != nil {
 			// goScan drives every source (filesystem, containers,
 			// registry), and both walker and scan errors are logged and
@@ -278,6 +284,7 @@ func goScan(ctx context.Context, scanner *service.Scan, seq iter.Seq2[model.Entr
 			detections <- detection
 		}
 	}
+	return nil
 }
 
 func (s Lens) portScan(ctx context.Context, scanner nmap.Scanner, ip netip.Addr, probe *tlsprobe.Prober, detections chan<- model.Detection) stats.CoverageEvent {

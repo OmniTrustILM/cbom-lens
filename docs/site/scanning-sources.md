@@ -55,6 +55,31 @@ Current source builds also inspect selected signature members of ZIP archives on
 
 ## Container images
 
+### Local image layouts and archives
+
+Scan an OCI layout directory, an OCI layout tar, or a saved image tar with a top-level `manifest.json`. Tar archives can also be gzip-compressed. Lens reads the final image filesystem offline.
+
+```sh
+cbom-lens scan-image ./release/image.tar --reference registry.example/team/app:1.0 --platform linux/amd64
+```
+
+For a YAML scan, add a local entry to `containers.config` and run `cbom-lens run --config scan.yaml`.
+
+```yaml
+containers:
+  enabled: true
+  config:
+    - type: local
+      path: ./release/image.tar
+      reference: registry.example/team/app:1.0
+      platform: linux/amd64
+      detectors: [x509, pem]
+```
+
+Relative image paths start beside the YAML file. Each local entry selects one image. Use `reference` for an exact local tag or digest and `platform` for `os/architecture` or `os/architecture/variant`. Supply the selectors needed to resolve an ambiguous image. Local entries inherit `containers.detectors`, and an explicit `detectors: []` disables byte analysis for that entry.
+
+### Engine-backed images
+
 Start a Docker daemon or Docker-compatible Podman API service, and run Lens as a user that can access its socket or endpoint. Make the images available through that engine before scanning.
 
 Each engine provides both its image listing and the files Lens scans. Give engines stable, distinct `name` values to make the sources easy to recognize in the output. Local sockets receive opaque identifiers qualified by a known local namespace. Remote engines use their network authority. See [discovery provenance](cbom-format.md#discovery-provenance).

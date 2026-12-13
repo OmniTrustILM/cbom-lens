@@ -78,14 +78,16 @@ const (
 // an entry and an artifact digest when available.
 // NetworkID identifies the configured address space for remote listeners.
 type ObservationOrigin struct {
-	Kind        OriginKind    `json:"kind,omitempty"`
-	Scope       string        `json:"scope,omitempty"`
-	Source      string        `json:"source,omitempty"`
-	NetworkID   string        `json:"networkId,omitempty"`
-	Member      string        `json:"member,omitempty"`
-	Digest      string        `json:"digest,omitempty"`
-	LayerDiffID string        `json:"layerDiffID,omitempty"`
-	Image       ImageIdentity `json:"-"`
+	Kind         OriginKind    `json:"kind,omitempty"`
+	Scope        string        `json:"scope,omitempty"`
+	Source       string        `json:"source,omitempty"`
+	NetworkID    string        `json:"networkId,omitempty"`
+	Member       string        `json:"member,omitempty"`
+	Digest       string        `json:"digest,omitempty"`
+	ConfigDigest string        `json:"configDigest,omitempty"`
+	Platform     string        `json:"platform,omitempty"`
+	LayerDiffID  string        `json:"layerDiffID,omitempty"`
+	Image        ImageIdentity `json:"-"`
 }
 
 // ImageIdentity pairs a repository with an immutable digest verified by the image source.
