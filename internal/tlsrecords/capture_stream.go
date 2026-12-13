@@ -195,6 +195,7 @@ type captureStream struct {
 	ending bool
 	done   bool
 	at     time.Time
+	lastAt time.Time
 	status helloStatus
 	data   []byte
 	ranges []captureRange
@@ -208,7 +209,7 @@ type captureRange struct {
 	start, end int
 }
 
-func (s *captureStream) insert(seq uint32, payload []byte, budget int) IssueCode {
+func (s *captureStream) insert(seq uint32, payload []byte, timestamp time.Time, budget int) IssueCode {
 	offset := int(int32(seq - s.base))
 	if offset < 0 && s.syn {
 		skip := min(len(payload), -offset)
@@ -237,10 +238,24 @@ func (s *captureStream) insert(seq uint32, payload []byte, budget int) IssueCode
 	if !s.include(offset, payload[:end-offset]) {
 		return CaptureGap
 	}
+	s.recordTimestamp(timestamp)
 	if end-offset != len(payload) {
 		return InputLimit
 	}
 	return ""
+}
+
+func (s *captureStream) recordTimestamp(timestamp time.Time) {
+	timestamp = timestamp.UTC()
+	if timestamp.IsZero() || timestamp.Year() < 0 || timestamp.Year() > 9999 {
+		return
+	}
+	if s.at.IsZero() || timestamp.Before(s.at) {
+		s.at = timestamp
+	}
+	if s.lastAt.IsZero() || timestamp.After(s.lastAt) {
+		s.lastAt = timestamp
+	}
 }
 
 func (s *captureStream) reserve(needed, budget int) bool {

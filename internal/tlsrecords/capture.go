@@ -223,7 +223,7 @@ func (c *captureScan) rememberStart(key captureFlow, seq uint32) {
 func (c *captureScan) inspect(stream *captureStream, packet serverPacket, seq uint32, timestamp time.Time, ordinal int) {
 	base, length := stream.base, len(stream.contiguous())
 	old := cap(stream.data)
-	issue := stream.insert(seq, packet.payload, maxCaptureBuffers-c.buffered)
+	issue := stream.insert(seq, packet.payload, timestamp, maxCaptureBuffers-c.buffered)
 	c.buffered += cap(stream.data) - old
 	if issue != "" {
 		c.issue(ordinal, issue)
@@ -231,9 +231,6 @@ func (c *captureScan) inspect(stream *captureStream, packet serverPacket, seq ui
 			c.finish(stream)
 			return
 		}
-	}
-	if !timestamp.IsZero() && (stream.at.IsZero() || timestamp.Before(stream.at)) {
-		stream.at = timestamp.UTC()
 	}
 	prefix := stream.contiguous()
 	if stream.base != base || len(prefix) != length {
@@ -250,13 +247,13 @@ func (c *captureScan) parsePrefix(stream *captureStream, prefix []byte, ordinal 
 	stream.status = status
 	switch status {
 	case helloFound:
-		at := stream.at
-		if at.Year() < 0 || at.Year() > 9999 {
-			at = time.Time{}
-		}
 		id := model.SourceID("capture-" + strconv.Itoa(stream.id))
-		detection := claim{Negotiation: fields, ObservedAt: at}.detection(c.scope.key(id), 0)
-		detection.Observations[0].Context.Method = "offline-packet-capture"
+		detection := claim{Negotiation: fields, ObservedAt: stream.at}.detection(c.scope.key(id), 0)
+		observation := &detection.Observations[0].Context
+		observation.Method = "offline-packet-capture"
+		if stream.lastAt.After(stream.at) {
+			observation.ObservedUntil = stream.lastAt
+		}
 		c.detections = append(c.detections, detection)
 		c.finish(stream)
 	case helloInvalid:
