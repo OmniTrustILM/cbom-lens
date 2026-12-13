@@ -132,14 +132,34 @@ func (s Lens) scanFilesystem(ctx context.Context, source filesystemScanSource, d
 	defer func() { _ = root.Close() }()
 
 	entries := walk.Root(ctx, s.counter, root, walk.WithArchiveCoverage(coverage.recordArchive))
-	goScan(ctx, scanner, entries, out)
+	_ = goScan(ctx, scanner, entries, out)
 }
 
-func (s Lens) scanContainers(ctx context.Context, out chan<- model.Detection) {
+func (s Lens) scanContainers(ctx context.Context, out chan<- model.Detection) error {
 	observeImage := func(identity model.ImageIdentity) { out <- model.Detection{Image: identity} }
 	for _, source := range s.containers {
+		if source.config.Type == model.ContainerTypeLocal {
+			if err := s.scanLocalImage(ctx, source, observeImage, out); err != nil {
+				return fmt.Errorf("%s: %w", source.policy.Source, err)
+			}
+			continue
+		}
 		s.scanContainerEngine(ctx, source, observeImage, out)
 	}
+	return nil
+}
+
+func (s Lens) scanLocalImage(ctx context.Context, source containerScanSource, observeImage func(model.ImageIdentity), out chan<- model.Detection) error {
+	coverage := newSourceCoverage(stats.SourceContainerImage, stats.ScopeImage, source.policy, false)
+	defer func() { s.coverage.Add(coverage.finish(ctx)) }()
+	if ctx.Err() != nil {
+		return nil
+	}
+	scanner, report := s.sourceScanner(ctx, 2, source.policy, "", func() *sourceCoverage { return coverage })
+	defer report()
+	entries := walk.LocalImageWithCoverage(ctx, s.counter, source.config.LocalImageConfig, observeImage, coverage.recordExcluded,
+		walk.WithArchiveCoverage(coverage.recordArchive))
+	return goScan(ctx, scanner, entries, out)
 }
 
 func (s Lens) scanContainerEngine(ctx context.Context, source containerScanSource, observeImage func(model.ImageIdentity), out chan<- model.Detection) {
@@ -180,7 +200,7 @@ func (s Lens) scanContainerEngine(ctx context.Context, source containerScanSourc
 		}
 		coverage = newSourceCoverage(stats.SourceContainerImage, stats.ScopeImage, source.policy, false)
 		available, err := image(func(entries iter.Seq2[model.Entry, error]) {
-			goScan(ctx, scanner, entries, out)
+			_ = goScan(ctx, scanner, entries, out)
 		}, coverage.recordError, walk.WithArchiveCoverage(coverage.recordArchive))
 		if available {
 			loaded++
@@ -250,7 +270,7 @@ func (s Lens) scanRegistry(ctx context.Context, out chan<- model.Detection) {
 		case err != nil:
 			coverage.recordError(err)
 		case ctx.Err() == nil:
-			goScan(ctx, scanner, scope(func(reason stats.CoverageReason) {
+			_ = goScan(ctx, scanner, scope(func(reason stats.CoverageReason) {
 				if reason == stats.ReasonSizeLimit {
 					coverage.recordExcluded(reason)
 				} else {

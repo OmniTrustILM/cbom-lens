@@ -33,6 +33,7 @@ import (
 const (
 	ContainerTypeDocker = "docker"
 	ContainerTypePodman = "podman"
+	ContainerTypeLocal  = "local"
 
 	AuthTypeNone        = "none"
 	AuthTypeStaticToken = "static_token"
@@ -59,9 +60,12 @@ type Scan struct {
 
 // CanInferImageSubject limits inference to one explicitly selected input image.
 func (s Scan) CanInferImageSubject() bool {
-	return s.CBOM.Subject == nil && s.Containers.Enabled &&
-		len(s.Containers.Config) == 1 && len(s.Containers.Config[0].Images) == 1 &&
-		!s.Filesystem.Enabled && !s.Ports.Enabled && !s.Registry.Enabled
+	if s.CBOM.Subject != nil || !s.Containers.Enabled || len(s.Containers.Config) != 1 ||
+		s.Filesystem.Enabled || s.Ports.Enabled || s.Registry.Enabled {
+		return false
+	}
+	source := s.Containers.Config[0]
+	return source.Type == ContainerTypeLocal || len(source.Images) == 1
 }
 
 // Config is a supervisor + scan related config
@@ -117,13 +121,14 @@ type Containers struct {
 
 type ContainersConfig []ContainerConfig
 
-// Container daemon configuration list element.
+// ContainerConfig selects a daemon or a local image input.
 type ContainerConfig struct {
-	Name      string             `json:"name,omitempty"`
-	Type      string             `json:"type"`             // "docker" | "podman"
-	Host      string             `json:"host,omitempty"`   // e.g. /var/run/docker.sock or ${DOCKER_HOST}
-	Images    []string           `json:"images,omitempty"` // explicit images (empty => discover)
-	Detectors *DetectorSelection `json:"detectors,omitempty" yaml:"detectors,omitempty"`
+	Name             string             `json:"name,omitempty"`
+	Type             string             `json:"type"`
+	Host             string             `json:"host,omitempty"`   // daemon endpoint
+	Images           []string           `json:"images,omitempty"` // explicit images (empty => discover)
+	Detectors        *DetectorSelection `json:"detectors,omitempty" yaml:"detectors,omitempty"`
+	LocalImageConfig `yaml:",inline"`
 }
 
 // TCP port scanning configuration.
@@ -483,15 +488,18 @@ func loadConfigFromFile1[PT configPT](path string, pt PT, schema cue.Value) erro
 	}
 
 	var filesystem *Filesystem
+	var containers ContainersConfig
 	switch cfg := any(pt).(type) {
 	case *Scan:
-		filesystem = &cfg.Filesystem
+		filesystem, containers = &cfg.Filesystem, cfg.Containers.Config
 	case *Config:
-		filesystem = &cfg.Filesystem
+		filesystem, containers = &cfg.Filesystem, cfg.Containers.Config
 	default:
 		return fmt.Errorf("unsupported config type %T", any(pt))
 	}
-	filesystem.resolvePaths(filepath.Dir(path))
+	root := filepath.Dir(path)
+	filesystem.resolvePaths(root)
+	containers.resolveLocalPaths(root)
 	return nil
 }
 
@@ -548,6 +556,9 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 		scan = *cfg
 	}
 	if err := scan.CBOM.Validate(); err != nil {
+		return err
+	}
+	if err := scan.Containers.ValidateLocalImages(); err != nil {
 		return err
 	}
 	if err := scan.ValidateDetectorSelections(); err != nil {

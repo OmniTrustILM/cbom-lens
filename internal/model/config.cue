@@ -56,27 +56,30 @@ cbom?: #CBOM
 // Go validates the stable names (x509, pem, leaks) and rejects duplicates.
 #DetectorSelection: [...string]
 
-// List of container daemon configurations to inspect (Docker/Podman).
+// Container daemon and local image inputs.
 #Containers: {
   enabled?: bool | *false
   config: [...#ContainerConfig]
   detectors?: #DetectorSelection
 }
 
-// Supported container daemon types.
-#ContainerDaemon: ("" | "docker" | "podman")
-
-// Configuration for a single container daemon integration.
-// name: optional identifier (defaults to daemon type if absent).
-// type: daemon implementation, defaults to docker.
-// host: path or endpoint for the daemon (e.g. unix:///var/run/docker.sock). Can be specified as environment variable, like ${DOCKER_HOST}
-// images: explicit image names/patterns to include (empty => discover all).
+// A daemon scans selected images or enumerates them when images is empty.
+// A local source selects one image from a directory or archive.
 #ContainerConfig: {
   name?: string
-  type?: #ContainerDaemon
-  host: string
-  images?: [...string]
+  type: *"" | "docker" | "podman" | "local"
   detectors?: #DetectorSelection
+  if type == "local" {
+    path: string
+    reference?: string
+    platform?: string
+    host?: ""
+    images?: []
+  }
+  if type != "local" {
+    host: string
+    images?: [...string]
+  }
 }
 
 // TCP port scanning configuration.

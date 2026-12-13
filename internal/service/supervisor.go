@@ -182,7 +182,10 @@ func (s *Supervisor) Do(ctx context.Context) error {
 				reason = "exit code " + strconv.Itoa(result.State.ExitCode())
 			}
 			if reason != "" {
-				slog.ErrorContext(ctx, "scan have failed", "reason", reason, "result", result)
+				if s.cfg.Mode == model.ServiceModeManual {
+					return fmt.Errorf("scan failed for job %q: %s", result.JobName, reason)
+				}
+				slog.ErrorContext(ctx, "scan failed", "job_name", result.JobName, "reason", reason)
 				continue
 			}
 
