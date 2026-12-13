@@ -64,7 +64,7 @@ cbom?: #CBOM
   detectors?: #DetectorSelection
 }
 
-// Go validates the stable names (x509, pem, leaks) and rejects duplicates.
+// Go validates detector names, source compatibility and duplicates.
 #DetectorSelection: [...string]
 
 // Container daemon, local image and registry image inputs.

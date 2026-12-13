@@ -52,6 +52,7 @@ type Scan struct {
 	policy            *DetectorPolicy
 	readBytes         bool
 	entryDetector     func(context.Context, model.Entry) ([]model.Detection, error)
+	entryAnalysis     *entryAnalysis
 	observeEntry      func(EntryExecution)
 	sourceID          string
 	counter           *stats.Stats
@@ -169,6 +170,9 @@ func (s *Scan) scan(ctx context.Context, entry model.Entry) (scanResult, error) 
 	if err != nil {
 		s.counter.IncErrFiles()
 		s.recordTLSSkip(&result, DetectorSkipInputUnavailable)
+		if s.entryAnalysis != nil {
+			s.recordExecution(&result, s.entryAnalysis.name, true, false, nil, DetectorSkipInputUnavailable)
+		}
 		s.recordByteSkips(&result, DetectorSkipInputUnavailable)
 		return result, fmt.Errorf("scan Stat: %w", err)
 	}
@@ -194,6 +198,9 @@ func (s *Scan) scan(ctx context.Context, entry model.Entry) (scanResult, error) 
 				origin.Source = cmp.Or(origin.Source, s.sourceID)
 			}
 		}
+	}
+	if s.entryAnalysis != nil && ctx.Err() == nil {
+		s.runEntryAnalysis(ctx, entry, info, &result)
 	}
 	return result, err
 }

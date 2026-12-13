@@ -51,6 +51,10 @@ func newSourceCoverage(kind stats.CoverageSourceKind, scope stats.CoverageScope,
 		coverage.analyses = append(coverage.analyses, sourceAnalysis{name: model.DetectorTLSConfig, requested: tlsRequested, enabled: tlsRequested})
 		coverage.requested = coverage.requested || tlsRequested
 	}
+	if slices.Contains(policy.Requested, model.DetectorJVMPolicy) {
+		coverage.analyses = append(coverage.analyses, sourceAnalysis{name: model.DetectorJVMPolicy, requested: true, enabled: true})
+		coverage.requested = true
+	}
 	return coverage
 }
 

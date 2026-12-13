@@ -1,0 +1,263 @@
+package jvmpolicy
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const maxConditionsPerRule = 16
+
+type ConditionKind string
+
+const (
+	KeySize   ConditionKind = "keySize"
+	Usage     ConditionKind = "usage"
+	DenyAfter ConditionKind = "denyAfter"
+	JDKCA     ConditionKind = "jdkCA"
+)
+
+// Condition is one member of a conjunction. Usage lists alternatives.
+type Condition struct {
+	Kind     ConditionKind `json:"kind"`
+	Operator string        `json:"operator,omitempty"`
+	Bits     int           `json:"bits,omitempty"`
+	Usage    []string      `json:"usage,omitempty"`
+	Date     string        `json:"date,omitempty"`
+}
+
+// Rule describes one static clause. Unresolved rules can omit the algorithm or
+// contain only conditions the parser could identify.
+type Rule struct {
+	Property   Property    `json:"property"`
+	Purpose    Purpose     `json:"purpose"`
+	Algorithm  string      `json:"algorithm,omitempty"`
+	Conditions []Condition `json:"conditions,omitempty"`
+	Status     Status      `json:"status"`
+	Line       int         `json:"line"`
+}
+
+func parseRule(rule Rule, value string) Rule {
+	value = strings.TrimSpace(value)
+	i := strings.IndexAny(value, " \t\f\r\n")
+	if i == -1 {
+		i = len(value)
+	}
+	rule.Algorithm = algorithmName(value[:i])
+	if rule.Algorithm == "" {
+		rule.Status = Unresolved
+		return rule
+	}
+	if i == len(value) {
+		rule.Status = Unconditional
+		return rule
+	}
+	if strings.Count(value[i:], "&") >= maxConditionsPerRule {
+		rule.Status = Unresolved
+		return rule
+	}
+	rule.Status = Conditional
+	seen := make(map[ConditionKind]bool)
+	for raw := range strings.SplitSeq(value[i:], "&") {
+		condition, ok := parseCondition(strings.Fields(raw))
+		if !ok || ((condition.Kind == JDKCA || condition.Kind == DenyAfter) && seen[condition.Kind]) {
+			rule.Status = Unresolved
+			continue
+		}
+		rule.Conditions = append(rule.Conditions, condition)
+		seen[condition.Kind] = true
+	}
+	return rule
+}
+
+func parseCondition(fields []string) (Condition, bool) {
+	if len(fields) == 0 {
+		return Condition{}, false
+	}
+	switch strings.ToLower(fields[0]) {
+	case "keysize":
+		if len(fields) != 3 || !slices.Contains([]string{"<", "<=", "==", "!=", ">=", ">"}, fields[1]) {
+			break
+		}
+		bits, err := strconv.ParseUint(fields[2], 10, 31)
+		if err == nil && bits > 0 {
+			return Condition{Kind: KeySize, Operator: fields[1], Bits: int(bits)}, true
+		}
+	case "denyafter":
+		if len(fields) == 2 {
+			date, err := time.Parse(time.DateOnly, fields[1])
+			if err == nil && date.Format(time.DateOnly) == fields[1] {
+				return Condition{Kind: DenyAfter, Date: fields[1]}, true
+			}
+		}
+	case "jdkca":
+		if len(fields) == 1 {
+			return Condition{Kind: JDKCA}, true
+		}
+	case "usage":
+		var usages []string
+		for _, raw := range fields[1:] {
+			var usage string
+			switch strings.ToLower(raw) {
+			case "tlsserver":
+				usage = "TLSServer"
+			case "tlsclient":
+				usage = "TLSClient"
+			case "signedjar":
+				usage = "SignedJAR"
+			default:
+				return Condition{}, false
+			}
+			if !slices.Contains(usages, usage) {
+				usages = append(usages, usage)
+			}
+		}
+		if len(usages) > 0 {
+			return Condition{Kind: Usage, Usage: usages}, true
+		}
+	}
+	return Condition{}, false
+}
+
+// MatchesKeySize reports whether a known observed bit length meets this
+// restriction. Unknown sizes and conditions of other kinds are unevaluated.
+func (c Condition) MatchesKeySize(bits int) (matches, known bool) {
+	if c.Kind != KeySize || bits <= 0 {
+		return false, false
+	}
+	switch c.Operator {
+	case "<":
+		return bits < c.Bits, true
+	case "<=":
+		return bits <= c.Bits, true
+	case "==":
+		return bits == c.Bits, true
+	case "!=":
+		return bits != c.Bits, true
+	case ">":
+		return bits > c.Bits, true
+	case ">=":
+		return bits >= c.Bits, true
+	default:
+		return false, false
+	}
+}
+
+// MatchesAlgorithm compares a resolved selector with an independently observed
+// name. It does not evaluate conditions or establish purpose or installation.
+func (r Rule) MatchesAlgorithm(name string) bool {
+	if r.Status == Unresolved || r.Algorithm == "" {
+		return false
+	}
+	name = strings.ToUpper(name)
+	observed := algorithmName(name)
+	if observed == r.Algorithm || r.Algorithm == "EC" && observed == "ECDSA" {
+		return true
+	}
+	if r.Property == CertPathDisabledAlgorithms {
+		digest, key, signature := strings.Cut(observed, "with")
+		if signature && (r.Algorithm == digest || r.Algorithm == key) {
+			return true
+		}
+	}
+
+	family, param, ok := strings.Cut(name, "-")
+	if !ok {
+		return false
+	}
+	switch family {
+	case "ECDSA":
+		curve := algorithmName(param)
+		if strings.HasPrefix(curve, "secp") {
+			return r.Algorithm == "EC" || r.Algorithm == "ECDSA" || r.Algorithm == curve
+		}
+	case "RSA", "DSA", "DH":
+		bits, err := strconv.ParseUint(param, 10, 31)
+		return err == nil && bits > 0 && r.Algorithm == family
+	}
+	return false
+}
+
+// Algorithm names are allowlisted so unsupported selectors and expressions
+// cannot publish arbitrary text from a property file.
+func algorithmName(name string) string {
+	name = strings.ToUpper(name)
+	switch name {
+	case "MD2", "MD5", "RSA", "DSA", "EC", "ECDSA", "ECDH", "DHE", "ECDHE", "EDDSA",
+		"ED25519", "ED448", "X25519", "X448", "DES", "AES", "RC2", "RC4", "NULL":
+		return name
+	case "DIFFIEHELLMAN", "DH":
+		return "DH"
+	case "DESEDE", "3DES", "TRIPLEDES":
+		return "3DES"
+	case "3DES_EDE_CBC":
+		return name
+	case "ARCFOUR":
+		return "RC4"
+	case "ANON":
+		return "anon"
+	case "SSLV3":
+		return "SSLv3"
+	case "TLSV1", "TLSV1.1", "TLSV1.2", "TLSV1.3":
+		return "TLSv" + name[4:]
+	case "RSASSA-PSS", "RSA-PSS", "SHA256-RSAPSS", "SHA384-RSAPSS", "SHA512-RSAPSS":
+		return "RSASSA-PSS"
+	case "P-224", "SECP224R1":
+		return "secp224r1"
+	case "P-256", "SECP256R1", "PRIME256V1":
+		return "secp256r1"
+	case "P-384", "SECP384R1":
+		return "secp384r1"
+	case "P-521", "SECP521R1":
+		return "secp521r1"
+	case "SECP256K1":
+		return "secp256k1"
+	}
+	if digest := digestName(name); digest != "" {
+		return digest
+	}
+
+	digest, key, java := strings.Cut(name, "WITH")
+	if !java {
+		digest, key = signatureParts(name)
+	}
+	switch key {
+	case "RSA", "DSA", "ECDSA":
+		if hash := digestName(digest); hash != "" {
+			return hash + "with" + key
+		}
+	}
+	return ""
+}
+
+func digestName(name string) string {
+	switch name {
+	case "MD2", "MD5":
+		return name
+	case "SHA", "SHA1", "SHA-1":
+		return "SHA-1"
+	case "SHA224", "SHA-224":
+		return "SHA-224"
+	case "SHA256", "SHA-256":
+		return "SHA-256"
+	case "SHA384", "SHA-384":
+		return "SHA-384"
+	case "SHA512", "SHA-512":
+		return "SHA-512"
+	}
+	return ""
+}
+
+func signatureParts(name string) (string, string) {
+	if digest, ok := strings.CutSuffix(name, "-RSA"); ok {
+		return digest, "RSA"
+	}
+	if digest, ok := strings.CutPrefix(name, "DSA-"); ok {
+		return digest, "DSA"
+	}
+	if digest, ok := strings.CutPrefix(name, "ECDSA-"); ok {
+		return digest, "ECDSA"
+	}
+	return "", ""
+}

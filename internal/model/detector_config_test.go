@@ -16,7 +16,7 @@ func TestLoadDetectorSelections(t *testing.T) {
 	const input = `
 filesystem:
   enabled: true
-  detectors: [pem]
+  detectors: [pem, jvm_policy]
   roots:
     - path: root-a
       detectors: []
@@ -39,11 +39,13 @@ registry:
 	cfg, err := model.LoadScanConfig(strings.NewReader(input))
 	require.NoError(t, err)
 	require.NotNil(t, cfg.Filesystem.Detectors)
-	require.Equal(t, model.DetectorSelection{"pem"}, *cfg.Filesystem.Detectors)
+	require.Equal(t, model.DetectorSelection{"pem", "jvm_policy"}, *cfg.Filesystem.Detectors)
 	require.Len(t, cfg.Filesystem.Roots, 2)
 	require.NotNil(t, cfg.Filesystem.Roots[0].Detectors)
 	require.Empty(t, *cfg.Filesystem.Roots[0].Detectors)
 	require.Nil(t, cfg.Filesystem.Roots[1].Detectors)
+	require.Empty(t, cfg.Filesystem.Roots[0].Detectors.Or(cfg.Filesystem.Detectors).Effective())
+	require.Contains(t, cfg.Filesystem.Roots[1].Detectors.Or(cfg.Filesystem.Detectors).Effective(), model.DetectorJVMPolicy)
 	require.NotNil(t, cfg.Containers.Detectors)
 	require.Equal(t, model.DetectorSelection{"x509"}, *cfg.Containers.Detectors)
 	require.Len(t, cfg.Containers.Config, 2)
@@ -93,6 +95,7 @@ func TestRejectInvalidDetectorSelections(t *testing.T) {
 	}{
 		{"unknown", "filesystem: {detectors: [unknown]}", "filesystem.detectors"},
 		{"duplicate", "registry: {detectors: [leaks, leaks]}", "registry.detectors"},
+		{"JVM policy in Windows Registry", "registry: {detectors: [jvm_policy]}", "registry.detectors[0]: JVM policy analysis requires a filesystem or container source"},
 		{"entry detector", "filesystem: {detectors: [tls-config]}", "filesystem.detectors"},
 		{"non-content source", "ports: {detectors: [x509]}", "ports.detectors"},
 		{"null selection", "filesystem: {detectors: null}", "filesystem.detectors"},

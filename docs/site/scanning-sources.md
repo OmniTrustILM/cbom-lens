@@ -8,22 +8,41 @@ Add the following source sections at the top level of a [scan configuration](con
 
 ## Content detectors
 
-Select byte detectors for files, image files, and supported Windows Registry values using the case-sensitive names below.
+Select detectors for files, image files, and supported Windows Registry values using the case-sensitive names below.
 
 | Name | Supported content | Findings |
 | --- | --- | --- |
 | `x509` | Binary DER X.509 certificates, DER PKCS#7, PKCS#12, JKS and JCEKS | Certificates and associated public-key and algorithm information. |
 | `pem` | PEM blocks in text, including certificates, PKCS#7 and PKCS#12 containers, keys, certificate requests, and revocation lists | The cryptographic material represented by the blocks and the associated algorithms. |
 | `leaks` | Text examined with built-in rules for exposed secrets | Tokens, credentials, passwords, and other matching secret material. A matched private key can also yield its corresponding public key and algorithms. |
+| `jvm_policy` | JVM security property files in directories or container images | [Static policy rules and scoped associations](#jvm-security-policy). |
 
 These detectors can run independently. The PEM detector uses shared certificate and container parsers, and the leaks detector uses a shared private-key parser on the matching key. Calling a shared parser does not run another detector on the entry.
 
 - Omit `detectors` to use the enclosing source selection, if set. With both fields omitted, Lens uses the legacy sequence `x509`, `pem`, `leaks` and stops at the first detector that returns results for each entry.
-- Set `detectors` to a list to run every selected detector independently in that same sequence. List order has no effect. Identical assets share a component in the CBOM, and distinct positions and sources remain in its evidence.
-- Set `detectors: []` to disable byte analysis for the source. It overrides any enclosing selection.
+- Set `detectors` to a list to run the selected byte detectors independently in that sequence and run JVM policy analysis when selected. List order has no effect. Identical assets share a component in the CBOM, and distinct positions and sources remain in its evidence.
+- Set `detectors: []` to disable the selected content analyses for the source. It overrides any enclosing selection.
 - Invalid names, duplicate names, and `null` fail validation before scanning. TCP endpoints have their own protocol discovery settings. Set [`filesystem.tls_config: true`](configuration.md#tls-configuration-files) to opt in to file-based TLS configuration analysis separately, including when `detectors: []` disables the byte detectors.
 
 Verbose logs show the effective selection per source and tally detector calls, results with unknown counts, and skip reasons. A call with zero detections counts as an execution. Selection and execution messages identify sources by their position in the configuration.
+
+## JVM security policy
+
+Add `jvm_policy` to a filesystem root's or container source's `detectors` list to inventory static Java security restrictions. Pair it with `pem` or `x509` to collect independent certificate evidence in the same source. Select `[jvm_policy]` to inventory the policy files alone. Container scans inspect the final image filesystem.
+
+```yaml
+filesystem:
+  enabled: true
+  paths: [/opt/java]
+  detectors: [pem, x509, jvm_policy]
+```
+
+Lens recognizes regular `<java-home>/conf/security/java.security` and legacy `<java-home>/lib/security/java.security` files. It reads `jdk.tls.disabledAlgorithms` and `jdk.certpath.disabledAlgorithms`, joins lines continued with an unescaped trailing backslash, and uses the last assignment to each property within the same file. A final empty assignment clears earlier rules. Parsing is limited to 256 KiB per file, 256 clauses per property, and 16 conditions per clause. Lens retains supported literal algorithm selectors, normalizes known aliases such as `SHA1` and `SHA-1`, and records `keySize`, `usage`, `denyAfter`, and `jdkCA` conditions. Malformed rules, unsupported selectors, and unresolved includes carry only the recognized fields and an unresolved status. Unrelated properties and raw unresolved values are excluded. [Java security properties](https://docs.oracle.com/en/java/javase/24/security/security-properties-file.html) · [Legacy JSSE settings](https://docs.oracle.com/javase/8/docs/technotes/guides/security/jsse/JSSERefGuide.html) · [OpenJDK rule syntax](https://github.com/openjdk/jdk/blob/master/src/java.base/share/conf/security/java.security)
+
+In CycloneDX 1.6 and 1.7, the `cbom-lens:jvm-policy:file:v1` metadata property records the location, installation, provenance, and parsed rules. Runtime activity is unknown. If Lens finds multiple installations in one source or multiple files for the same installation, it records that ambiguity. The scan reads files only. It leaves included files, launch flags, provider behavior, and runtime overrides unresolved.
+
+The `cbom-lens:jvm-policy:association:v1` property links an existing certificate signature or subject-key algorithm to a matching certificate-validation rule from the closest scanned Java home in the same filesystem root or identified image. Policies whose apparent Java home is the operating system root, a Windows drive root, or the image root remain file evidence only. The link refers to the stored evidence location and leaves its existing occurrence intact. A match describes the static comparison. Key sizes come from the observed subject key, so a signature's issuer key size can remain unresolved. Usage, trust, and date conditions remain unresolved without the evaluation context, as do alternate files for the same home. Lens excludes self-issued certificates and the standard `cacerts` and `jssecacerts` trust stores from this comparison. TLS restrictions remain file records because the scanned files do not establish JVM-specific negotiation or use. Policy records alone create no cryptographic assets.
+
 
 ## Filesystem
 
@@ -57,7 +76,7 @@ Current source builds also inspect selected signature members of ZIP archives on
 
 Local and registry scans inspect the final filesystem without executing image contents. They apply layer deletions and replacements and skip links and special files. Both support plain, gzip-compressed, and Zstandard-compressed tar layers with non-sparse entries. Each image can have up to 512 layers, with separate 8 GiB limits on total encoded and decoded layer bytes. Byte detectors read files up to 10 MiB.
 
-An entry with omitted `detectors` inherits `containers.detectors`. An explicit `detectors: []` disables byte analysis for that entry. See the [supported detector values](#content-detectors).
+An entry with omitted `detectors` inherits `containers.detectors`. An explicit `detectors: []` disables content detectors for that entry. See the [supported detector values](#content-detectors).
 
 ### Local image layouts and archives
 

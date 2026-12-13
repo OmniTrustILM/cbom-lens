@@ -32,6 +32,7 @@ type Builder struct {
 	components        map[string]*cdx.Component
 	occurrenceKeys    map[string]map[occurrenceKey]struct{}
 	sourceMetadata    map[cdx.Property]struct{}
+	jvmPolicy         jvmPolicyProperties
 	services          map[string]cdx.Service
 	dependencies      map[string]*[]string
 	// rels are crypto relationships a converter stated outright, keyed by the
@@ -482,7 +483,7 @@ func (b *Builder) model(ctx context.Context) cbom.BOMModel {
 		if compop == nil {
 			continue
 		}
-		comp := sr.component(ctx, b.componentForRender(compop))
+		comp := sr.component(ctx, b.componentWithJVMPolicy(b.componentForRender(compop)))
 		assets = append(assets, cbom.Asset{
 			Ref:       cbom.AssetRef(comp.BOMRef),
 			Component: comp,
@@ -561,7 +562,7 @@ func (b *Builder) model(ctx context.Context) cbom.BOMModel {
 		Subject:          subject,
 		GeneratorVersion: b.generatorVersion,
 		StatsProps:       statsProps,
-		SourceProps:      b.sourceProperties(),
+		SourceProps:      append(b.sourceProperties(), b.jvmPolicy.metadata...),
 	}
 }
 
