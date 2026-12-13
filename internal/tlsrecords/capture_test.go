@@ -59,6 +59,7 @@ func TestImportCaptureContainersAndLinkTypes(t *testing.T) {
 					Group: "X25519MLKEM768",
 				}, details(t, component))
 				require.Equal(t, captureTestTime, context.ObservedAt)
+				require.Zero(t, context.ObservedUntil)
 				require.Equal(t, model.ConnectionServerFacing, context.Side)
 				require.Equal(t, "offline-packet-capture", context.Method)
 				require.Equal(t, "capture-test", context.Origin.Source)
@@ -288,6 +289,25 @@ func TestCaptureOnlyReparsesChangedPrefix(t *testing.T) {
 	require.Zero(t, scan.buffered)
 }
 
+func TestCaptureObservationInterval(t *testing.T) {
+	scan := captureScan{scope: captureScope("192.0.2.10"), streams: make(map[captureFlow]*captureStream)}
+	key := captureFlow{peer: netip.MustParseAddrPort("198.51.100.96:54000")}
+	hello := testHello(0x0304, 0x1301, 29, false)
+	first := captureTestTime.Add(-time.Second)
+	last := captureTestTime.Add(time.Second)
+	scan.observe(key, serverPacket{seq: 99, syn: true}, first.Add(-time.Second), 1)
+	scan.observe(key, serverPacket{seq: 112, payload: hello[12:]}, last.In(time.FixedZone("test", 3600)), 2)
+	scan.observe(key, serverPacket{seq: 112, payload: hello[12:]}, first, 3)
+	scan.observe(key, serverPacket{seq: 112, payload: hello[12:]}, time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), 4)
+	scan.observe(key, serverPacket{seq: 99, payload: hello[:1]}, first.Add(-time.Second), 5)
+	scan.observe(key, serverPacket{seq: 100, payload: hello[:12]}, captureTestTime, 6)
+	scan.observe(key, serverPacket{seq: 112, payload: hello[12:]}, last.Add(time.Second), 7)
+	require.Len(t, scan.detections, 1)
+	observation := scan.detections[0].Observations[0].Context
+	require.Equal(t, last, observation.ObservedUntil)
+	require.Equal(t, first, observation.ObservedAt)
+}
+
 func TestCaptureReleasesCompletedSlotsAndBoundsIdentities(t *testing.T) {
 	scope := captureScope("192.0.2.10")
 	frame := testFrame{link: layers.LinkTypeRaw, src: scope.Listener.Addr()}
@@ -507,7 +527,7 @@ func TestCaptureInputAndFramingLimits(t *testing.T) {
 	require.ErrorIs(t, err, errCaptureLimit)
 
 	stream := captureStream{base: 10, syn: true}
-	require.Equal(t, InputLimit, stream.insert(10, []byte{1, 2}, 1))
+	require.Equal(t, InputLimit, stream.insert(10, []byte{1, 2}, captureTestTime, 1))
 	require.Empty(t, stream.data)
 }
 
@@ -727,6 +747,7 @@ type testFrame struct {
 	src      netip.Addr
 	vlan     bool
 	peerPort uint16
+	reverse  bool
 }
 
 func (f testFrame) packet(t *testing.T, seq uint32, syn, fin bool, payload []byte) []byte {
@@ -737,13 +758,19 @@ func (f testFrame) packet(t *testing.T, seq uint32, syn, fin bool, payload []byt
 	if f.peerPort != 0 {
 		tcp.DstPort = layers.TCPPort(f.peerPort)
 	}
+	src, dst := net.IP(f.src.AsSlice()), net.IP{198, 51, 100, 96}
+	if f.src.Is6() {
+		dst = net.ParseIP("2001:db8::96")
+	}
+	if f.reverse {
+		src, dst = dst, src
+		tcp.SrcPort, tcp.DstPort = tcp.DstPort, tcp.SrcPort
+	}
 	if f.src.Is4() {
-		network = &layers.IPv4{Version: 4, TTL: 64, Protocol: layers.IPProtocolTCP,
-			SrcIP: f.src.AsSlice(), DstIP: net.IP{198, 51, 100, 96}}
+		network = &layers.IPv4{Version: 4, TTL: 64, Protocol: layers.IPProtocolTCP, SrcIP: src, DstIP: dst}
 	} else {
 		ethType = layers.EthernetTypeIPv6
-		network = &layers.IPv6{Version: 6, HopLimit: 64, NextHeader: layers.IPProtocolTCP,
-			SrcIP: f.src.AsSlice(), DstIP: net.ParseIP("2001:db8::96")}
+		network = &layers.IPv6{Version: 6, HopLimit: 64, NextHeader: layers.IPProtocolTCP, SrcIP: src, DstIP: dst}
 	}
 	require.NoError(t, tcp.SetNetworkLayerForChecksum(network))
 	serial := []gopacket.SerializableLayer{network.(gopacket.SerializableLayer), &tcp, gopacket.Payload(payload)}
@@ -777,6 +804,11 @@ func (f testFrame) packet(t *testing.T, seq uint32, syn, fin bool, payload []byt
 
 func testCapture(t *testing.T, link layers.LinkType, ng bool, packets ...[]byte) []byte {
 	t.Helper()
+	return testCaptureAtInterval(t, link, ng, 0, packets...)
+}
+
+func testCaptureAtInterval(t *testing.T, link layers.LinkType, ng bool, interval time.Duration, packets ...[]byte) []byte {
+	t.Helper()
 	var buffer bytes.Buffer
 	var writer interface {
 		WritePacket(gopacket.CaptureInfo, []byte) error
@@ -790,8 +822,9 @@ func testCapture(t *testing.T, link layers.LinkType, ng bool, packets ...[]byte)
 		require.NoError(t, w.WriteFileHeader(maxCaptureBlock, link))
 		writer = w
 	}
-	for _, packet := range packets {
-		info := gopacket.CaptureInfo{Timestamp: captureTestTime, CaptureLength: len(packet), Length: len(packet)}
+	for i, packet := range packets {
+		at := captureTestTime.Add(time.Duration(i) * interval)
+		info := gopacket.CaptureInfo{Timestamp: at, CaptureLength: len(packet), Length: len(packet)}
 		require.NoError(t, writer.WritePacket(info, packet))
 	}
 	if w, ok := writer.(*pcapgo.NgWriter); ok {
@@ -800,7 +833,7 @@ func testCapture(t *testing.T, link layers.LinkType, ng bool, packets ...[]byte)
 	return buffer.Bytes()
 }
 
-func testHello(version, cipher, group uint16, retry bool) []byte {
+func testHello(version, cipher, group uint16, retry bool, extraExtensions ...byte) []byte {
 	legacy := version
 	if version == 0x0304 {
 		legacy = 0x0303
@@ -830,6 +863,7 @@ func testHello(version, cipher, group uint16, retry bool) []byte {
 			ext = binary.BigEndian.AppendUint16(ext, uint16(len(parameters)))
 			ext = append(ext, parameters...)
 		}
+		ext = append(ext, extraExtensions...)
 		body = binary.BigEndian.AppendUint16(body, uint16(len(ext)))
 		body = append(body, ext...)
 	}
