@@ -124,7 +124,8 @@ func TestLensTLSRecordsNativeAttributionRequired(t *testing.T) {
 
 func TestTLSRecordsRecoversAfterPartialPreRead(t *testing.T) {
 	const jsonl = `{"version":1,"kind":"connection","source":"edge","scope":"export","side":"backend","connection":{"listener":"tcp://192.0.2.20:443","id":"sample"}}` + "\n"
-	const zeek = `{"uid":"sample","id.resp_h":"192.0.2.20","id.resp_p":443,"version":"TLSv13","curve":"x25519"}` + "\n"
+	const zeekFinal = `{"uid":"sample","id.resp_h":"192.0.2.20","id.resp_p":443,"version":"TLSv13","curve":"x25519"}`
+	const zeek = zeekFinal + "\n"
 	capture := lensTestCapture(t, false)
 	native := model.TLSRecords{Path: "records.data", Listener: "tcp://192.0.2.20:443", Side: "backend"}
 	for _, test := range []struct {
@@ -139,6 +140,7 @@ func TestTLSRecordsRecoversAfterPartialPreRead(t *testing.T) {
 	}{
 		{"JSONL probe", []byte(jsonl), model.TLSRecords{Path: "records.data"}, 1, len(jsonl), true, false, 1, 2},
 		{"Zeek probe", []byte(zeek), native, 1, len(zeek), false, false, 1, 0},
+		{"Zeek probe with complete final row", []byte(zeekFinal), native, 1, len(zeekFinal), false, false, 1, 0},
 		{"capture probe", capture, native, 1, 4, false, true, 1, 0},
 		{"Zeek scope", []byte(zeek), native, 2, len(zeek) - 1, false, false, 1, 0},
 		{"capture scope", capture, native, 2, len(capture) - 1, false, true, 1, 0},

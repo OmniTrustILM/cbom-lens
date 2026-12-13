@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"net/netip"
@@ -508,6 +509,73 @@ func TestCaptureInputAndFramingLimits(t *testing.T) {
 	stream := captureStream{base: 10, syn: true}
 	require.Equal(t, InputLimit, stream.insert(10, []byte{1, 2}, 1))
 	require.Empty(t, stream.data)
+}
+
+func TestCaptureInputPreservesTerminalReadErrors(t *testing.T) {
+	const data = "abcd"
+	readFailure := errors.New("CANARY-capture-read")
+	for _, test := range []struct {
+		name     string
+		terminal error
+		cancel   bool
+		want     error
+	}{
+		{"read failure", readFailure, false, errCaptureRead},
+		{"unexpected EOF", io.ErrUnexpectedEOF, false, io.ErrUnexpectedEOF},
+		{"clean EOF", io.EOF, false, io.EOF},
+		{"cancellation takes precedence", readFailure, true, context.Canceled},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			t.Cleanup(cancel)
+			reader := terminalCaptureReader{bytes.NewReader([]byte(data)), test.terminal}
+			input := captureInput(ctx, reader, int64(len(data)))
+			var buf [len(data)]byte
+			n, err := io.ReadFull(input, buf[:])
+			require.NoError(t, err)
+			require.Equal(t, len(data), n)
+			require.Equal(t, data, string(buf[:]))
+			n, err = input.Read(nil)
+			require.NoError(t, err)
+			require.Zero(t, n)
+			if test.cancel {
+				cancel()
+			}
+			n, err = input.Read(buf[:1])
+			require.ErrorIs(t, err, test.want)
+			require.Zero(t, n)
+		})
+	}
+}
+
+func TestImportCaptureReportsReadErrorAfterCompletePacket(t *testing.T) {
+	scope := captureScope("192.0.2.10")
+	frame := testFrame{link: layers.LinkTypeEthernet, src: scope.Listener.Addr()}
+	payload := append(testHello(0x0304, 0x1301, 29, false), make([]byte, 8<<10)...)
+	packet := frame.packet(t, 100, false, false, payload)
+	for _, ng := range []bool{false, true} {
+		data := testCapture(t, frame.link, ng, packet)
+		reader := terminalCaptureReader{bytes.NewReader(data), errors.New("CANARY-capture-read")}
+		found, report := ImportCapture(t.Context(), reader, scope)
+		require.Len(t, found, 1)
+		require.Equal(t, "TLS_AES_128_GCM_SHA256", details(t, found[0].Components[0]).Cipher)
+		require.True(t, report.Incomplete)
+		require.Nil(t, report.Connections)
+		require.Equal(t, []Issue{{2, ReadFailure}}, report.Issues)
+	}
+}
+
+type terminalCaptureReader struct {
+	*bytes.Reader
+	terminal error
+}
+
+func (r terminalCaptureReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 && r.Len() == 0 {
+		return n, r.terminal
+	}
+	return n, err
 }
 
 func TestCapturePcapngMetadataLimits(t *testing.T) {

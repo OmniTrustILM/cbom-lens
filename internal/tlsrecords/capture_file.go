@@ -50,12 +50,16 @@ func (f captureReaderFunc) Read(p []byte) (int, error) {
 }
 
 func captureInput(ctx context.Context, reader io.Reader, remaining int64) io.Reader {
+	var pending error
 	return captureReaderFunc(func(p []byte) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
 		if len(p) == 0 {
 			return 0, nil
+		}
+		if pending != nil {
+			return 0, pending
 		}
 		if remaining == 0 {
 			var extra [1]byte
@@ -66,7 +70,13 @@ func captureInput(ctx context.Context, reader io.Reader, remaining int64) io.Rea
 		}
 		n, err := reader.Read(p[:min(int64(len(p)), remaining)])
 		remaining -= int64(n)
-		return n, captureReadError(err)
+		err = captureReadError(err)
+		if n > 0 && err != nil && err != io.EOF {
+			// io.ReadFull can discard an error returned with a complete buffer.
+			pending = err
+			return n, nil
+		}
+		return n, err
 	})
 }
 

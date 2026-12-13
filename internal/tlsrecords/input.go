@@ -27,7 +27,7 @@ func InputFormat(reader io.ReaderAt, name string, explicit model.TLSRecordsForma
 	if failed && n == 0 {
 		return "", ErrInputProbe
 	}
-	format, err := probeInputFormat(probe[:n], name, explicit, failed || n == len(probe))
+	format, err := probeInputFormat(probe[:n], name, explicit, !failed && n == len(probe))
 	if failed && err == nil {
 		err = ErrInputProbe
 	}

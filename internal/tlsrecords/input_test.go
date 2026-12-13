@@ -29,6 +29,8 @@ func TestTLSInputFormat(t *testing.T) {
 		{"explicit choice resolves mixed", "ssl.log", zeek + jsonl, model.TLSRecordsZeek, model.TLSRecordsZeek, ""},
 		{"explicit text conflicts with capture", "saved", "\xd4\xc3\xb2\xa1", model.TLSRecordsJSONL, "", "conflicts"},
 		{"bounded recognition", "records.jsonl", strings.Repeat("\n", inputProbeBytes) + zeek, "", model.TLSRecordsJSONL, ""},
+		{"ordinary cutoff omits final object", "records.jsonl", strings.Repeat("\n", inputProbeBytes-len(zeek)+1) + zeek, "", model.TLSRecordsJSONL, ""},
+		{"incomplete final object", "records.jsonl", zeek[:len(zeek)-2], "", model.TLSRecordsJSONL, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got, err := InputFormat(strings.NewReader(test.data), test.filename, test.explicit)
