@@ -456,8 +456,8 @@ func imageRepository(reference string) string {
 	if _, err := name.ParseReference(reference); err != nil {
 		return ""
 	}
-	repository, _, pinned := strings.Cut(reference, "@")
-	if tag := strings.LastIndexByte(repository, ':'); tag > strings.LastIndexByte(repository, '/') && !pinned {
+	repository, _, _ := strings.Cut(reference, "@")
+	if tag := strings.LastIndexByte(repository, ':'); tag > strings.LastIndexByte(repository, '/') {
 		repository = repository[:tag]
 	}
 	return repository

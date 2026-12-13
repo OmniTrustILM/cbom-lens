@@ -213,7 +213,9 @@ func TestLocalImagePrefersRepositoryAcrossAliases(t *testing.T) {
 		descriptor.Annotations = map[string]string{fixtureRefKey: label}
 		return descriptor
 	}
-	qualified := "y.example/repo:tag"
+	const repository = "y.example:5443/repo"
+	manifestDigest := fixture.manifest.Digest.String()
+	qualified := repository + ":tag@" + manifestDigest
 	descriptors := []v1.Descriptor{alias(""), alias("aaa"), alias("z.example/repo:tag"), alias(qualified)}
 	counter := stats.New(t.Name())
 	for _, reverse := range []bool{false, true} {
@@ -225,8 +227,9 @@ func TestLocalImagePrefersRepositoryAcrossAliases(t *testing.T) {
 		files["index.json"] = localIndex(t, order...)
 		source := localDirectory(t, files)
 		for _, test := range []struct{ requested, scope, repository string }{
-			{"", qualified, "y.example/repo"},
-			{fixture.manifest.Digest.String(), qualified, "y.example/repo"},
+			{"", qualified, repository},
+			{manifestDigest, qualified, repository},
+			{repository + "@" + manifestDigest, qualified, repository},
 			{"aaa", "aaa", ""},
 		} {
 			config := model.LocalImageConfig{Path: source, Reference: test.requested}
@@ -237,6 +240,10 @@ func TestLocalImagePrefersRepositoryAcrossAliases(t *testing.T) {
 				origin := entry.(model.ObservedEntry).Observation().Context.Origin
 				require.Equal(t, test.scope, origin.Scope)
 				require.Equal(t, test.repository, origin.Image.Repository)
+				require.Equal(t, manifestDigest, origin.Digest)
+				if test.repository != "" {
+					require.Equal(t, manifestDigest, origin.Image.Digest)
+				}
 				count++
 			}
 			require.Equal(t, 1, count)
