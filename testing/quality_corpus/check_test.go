@@ -561,7 +561,8 @@ func TestDisclosureRejectsInjectedCanaries(t *testing.T) {
 	for _, version := range []string{"1.6", "1.7"} {
 		t.Run(version, func(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join(dataRoot, "reference-"+version+".json"))
-			if err != nil || validator.ValidateBytes(raw) != nil || len(probe.Inspect(raw)) != 0 {
+			findings, inspectErr := probe.Inspect(raw)
+			if err != nil || inspectErr != nil || validator.ValidateBytes(raw) != nil || len(findings) != 0 {
 				t.Fatal("clean CycloneDX control must pass")
 			}
 			for _, fixture := range fixtures {
@@ -602,13 +603,14 @@ func TestDisclosureRejectsInjectedCanaries(t *testing.T) {
 						if validator.ValidateBytes(mutated) != nil {
 							t.Fatal("injected copy must remain schema-valid")
 						}
-						findings := probe.Inspect(mutated)
-						if len(findings) != 1 || findings[0].FixtureID != fixture.ID ||
+						findings, inspectErr := probe.Inspect(mutated)
+						if inspectErr != nil || len(findings) != 1 || findings[0].FixtureID != fixture.ID ||
 							!strings.HasPrefix(findings[0].Path, "$/object/") || !strings.HasSuffix(findings[0].Path, "/value") {
 							t.Fatal("expected rejection with fixture ID and structural path")
 						}
 						report, err := json.Marshal(findings)
-						if err != nil || len(probe.Inspect(report)) > 0 {
+						reportFindings, inspectErr := probe.Inspect(report)
+						if err != nil || inspectErr != nil || len(reportFindings) > 0 {
 							t.Fatal("finding must not disclose synthetic material")
 						}
 					})

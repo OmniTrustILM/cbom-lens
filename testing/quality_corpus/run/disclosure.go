@@ -36,6 +36,7 @@ type disclosureEvidence struct {
 type disclosureArtifact struct {
 	Path     string               `json:"path"`
 	Status   string               `json:"status"`
+	Reason   string               `json:"reason,omitempty"`
 	Findings []disclosure.Finding `json:"findings,omitempty"`
 }
 
@@ -223,15 +224,21 @@ func exportDisclosureOutputs(capture scannerCapture, out, version string, probe 
 		{version + ".cbom.json", capture.stdout.Bytes()},
 		{version + ".scanner.log", capture.stderr.Bytes()},
 	}
+	inspectionComplete := true
 	for _, output := range outputs {
-		entry := disclosureArtifact{Path: output.name, Status: "passed", Findings: probe.Inspect(output.data)}
-		if len(entry.Findings) != 0 {
-			entry.Status = "failed"
+		entry := inspectDisclosureArtifact(probe, output.name, output.data)
+		switch entry.Status {
+		case "failed":
 			gate.Status, gate.Reason = "failed", "synthetic material disclosed in scanner output"
+		case incomplete:
+			inspectionComplete = false
+			if gate.Status != "failed" {
+				gate.Status, gate.Reason = incomplete, entry.Reason
+			}
 		}
 		gate.Artifacts = append(gate.Artifacts, entry)
 	}
-	if gate.Status == "failed" {
+	if !inspectionComplete || gate.Status == "failed" {
 		return false
 	}
 	for _, output := range outputs {
@@ -241,6 +248,18 @@ func exportDisclosureOutputs(capture scannerCapture, out, version string, probe 
 		}
 	}
 	return true
+}
+
+func inspectDisclosureArtifact(probe disclosure.Probe, filename string, data []byte) disclosureArtifact {
+	findings, err := probe.Inspect(data)
+	entry := disclosureArtifact{Path: filename, Status: "passed", Findings: findings}
+	if err != nil {
+		entry.Status, entry.Reason = incomplete, err.Error()
+	}
+	if len(findings) != 0 {
+		entry.Status = "failed"
+	}
+	return entry
 }
 
 func (doc ascribedBOM) materialOccurrences(material, location string, line, offset int) int {

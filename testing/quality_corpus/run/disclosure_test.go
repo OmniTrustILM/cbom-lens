@@ -36,15 +36,20 @@ func TestDisclosureRejectsBeforeExport(t *testing.T) {
 				t.Fatal("disclosing capture created exported artifacts")
 			}
 			report, err := json.Marshal(gate)
-			if err != nil || len(probe.Inspect(report)) > 0 {
+			findings, inspectErr := probe.Inspect(report)
+			if err != nil || inspectErr != nil || len(findings) > 0 {
 				t.Fatal("capture failure diagnostics disclosed the fixture")
 			}
 		})
 	}
 	out := filepath.Join(t.TempDir(), "summary.json")
 	result := runResult{Problem: string(fixture.Copy), disclosureProbe: probe}
-	if err := writeSummary(out, result); err == nil || !strings.Contains(err.Error(), fixture.ID+" $/") || len(probe.Inspect([]byte(err.Error()))) > 0 {
-		t.Fatal("expected summary rejection with only fixture ID and structural path")
+	err = writeSummary(out, result)
+	if err == nil || !strings.Contains(err.Error(), fixture.ID+" $/") {
+		t.Fatal("expected summary rejection with fixture ID and structural path")
+	}
+	if findings, inspectErr := probe.Inspect([]byte(err.Error())); inspectErr != nil || len(findings) > 0 {
+		t.Fatal("summary rejection diagnostics disclosed the fixture")
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
 		t.Fatal("disclosing run summary was exported")
@@ -66,5 +71,51 @@ func TestDisclosureMaterialRequiresExactScope(t *testing.T) {
 				t.Fatal("material occurrence was not scoped to the expected type, path and available position")
 			}
 		})
+	}
+}
+
+func TestDisclosureWithholdsOutputsWhenInspectionIncomplete(t *testing.T) {
+	fixture, err := disclosure.NewFixture(disclosure.Spec{ID: "credential-copy", Material: "credential"})
+	if err != nil {
+		t.Fatal("generate synthetic fixture")
+	}
+	probe := disclosure.NewProbe([]disclosure.Fixture{fixture})
+	const reason = "embedded JSON depth limit exceeded"
+	nested := "clean"
+	for range 12 {
+		raw, err := json.Marshal(nested)
+		if err != nil {
+			t.Fatal("encode nested JSON test data")
+		}
+		nested = string(raw)
+	}
+
+	out := t.TempDir()
+	var capture scannerCapture
+	capture.stdout.WriteString("clean")
+	capture.stderr.WriteString(nested)
+	var gate disclosureResult
+	if exportDisclosureOutputs(capture, out, "1.6", probe, &gate) ||
+		gate.Status != incomplete || gate.Reason != reason || gate.exitCode() != 2 {
+		t.Fatal("incomplete scanner artifact inspection must withhold both outputs")
+	}
+	if len(gate.Artifacts) != 2 || gate.Artifacts[1].Status != incomplete || gate.Artifacts[1].Reason != reason {
+		t.Fatal("expected a safe reason on the incompletely checked artifact")
+	}
+
+	result := runResult{Problem: nested, disclosureProbe: probe}
+	if err := writeSummary(filepath.Join(out, "summary.json"), result); err == nil ||
+		!strings.Contains(err.Error(), "inspection incomplete: "+reason) {
+		t.Fatal("incomplete summary inspection must report the JSON limit")
+	}
+	capture.stderr.WriteByte('\n')
+	capture.stderr.Write(fixture.Copy)
+	gate = disclosureResult{}
+	if exportDisclosureOutputs(capture, out, "1.6", probe, &gate) || gate.Status != "failed" || gate.exitCode() != 1 {
+		t.Fatal("confirmed disclosure must fail after an incomplete inspection")
+	}
+	entries, err := os.ReadDir(out)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("disclosure inspection created exported artifacts")
 	}
 }

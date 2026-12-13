@@ -449,8 +449,12 @@ func writeSummary(path string, r runResult) error {
 		return err
 	}
 	data = append(data, '\n')
-	if findings := r.disclosureProbe.Inspect(data); len(findings) > 0 {
+	findings, err := r.disclosureProbe.Inspect(data)
+	if len(findings) > 0 {
 		return fmt.Errorf("synthetic disclosure: %s %s", findings[0].FixtureID, findings[0].Path)
+	}
+	if err != nil {
+		return fmt.Errorf("synthetic disclosure inspection incomplete: %w", err)
 	}
 	return os.WriteFile(path, data, 0600)
 }

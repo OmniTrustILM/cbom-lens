@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -55,11 +56,23 @@ func NewProbe(fixtures []Fixture) Probe {
 
 var quotedString = regexp.MustCompile(`"(?:[^"\\\r\n]|\\.)*"`)
 
-// Inspect checks the raw artifact and the decoded strings, including object
-// keys and the JSON strings in newline-delimited or ordinary text logs.
-func (p Probe) Inspect(raw []byte) []Finding {
+const (
+	maxEmbeddedJSONDepth = 8
+	maxEmbeddedJSONBytes = 8 << 20
+)
+
+var (
+	errEmbeddedJSONDepth = errors.New("embedded JSON depth limit exceeded")
+	errEmbeddedJSONBytes = errors.New("embedded JSON byte limit exceeded")
+	errDisclosureJSON    = errors.New("could not finish disclosure JSON inspection")
+)
+
+// Inspect checks the raw artifact and decoded JSON strings, including keys
+// and strings in logs. An error means the artifact could not be fully checked.
+// A partial inspection still returns any confirmed findings.
+func (p Probe) Inspect(raw []byte) ([]Finding, error) {
 	if len(p.ids) == 0 {
-		return nil
+		return nil, nil
 	}
 	paths := make([]string, len(p.ids))
 	inspect := func(value []byte, path string) {
@@ -71,7 +84,8 @@ func (p Probe) Inspect(raw []byte) []Finding {
 			}
 		}
 	}
-	scanArtifact(raw, inspect)
+	scan := artifactScan{inspect: inspect, remainingEmbeddedBytes: maxEmbeddedJSONBytes}
+	err := scan.artifact(raw)
 	inspect(raw, "$/bytes")
 	var findings []Finding
 	for i, path := range paths {
@@ -79,61 +93,111 @@ func (p Probe) Inspect(raw []byte) []Finding {
 			findings = append(findings, Finding{FixtureID: p.ids[i], Path: path})
 		}
 	}
-	return findings
+	return findings, err
 }
 
-func scanArtifact(raw []byte, inspect func([]byte, string)) {
+type artifactScan struct {
+	inspect                func([]byte, string)
+	remainingEmbeddedBytes int
+}
+
+func (s *artifactScan) artifact(raw []byte) error {
 	if json.Valid(raw) {
-		scanJSON(raw, "$", inspect)
-		return
+		return s.scanJSON(raw, "$", 0)
 	}
 	for index, line := range bytes.Split(raw, []byte{'\n'}) {
 		path := fmt.Sprintf("$/line/%d", index)
-		if json.Valid(line) {
-			scanJSON(line, path, inspect)
-			continue
+		if err := s.line(line, path); err != nil {
+			return err
 		}
-		for i, token := range quotedString.FindAll(line, -1) {
-			var value string
-			if json.Unmarshal(token, &value) == nil {
-				inspect([]byte(value), fmt.Sprintf("%s/quoted/%d", path, i))
+	}
+	return nil
+}
+
+func (s *artifactScan) line(raw []byte, path string) error {
+	if json.Valid(raw) {
+		return s.scanJSON(raw, path, 0)
+	}
+	for i, token := range quotedString.FindAll(raw, -1) {
+		var value string
+		if json.Unmarshal(token, &value) == nil {
+			if err := s.inspectString(value, fmt.Sprintf("%s/quoted/%d", path, i), 0); err != nil {
+				return err
 			}
 		}
 	}
+	return nil
 }
 
-func scanJSON(data []byte, path string, inspect func([]byte, string)) {
+func (s *artifactScan) inspectString(value string, path string, depth int) error {
+	raw := []byte(value)
+	s.inspect(raw, path)
+	candidate := bytes.Trim(raw, " \t\r\n")
+	if len(candidate) == 0 || strings.IndexByte("{[\"", candidate[0]) < 0 || !json.Valid(candidate) {
+		return nil
+	}
+	if depth >= maxEmbeddedJSONDepth {
+		return errEmbeddedJSONDepth
+	}
+	if len(candidate) > s.remainingEmbeddedBytes {
+		return errEmbeddedJSONBytes
+	}
+	s.remainingEmbeddedBytes -= len(candidate)
+	return s.scanJSON(candidate, path+"/json", depth+1)
+}
+
+func (s *artifactScan) scanJSON(data []byte, path string, depth int) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	walk(decoder, path, inspect)
+	return s.walk(decoder, path, depth)
 }
 
-// The caller passes a syntactically valid JSON value. Object fields use input
-// order so duplicate fields are checked and artifact strings stay out of paths.
-func walk(dec *json.Decoder, path string, inspect func([]byte, string)) {
+func (s *artifactScan) walk(dec *json.Decoder, path string, depth int) error {
 	token, err := dec.Token()
 	if err != nil {
-		return
+		return errDisclosureJSON
 	}
 	switch token {
 	case json.Delim('{'):
-		for i := 0; dec.More(); i++ {
-			field, _ := dec.Token()
-			fieldPath := fmt.Sprintf("%s/object/%d", path, i)
-			if name, ok := field.(string); ok {
-				inspect([]byte(name), fieldPath+"/key")
-			}
-			walk(dec, fieldPath+"/value", inspect)
-		}
-		_, _ = dec.Token()
+		return s.walkObject(dec, path, depth)
 	case json.Delim('['):
 		for i := 0; dec.More(); i++ {
-			walk(dec, fmt.Sprintf("%s/array/%d", path, i), inspect)
+			if err := s.walk(dec, fmt.Sprintf("%s/array/%d", path, i), depth); err != nil {
+				return err
+			}
 		}
-		_, _ = dec.Token()
+		return finishContainer(dec)
 	default:
 		if value, ok := token.(string); ok {
-			inspect([]byte(value), path)
+			return s.inspectString(value, path, depth)
 		}
 	}
+	return nil
+}
+
+// Visit fields in input order so duplicate keys are inspected and artifact
+// strings stay out of paths.
+func (s *artifactScan) walkObject(dec *json.Decoder, path string, depth int) error {
+	for i := 0; dec.More(); i++ {
+		field, err := dec.Token()
+		name, ok := field.(string)
+		if err != nil || !ok {
+			return errDisclosureJSON
+		}
+		fieldPath := fmt.Sprintf("%s/object/%d", path, i)
+		if err := s.inspectString(name, fieldPath+"/key", depth); err != nil {
+			return err
+		}
+		if err := s.walk(dec, fieldPath+"/value", depth); err != nil {
+			return err
+		}
+	}
+	return finishContainer(dec)
+}
+
+func finishContainer(dec *json.Decoder) error {
+	if _, err := dec.Token(); err != nil {
+		return errDisclosureJSON
+	}
+	return nil
 }
