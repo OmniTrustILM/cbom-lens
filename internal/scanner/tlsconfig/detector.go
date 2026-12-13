@@ -86,6 +86,9 @@ func discoverEntry(ctx context.Context, entry model.Entry) (configuration, bool,
 		return configuration{}, false, err
 	}
 	if !recognized {
+		if result.Incomplete {
+			return configuration{}, false, errIncomplete
+		}
 		return configuration{}, false, nil
 	}
 
