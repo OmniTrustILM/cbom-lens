@@ -146,15 +146,19 @@ func readScannerBuild(executable string) (scannerBuild, error) {
 }
 
 func corpusProvenance(repo string) (provenance, error) {
+	gitPath, err := exec.LookPath("git")
+	if err != nil || !filepath.IsAbs(gitPath) {
+		return provenance{}, fmt.Errorf("locate Git executable for corpus provenance")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	revision := exec.CommandContext(ctx, "git", "rev-parse", "HEAD")
+	revision := exec.CommandContext(ctx, gitPath, "rev-parse", "HEAD")
 	revision.Dir = repo
 	head, err := revision.Output()
 	if err != nil {
 		return provenance{}, fmt.Errorf("read corpus revision")
 	}
-	status := exec.CommandContext(ctx, "git", "status", "--porcelain=v1", "--untracked-files=normal", "--", corpusDir)
+	status := exec.CommandContext(ctx, gitPath, "status", "--porcelain=v1", "--untracked-files=normal", "--", corpusDir)
 	status.Dir = repo
 	dirty, err := status.Output()
 	if err != nil {

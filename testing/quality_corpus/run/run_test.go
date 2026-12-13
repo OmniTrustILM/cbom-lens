@@ -16,6 +16,19 @@ import (
 
 const fixtureDigest = "3d98446b062fc0a2f6ca6f10e963a3898f0c399bc6602d1f395baa78b9f1ecf6"
 
+func TestCorpusProvenanceRejectsRelativeGit(t *testing.T) {
+	repo := t.TempDir()
+	t.Chdir(repo)
+	t.Setenv("PATH", ".")
+	t.Setenv("GODEBUG", "execerrdot=0")
+	if err := os.WriteFile(executablePath(repo, "git"), []byte("not a Git executable\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := corpusProvenance(repo); err == nil || err.Error() != "locate Git executable for corpus provenance" {
+		t.Fatalf("expected the relative Git executable to be rejected before invocation, got %v", err)
+	}
+}
+
 func TestSourceOutcomes(t *testing.T) {
 	ok := 0
 	failed := 1
