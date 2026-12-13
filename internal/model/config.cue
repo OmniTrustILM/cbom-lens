@@ -30,6 +30,12 @@ cbom?: #CBOM
 #CBOM: {
   version?: ("1.6" | "1.7") | *"1.7"
   extensions?: [...string]
+  source_id?: string
+  subject?: {
+    type: string
+    name: string
+    version?: string
+  }
 }
 
 // Set of filesystem scanning settings; when disabled no filesystem paths are processed.
@@ -74,6 +80,7 @@ cbom?: #CBOM
   ipv4?: bool | *true
   ipv6?: bool | *true
   targets?: [...string]
+  network_id?: string
   if targets != _|_ if len(targets) > 0 {
     ipv4: bool | *true
     ipv6: bool | *true

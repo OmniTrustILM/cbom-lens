@@ -7,10 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
-	"net"
-	"net/netip"
-	"os"
-	"strconv"
 	"strings"
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
@@ -70,19 +66,21 @@ func (c Converter) Leak(ctx context.Context, leaks model.Leaks) *model.Detection
 	// The detection carries one type for a whole file of findings, so it takes
 	// the type of the first finding that actually contributed a component --
 	// which is the value this produced before, when the type was read back off
-	// compos[0]. leakToComponents derives it from the rule, so a private-key
+	// compos[0]. leakFinding derives it from the rule, so a private-key
 	// finding no longer changes its label depending on whether a PEM bundle
 	// came with it.
 	var typ model.DetectionType
 	var rels []cbom.Relationship
+	var observations []model.Observation
 	for _, finding := range leaks.Findings {
-		leakType, leakCompos, leakDeps, leakRels := c.leakToComponents(ctx, leaks.Location, finding)
-		if typ == "" && len(leakCompos) > 0 {
-			typ = leakType
+		d := c.leakFinding(ctx, leaks.Location, finding)
+		if typ == "" && len(d.Components) > 0 {
+			typ = d.Type
 		}
-		compos = append(compos, leakCompos...)
-		deps = append(deps, leakDeps...)
-		rels = append(rels, leakRels...)
+		compos = append(compos, d.Components...)
+		deps = append(deps, d.Dependencies...)
+		rels = append(rels, d.Rels...)
+		observations = append(observations, d.Observations...)
 	}
 
 	if len(compos) == 0 {
@@ -98,12 +96,8 @@ func (c Converter) Leak(ctx context.Context, leaks model.Leaks) *model.Detection
 		Location:     leaks.Location,
 		Components:   compos,
 		Dependencies: deps,
-		// A private-key finding that carries a PEM bundle delegates to
-		// PEMBundle, so it can produce the same relationships that path does --
-		// a CSR's edge to the key it asks to have certified being the one that
-		// exists today. Accumulated exactly as Components and Dependencies are;
-		// nil when no finding contributed one.
-		Rels: rels,
+		Rels:         rels,
+		Observations: observations,
 	}
 }
 
@@ -127,54 +121,70 @@ func (c Converter) CertHit(ctx context.Context, hit model.CertHit) *model.Detect
 		Location:     hit.Location,
 		Components:   compos,
 		Dependencies: deps,
+		Observations: certObservations(hit),
 	}
+}
+
+func certObservations(hit model.CertHit) []model.Observation {
+	origin := model.ObservationOrigin{Member: hit.Member}
+	switch hit.Source {
+	case "JKS", "JCEKS", "PKCS12", "PKCS12-PEM":
+		origin.Kind = model.OriginKeystore
+	}
+	if origin == (model.ObservationOrigin{}) && hit.Line == nil && hit.Offset == nil {
+		return nil
+	}
+	return []model.Observation{{
+		Location: hit.Location,
+		Line:     hit.Line,
+		Offset:   hit.Offset,
+		Context:  model.ObservationContext{Origin: origin, Detector: strings.ToLower(hit.Source)},
+	}}
 }
 
 // Nmap converts nmap port scanning results into detections with CycloneDX components, dependencies and services.
 //
-// Explicit targets, native TCP detections, and directly verified TLS endpoints
-// use the listener address. Other detections use the system hostname.
-//
 // Returns nil if an error is encountered during processing.
 // For empty nmap port scanning results, empty slice (not nil) is returned.
-func (c Converter) Nmap(ctx context.Context, nmap model.Nmap) []model.Detection {
-
-	hostname, err := os.Hostname()
-	if err != nil {
-		hostname = "N/A"
-	}
-	address, _ := netip.ParseAddr(nmap.Address)
-
-	detections := make([]model.Detection, len(nmap.Ports))
-	for i, port := range nmap.Ports {
-		compos, deps, services, err := c.parseNmap(ctx, nmap.Address, port)
+func (c Converter) Nmap(ctx context.Context, inventory model.Nmap) []model.Detection {
+	detections := make([]model.Detection, len(inventory.Ports))
+	for i, port := range inventory.Ports {
+		evidence := newNetworkEvidence(inventory, port)
+		compos, deps, services, err := c.parseNmap(ctx, inventory.Address, port, &evidence)
 
 		if err != nil {
 			slog.WarnContext(ctx, "failed to parse nmap", "error", err)
 			return nil
 		}
 
-		portNumber := strconv.Itoa(port.PortNumber)
-		endpoint := hostname + ":" + portNumber
-		if address.IsValid() && (nmap.ExplicitTarget || nmap.Source == model.NativeTCPScanSource || port.HasTLSProbeEvidence()) {
-			endpoint = net.JoinHostPort(address.String(), portNumber)
-		}
 		detections[i] = model.Detection{
-			Source:       cmp.Or(nmap.Source, "NMAP"),
+			Source:       cmp.Or(inventory.Source, "NMAP"),
 			Type:         model.DetectionTypePort,
-			Location:     port.Protocol + "://" + endpoint,
+			Location:     evidence.location(),
 			Components:   compos,
 			Dependencies: deps,
 			Services:     services,
+			Observations: evidence.observations,
 		}
 	}
 
 	return detections
 }
 
+func appendCertificateObservations(observations []model.Observation, detection *model.Detection) []model.Observation {
+	for _, observation := range detection.Observations {
+		for _, component := range detection.Components {
+			observation.AssetRef = component.BOMRef
+			observations = append(observations, observation)
+		}
+	}
+	return observations
+}
+
 func (c Converter) PEMBundle(ctx context.Context, bundle model.PEMBundle) *model.Detection {
 	var compos []cdx.Component
 	var deps []cdx.Dependency
+	var observations []model.Observation
 
 	for _, cert := range bundle.Certificates {
 		d := c.CertHit(ctx, cert)
@@ -183,6 +193,7 @@ func (c Converter) PEMBundle(ctx context.Context, bundle model.PEMBundle) *model
 		}
 		compos = append(compos, d.Components...)
 		deps = append(deps, d.Dependencies...)
+		observations = appendCertificateObservations(observations, d)
 	}
 
 	for _, privKey := range bundle.PrivateKeys {
@@ -270,6 +281,7 @@ func (c Converter) PEMBundle(ctx context.Context, bundle model.PEMBundle) *model
 		Location:     bundle.Location,
 		Components:   compos,
 		Dependencies: deps,
+		Observations: observations,
 		// Carried for the same reason the dependencies above are: an edge the
 		// converter built but the Detection does not carry never reaches the
 		// Builder. This one has no 1.6 field to be recovered from later, so

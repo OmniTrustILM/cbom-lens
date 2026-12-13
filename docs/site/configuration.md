@@ -25,7 +25,7 @@ CBOM Lens uses the first path selected in this order.
 
 If no path is selected and neither default file exists, Lens creates a configuration at the user location and runs with it. The generated configuration enables the filesystem source with `paths: []`, sets `service.dir: .`, enables verbose logging and the `ilm` extension, and probes the environment for available container sockets and port scanning. Use an explicit configuration to select your scan scope and destination.
 
-Lens validates YAML using its embedded CUE schema, decodes the fields, and expands `$NAME` and `${NAME}` in string values and string lists. An unset variable expands to an empty string. URL fields must start with a literal `http://` or `https://` to satisfy validation, so use a form such as `https://${REPOSITORY_HOST}`. [Configuration schema](https://github.com/OmniTrustILM/cbom-lens/blob/main/internal/model/config.cue).
+Lens validates YAML using its embedded CUE schema, decodes the fields, and expands `$NAME` and `${NAME}` in string values and string lists. The public fields `cbom.subject`, `cbom.source_id` and `ports.network_id` use literal values. An unset variable expands to an empty string. URL fields must start with a literal `http://` or `https://` to satisfy validation, so use a form such as `https://${REPOSITORY_HOST}`. [Configuration schema](https://github.com/OmniTrustILM/cbom-lens/blob/main/internal/model/config.cue).
 
 ## Top-level fields
 
@@ -83,11 +83,13 @@ The resulting CBOM records configured bounds, cipher suites and groups with thei
 
 | Field | Type and default |
 | --- | --- |
-| `config` | Optional list of engine entries. Omit it or use `[]` for no entries. Use one distinct daemon per invocation. [Container images](scanning-sources.md#container-images). |
-| `config[].host` | Required socket or endpoint string. Use the same endpoint for the process environment variable `DOCKER_HOST`. On Unix, an absolute socket path gets a `unix://` prefix. |
+| `config` | Optional list of engine entries. Omit it or use `[]` for no entries. Every engine supplies its own image list and file evidence. [Container images](scanning-sources.md#container-images). |
+| `config[].host` | Required socket or endpoint string. Lens uses this endpoint to find and read the images. On Unix, an absolute socket path gets a `unix://` prefix. |
 | `config[].type` | Optional string. Accepted values are `docker`, `podman`, or an empty string. Both use a Docker-compatible API. |
 | `config[].name` | Optional string used to identify the engine in logs and evidence. |
 | `config[].images` | List of image references. An empty or omitted list uses the engine's image listing. |
+
+If the engine uses client TLS settings from `DOCKER_CERT_PATH` or `DOCKER_TLS_VERIFY`, set `DOCKER_HOST` to its exact configured endpoint. Lens applies those settings and `DOCKER_API_VERSION` only to the engine whose `host` matches `DOCKER_HOST`.
 
 ## Ports
 
@@ -97,6 +99,7 @@ The resulting CBOM records configured bounds, cipher suites and groups with thei
 | `ports` | Port expression string, default `"1-65535"`. Syntax depends on the backend. |
 | `ipv4`, `ipv6` | Enable the corresponding address family. For loopback, set at least one family to `true`. The generated configuration enables both. In current source builds with a nonempty `targets` list, both flags default to `true`. |
 | `targets` | Current source builds only. List of unicast IP addresses and CIDR prefixes. An omitted or empty list uses the enabled loopback addresses. |
+| `network_id` | Optional public identifier for the network that contains the remote targets. Use 1–128 ASCII letters, digits, dots, underscores, or hyphens, beginning with a letter or digit. The identifier is literal and appears in report metadata for an enabled remote scan. Loopback uses the local source namespace. |
 
 See [TCP endpoints](scanning-sources.md#tcp-endpoints) for backend selection, compatibility, and target examples.
 
@@ -118,5 +121,31 @@ See [TCP endpoints](scanning-sources.md#tcp-endpoints) for backend selection, co
 | --- | --- |
 | `version` | `"1.6"` or `"1.7"`. Release 1.1.1 defaults to `"1.6"`. Current source builds default to `"1.7"`. |
 | `extensions` | Optional string list. Use `ilm` to add [ILM-specific properties](integration-ilm.md#ilm-extension). |
+| `subject` | Optional component declaration for the scan. Use a `type` supported by the selected CycloneDX schema, a nonblank `name`, and an optional `version` string. |
+| `source_id` | Optional public identifier for the local filesystem, Registry, loopback, and local container engine evidence namespace. Use 1–128 ASCII letters, digits, dots, underscores, or hyphens, beginning with a letter or digit. The default is the local hostname when it meets the same rules. |
 
-See [CBOM output format](cbom-format.md) for version-specific fields.
+This manual scan declares the application described by the files in the `fixture` directory beside the configuration file.
+
+```yaml
+version: 0
+service:
+  mode: manual
+filesystem:
+  enabled: true
+  paths: [fixture]
+cbom:
+  version: "1.7"
+  source_id: payments-east
+  subject:
+    type: application
+    name: example-service
+    version: "2.4.0"
+```
+
+Manual and timer scans use the declaration from their configuration. Discovery job settings replace the startup scan settings for one run, so a `cbom.subject` in a job applies only to that job. The next discovery job uses the configured default unless it supplies its own settings.
+
+An undeclared run can identify its subject automatically when it enables only container scanning, configures one engine, and explicitly selects one image in `containers.config[].images`. Lens uses the resolved image repository and manifest digest. Scans with other enabled sources, image enumeration, or an unresolved image can leave the subject absent and still report source evidence for each finding. A declaration takes precedence over automatic identification.
+
+Use a stable `source_id` for the inventory namespace when a worker scans a mounted filesystem or when public reports should use an asset label in place of its hostname. The label appears in report metadata and in applicable occurrence evidence, where it helps distinguish identical paths on different sources. The subject describes the scope of the CBOM, so the two fields can identify different things. Remote endpoint evidence carries the address and port of the listener.
+
+For metadata and other version-specific output fields, see [CBOM output format](cbom-format.md).

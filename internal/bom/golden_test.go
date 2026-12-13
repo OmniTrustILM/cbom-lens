@@ -40,10 +40,7 @@ var update = flag.Bool("update", false, "update golden files")
 //   - one nmap/TLS port detection
 //
 // All inputs come from committed testdata so the output is reproducible on
-// any machine. Anything the real converters derive from the local
-// environment (e.g. os.Hostname() used by Converter.Nmap for the detection
-// Location) is normalized to a fixed value afterwards so the golden does not
-// depend on where the test runs.
+// any machine.
 func buildRepresentativeCorpus(t *testing.T) []model.Detection {
 	t.Helper()
 	ctx := context.Background()
@@ -168,12 +165,7 @@ func buildRepresentativeCorpus(t *testing.T) []model.Detection {
 	nmapDetections := conv.Nmap(ctx, nmapModel)
 	require.NotEmpty(t, nmapDetections)
 
-	// Converter.Nmap derives Location from os.Hostname(), which varies by
-	// machine. Normalize it to a fixed, deterministic value so the golden
-	// output does not depend on where the test runs.
-	nmapDetection := nmapDetections[0]
-	nmapDetection.Location = "tcp://fixture-host:443"
-	detections = append(detections, nmapDetection)
+	detections = append(detections, nmapDetections[0])
 
 	return detections
 }

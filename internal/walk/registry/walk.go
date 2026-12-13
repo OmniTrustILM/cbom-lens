@@ -167,7 +167,12 @@ func walkKey(
 			if statName == "" {
 				statName = "(Default)"
 			}
-			entry := registryEntry{location: buildLocation(hive, view, keyPath, name), name: statName, data: data}
+			entry := registryEntry{
+				location: buildLocation(hive, view, keyPath, name),
+				scope:    hive + ":" + view,
+				name:     statName,
+				data:     data,
+			}
 			if !yield(entry, nil) {
 				return false
 			}
@@ -353,11 +358,19 @@ func walkAll(
 // registryEntry implements model.Entry for a single registry value.
 type registryEntry struct {
 	location string
+	scope    string
 	name     string // raw value name ("(Default)" for the unnamed default value)
 	data     []byte
 }
 
 func (e registryEntry) Location() string { return e.location }
+
+func (e registryEntry) Observation() model.Observation {
+	return model.Observation{
+		Location: e.location,
+		Context:  model.ObservationContext{Origin: model.ObservationOrigin{Kind: model.OriginRegistry, Scope: e.scope}},
+	}
+}
 
 func (e registryEntry) Open() (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(e.data)), nil

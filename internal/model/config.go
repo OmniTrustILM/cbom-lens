@@ -21,6 +21,7 @@ import (
 
 	"cuelang.org/go/cue"
 	"cuelang.org/go/cue/cuecontext"
+	cueerrors "cuelang.org/go/cue/errors"
 	"cuelang.org/go/encoding/yaml"
 	"github.com/creasty/defaults"
 	"github.com/moby/moby/client"
@@ -54,6 +55,13 @@ type Scan struct {
 	Registry   Registry      `json:"registry"`
 	Service    ServiceFields `json:"service"`
 	CBOM       CBOM          `json:"cbom"`
+}
+
+// CanInferImageSubject limits inference to one explicitly selected input image.
+func (s Scan) CanInferImageSubject() bool {
+	return s.CBOM.Subject == nil && s.Containers.Enabled &&
+		len(s.Containers.Config) == 1 && len(s.Containers.Config[0].Images) == 1 &&
+		!s.Filesystem.Enabled && !s.Ports.Enabled && !s.Registry.Enabled
 }
 
 // Config is a supervisor + scan related config
@@ -91,12 +99,13 @@ type ContainerConfig struct {
 
 // TCP port scanning configuration.
 type Ports struct {
-	Enabled bool     `json:"enabled"`
-	Binary  string   `json:"binary,omitempty" yaml:"binary,omitempty"` // optional nmap path or name
-	Ports   string   `json:"ports,omitempty"`                          // "1-65535", "22,80,8000-8100", etc.
-	IPv4    bool     `json:"ipv4"`
-	IPv6    bool     `json:"ipv6"`
-	Targets []string `json:"targets,omitempty" yaml:"targets,omitempty"`
+	Enabled   bool     `json:"enabled"`
+	Binary    string   `json:"binary,omitempty" yaml:"binary,omitempty"` // optional nmap path or name
+	Ports     string   `json:"ports,omitempty"`                          // "1-65535", "22,80,8000-8100", etc.
+	IPv4      bool     `json:"ipv4"`
+	IPv6      bool     `json:"ipv6"`
+	Targets   []string `json:"targets,omitempty" yaml:"targets,omitempty"`
+	NetworkID SourceID `json:"network_id,omitempty" yaml:"network_id,omitempty"`
 }
 
 type Registry struct {
@@ -162,8 +171,48 @@ type Core struct {
 }
 
 type CBOM struct {
-	Version    string   `json:"version" yaml:"version,omitempty" default:"1.7"`
-	Extensions []string `json:"extensions"`
+	Version    string      `json:"version" yaml:"version,omitempty" default:"1.7"`
+	Extensions []string    `json:"extensions"`
+	Subject    *BOMSubject `json:"subject,omitempty" yaml:"subject,omitempty"`
+	SourceID   SourceID    `json:"source_id,omitempty" yaml:"source_id,omitempty"`
+}
+
+// BOMSubject declares the component described by the scan.
+type BOMSubject struct {
+	Type    string `json:"type" yaml:"type"`
+	Name    string `json:"name" yaml:"name"`
+	Version string `json:"version,omitempty" yaml:"version,omitempty"`
+}
+
+// Validate checks the declared subject and public source identifier.
+func (c CBOM) Validate() error {
+	if c.SourceID != "" && !c.SourceID.Valid() {
+		return errors.New("cbom.source_id must start with an ASCII letter or digit and use at most 128 letters, digits, dots, underscores or hyphens")
+	}
+	return c.validateSubject()
+}
+
+func (c CBOM) validateSubject() error {
+	if c.Subject == nil {
+		return nil
+	}
+	switch c.Version {
+	case "", "1.6", "1.7":
+	default:
+		return errors.New("cbom.version must be 1.6 or 1.7")
+	}
+	// The bundled CycloneDX 1.6 and 1.7 schemas share this component type enum.
+	switch c.Subject.Type {
+	case "application", "framework", "library", "container", "platform",
+		"operating-system", "device", "device-driver", "firmware", "file",
+		"machine-learning-model", "data", "cryptographic-asset":
+	default:
+		return errors.New("cbom.subject.type must be a supported CycloneDX component type")
+	}
+	if strings.TrimSpace(c.Subject.Name) == "" {
+		return errors.New("cbom.subject.name must not be blank")
+	}
+	return nil
 }
 
 func (c Config) IsZero() bool {
@@ -203,7 +252,8 @@ func expandEnv[PT configPT](pt PT) {
 }
 
 func postProcessRecursive(v reflect.Value) {
-	if !v.IsValid() {
+	// Public BOM identifiers stay literal.
+	if !v.IsValid() || v.Type() == reflect.TypeFor[BOMSubject]() || v.Type() == reflect.TypeFor[SourceID]() {
 		return
 	}
 	switch v.Kind() {
@@ -443,27 +493,44 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 		cue.All(),          // all constraints
 		cue.Concrete(true), // no incomplete values
 	); err != nil {
-		return CueError{cuerr: err, config: yamlValue, schema: schema}
+		return configValidationError(err, yamlValue, schema)
 	}
 
 	if err := unified.Decode(pt); err != nil {
 		return err
 	}
 
+	var cbom CBOM
+	var ports *Ports
+	switch cfg := any(pt).(type) {
+	case *Config:
+		cbom, ports = cfg.CBOM, &cfg.Ports
+	case *Scan:
+		cbom, ports = cfg.CBOM, &cfg.Ports
+	}
+	if err := cbom.Validate(); err != nil {
+		return err
+	}
 	expandEnv(pt)
 	if err := defaults.Set(pt); err != nil {
 		return err
 	}
-
-	var ports Ports
-	switch cfg := any(pt).(type) {
-	case *Config:
-		ports = cfg.Ports
-	case *Scan:
-		ports = cfg.Ports
-	}
 	_, err = ports.TargetPrefixes()
 	return err
+}
+
+func configValidationError(err error, config, schema cue.Value) error {
+	for _, issue := range cueerrors.Errors(err) {
+		switch path := normalizePath(issue.Path()); {
+		case path == "cbom.source_id":
+			return errors.New("cbom.source_id must be a string")
+		case path == "ports.network_id":
+			return errors.New("ports.network_id must be a string")
+		case path == "cbom.subject" || strings.HasPrefix(path, "cbom.subject."):
+			return errors.New("cbom.subject requires a string type and name, with an optional string version")
+		}
+	}
+	return CueError{cuerr: err, config: config, schema: schema}
 }
 
 // CueError provides more user friendly validation errors on top of

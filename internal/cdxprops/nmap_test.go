@@ -60,12 +60,12 @@ func TestNmapMailRequiresTLSEvidence(t *testing.T) {
 		Service:    model.NmapService{Name: "smtp"},
 		Ciphers:    []model.SSLEnumCiphers{{Name: "TLSv1.2"}},
 	}
-	plain, _, _, err := converter.parseNmap(t.Context(), "127.0.0.1", mail)
+	plain, _, _, err := converter.parseNmap(t.Context(), "127.0.0.1", mail, nil)
 	require.NoError(t, err)
 	require.Empty(t, plain)
 	mail.Ciphers = nil
 	mail.TLSCerts = []model.CertHit{{Cert: certSignedWith(t, x509.SHA256WithRSA)}}
-	withLeaf, _, _, err := converter.parseNmap(t.Context(), "127.0.0.1", mail)
+	withLeaf, _, _, err := converter.parseNmap(t.Context(), "127.0.0.1", mail, nil)
 	require.NoError(t, err)
 	require.True(t, slices.ContainsFunc(withLeaf, func(component cdx.Component) bool {
 		return component.CryptoProperties != nil && component.CryptoProperties.AssetType == cdx.CryptoAssetTypeCertificate
@@ -87,7 +87,7 @@ func TestLegacyProbeLinksOnlyItsOwnCertificate(t *testing.T) {
 			{Name: "TLSv1.0", LegacyProbe: true},
 			{Name: "SSLv3"}, // nmap-only result still uses the nmap port-wide leaf.
 		},
-	})
+	}, nil)
 	refs := make(map[string]*[]cdx.BOMReference)
 	for _, component := range compos {
 		if cp := component.CryptoProperties; cp != nil && cp.ProtocolProperties != nil {
@@ -135,7 +135,7 @@ func TestDirectProbeUsesOnlyItsOwnCertificate(t *testing.T) {
 					CertificateCipherSuite: uint16(tc.leafCipherCode),
 					Ciphers:                []model.SSLCipher{{Name: "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", KexInfo: "x25519"}},
 				}},
-			})
+			}, nil)
 			index := slices.IndexFunc(compos, func(component cdx.Component) bool {
 				return component.CryptoProperties != nil && component.CryptoProperties.ProtocolProperties != nil
 			})
@@ -186,7 +186,7 @@ func TestDirectProbeAuthUsesMatchingLeafKeyFamily(t *testing.T) {
 						{Name: ecdsaSuite, KexInfo: "x25519"},
 					},
 				}},
-			})
+			}, nil)
 			index := slices.IndexFunc(compos, func(component cdx.Component) bool {
 				return component.CryptoProperties != nil && component.CryptoProperties.ProtocolProperties != nil
 			})
@@ -241,7 +241,7 @@ func TestDirectProbeDHEUsesObservedSize(t *testing.T) {
 			compos := cv.tlsCipherToCompos(t.Context(), model.SSLEnumCiphers{
 				Name: "TLSv1.2", DirectProbe: tc.direct,
 				Ciphers: []model.SSLCipher{{Name: "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256", KexInfo: tc.kex}},
-			}, nil, "", "")
+			}, nil, "", "", nil)
 			require.NotNil(t, compos[0].CryptoProperties.ProtocolProperties.CipherSuites)
 			var names []string
 			for _, algorithm := range compos[1:] {
@@ -297,7 +297,7 @@ func TestDirectProbeRSAUsesObservedSize(t *testing.T) {
 						{Name: aes256, KexInfo: tc.kex[1]},
 					},
 				}},
-			})
+			}, nil)
 			index := slices.IndexFunc(compos, func(component cdx.Component) bool {
 				return component.CryptoProperties != nil && component.CryptoProperties.ProtocolProperties != nil
 			})
@@ -340,7 +340,7 @@ func TestDirectProbeRetainsKnownCamelliaSuite(t *testing.T) {
 	compos := cv.tlsCipherToCompos(t.Context(), model.SSLEnumCiphers{
 		Name: "TLSv1.2", DirectProbe: true,
 		Ciphers: []model.SSLCipher{{Name: "TLS_DHE_RSA_WITH_CAMELLIA_128_GCM_SHA256"}},
-	}, nil, "", "")
+	}, nil, "", "", nil)
 	protocol := compos[0].CryptoProperties.ProtocolProperties
 	require.NotNil(t, protocol.CipherSuites)
 	require.Equal(t, []cdx.CipherSuite{{Name: "TLS_DHE_RSA_WITH_CAMELLIA_128_GCM_SHA256", Identifiers: &[]string{"0xC0", "0x7C"}}}, *protocol.CipherSuites)
@@ -363,7 +363,7 @@ func TestLegacyWireCipherIdentifiers(t *testing.T) {
 		t.Run(row.wantName, func(t *testing.T) {
 			compos := cv.tlsCipherToCompos(t.Context(), model.SSLEnumCiphers{
 				Name: row.name, LegacyProbe: true, Ciphers: []model.SSLCipher{SSLWireCipher(row.code)},
-			}, nil, "", "")
+			}, nil, "", "", nil)
 			protocol := compos[0].CryptoProperties.ProtocolProperties
 			require.NotNil(t, protocol.CipherSuites)
 			require.Len(t, *protocol.CipherSuites, 1)
@@ -534,7 +534,7 @@ func TestTlsCipherToCompos(t *testing.T) {
 			{Name: "TLS_AES_256_GCM_SHA384"},
 		},
 	}
-	compos := cv.tlsCipherToCompos(t.Context(), cipherEnum, nil, "", "")
+	compos := cv.tlsCipherToCompos(t.Context(), cipherEnum, nil, "", "", nil)
 	require.NotEmpty(t, compos)
 	require.Equal(t, "TLSv1.3", compos[0].Name)
 	require.Equal(t, cdx.ComponentTypeCryptographicAsset, compos[0].Type)

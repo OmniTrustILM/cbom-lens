@@ -3,7 +3,6 @@ package x509
 import (
 	"bytes"
 	"context"
-	"crypto/x509"
 	"encoding/binary"
 	"log/slog"
 
@@ -18,15 +17,7 @@ type jksScanner struct{}
 func (d jksScanner) scan(ctx context.Context, b []byte) []certHit {
 	slog.DebugContext(ctx, "Detecting JKS / JCEKS (Java keystores)")
 
-	var out []certHit
-
-	if certs, kind := jksAll(b); len(certs) > 0 && kind != "" {
-		for _, c := range certs {
-			if c != nil {
-				out = append(out, certHit{Cert: c, Source: kind})
-			}
-		}
-	}
+	out := jksAll(b)
 
 	slog.DebugContext(ctx, "Result of JKS / JCEKS (Java keystores) detection", "hits", len(out))
 	return out
@@ -61,40 +52,44 @@ func sniffJKS(b []byte) (bool, string) {
 
 var jksPasswords = []string{"changeit", ""} // typical defaults; adjust as needed
 
-func jksAll(b []byte) ([]*x509.Certificate, string) {
+func jksAll(b []byte) []certHit {
 	ok, kind := sniffJKS(b)
 	if !ok {
-		return nil, ""
+		return nil
 	}
 
-	var out []*x509.Certificate
+	var out []certHit
 	for _, pw := range jksPasswords {
 		ks := keystore.New()
 		if err := ks.Load(bytes.NewReader(b), []byte(pw)); err != nil {
 			continue
 		}
 
-		aliases := ks.Aliases()
-		for _, alias := range aliases {
-			// 1) TrustedCertificateEntry
-			if tce, err := ks.GetTrustedCertificateEntry(alias); err == nil {
-				if c, err := x509compat.ParseCertificate(tce.Certificate.Content); err == nil {
-					out = append(out, c)
-				}
-			}
-			// 2) PrivateKeyEntry -> includes certificate chain
-			if pke, err := ks.GetPrivateKeyEntry(alias, []byte(pw)); err == nil {
-				for _, kc := range pke.CertificateChain {
-					if c, err := x509compat.ParseCertificate(kc.Content); err == nil {
-						out = append(out, c)
-					}
-				}
-			}
+		for _, alias := range ks.Aliases() {
+			out = appendJKSEntryCertificates(out, ks, alias, kind, []byte(pw))
 		}
 
 		if len(out) > 0 {
 			break
 		}
 	}
-	return out, kind
+	return out
+}
+
+func appendJKSEntryCertificates(out []certHit, ks keystore.KeyStore, alias, kind string, password []byte) []certHit {
+	if trusted, err := ks.GetTrustedCertificateEntry(alias); err == nil {
+		if cert, err := x509compat.ParseCertificate(trusted.Certificate.Content); err == nil {
+			out = append(out, certHit{Cert: cert, Source: kind, Member: alias})
+		}
+	}
+	entry, err := ks.GetPrivateKeyEntry(alias, password)
+	if err != nil {
+		return out
+	}
+	for _, certificate := range entry.CertificateChain {
+		if cert, err := x509compat.ParseCertificate(certificate.Content); err == nil {
+			out = append(out, certHit{Cert: cert, Source: kind, Member: alias})
+		}
+	}
+	return out
 }

@@ -34,7 +34,7 @@ func scanLegacyTLS(ctx context.Context, endpoint netip.AddrPort, port *model.Nma
 		}
 		row := legacyRow(port, protocol.name)
 		for _, suite := range suites {
-			mergeObservedCipher(row, model.SSLCipher{Name: suite.Name})
+			mergeObservedCipher(row, model.SSLCipher{Name: suite.Name, KexInfo: suite.KexInfo}, model.OpenSSLCipherDetector)
 		}
 		if config := verifiedCertificateConfig(protocol.version, suites); config != nil {
 			row.Certificate, _ = collectCertificate(ctx, endpoint, config)
@@ -117,14 +117,14 @@ func addGoLegacyCipher(row *model.SSLEnumCiphers, suite uint16, hit *model.CertH
 	if row.Certificate == nil {
 		row.Certificate = hit
 	}
-	mergeObservedCipher(row, cdxprops.SSLWireCipher(uint32(suite)))
+	mergeObservedCipher(row, cdxprops.SSLWireCipher(uint32(suite)), model.GoTLSCipherDetector)
 }
 
 func scanLegacySSL(ctx context.Context, endpoint netip.AddrPort, port *model.NmapPort) {
 	for _, version := range tlsprobe.ScanSSL(ctx, endpoint) {
 		row := legacyRow(port, version.Name)
 		for _, id := range version.CipherIDs {
-			mergeObservedCipher(row, cdxprops.SSLWireCipher(id))
+			mergeObservedCipher(row, cdxprops.SSLWireCipher(id), model.SSLHelloCipherDetector)
 		}
 		if version.Certificate != nil {
 			row.Certificate = &model.CertHit{Cert: version.Certificate, Source: "SSL", Location: endpoint.String()}
@@ -151,13 +151,37 @@ func cipherRow(port *model.NmapPort, name string) *model.SSLEnumCiphers {
 	return &port.Ciphers[index]
 }
 
-func mergeObservedCipher(row *model.SSLEnumCiphers, observed model.SSLCipher) {
+func mergeObservedCipher(row *model.SSLEnumCiphers, observed model.SSLCipher, detector string) {
 	index := slices.IndexFunc(row.Ciphers, func(known model.SSLCipher) bool {
 		return cdxprops.CanonicalCipherSuiteName(known.Name) == observed.Name
 	})
 	if index == -1 {
+		observed.Detectors = []string{detector}
 		row.Ciphers = append(row.Ciphers, observed)
-	} else if len(observed.Identifiers) != 0 {
+		return
+	}
+	if len(observed.Identifiers) != 0 {
 		row.Ciphers[index].Identifiers = observed.Identifiers
+	}
+	mergeCipherObservation(&row.Ciphers[index], observed.KexInfo, detector)
+}
+
+func mergeCipherObservation(cipher *model.SSLCipher, kexInfo, detector string) {
+	observations := slices.Clone(cipher.Observations)
+	if len(observations) == 0 {
+		for _, existing := range cipher.Detectors {
+			observations = append(observations, model.TLSCipherObservation{Detector: existing, KexInfo: cipher.KexInfo})
+		}
+		if len(observations) == 0 {
+			observations = append(observations, model.TLSCipherObservation{KexInfo: cipher.KexInfo})
+		}
+	}
+	incoming := model.TLSCipherObservation{Detector: detector, KexInfo: kexInfo}
+	if !slices.Contains(observations, incoming) {
+		observations = append(observations, incoming)
+	}
+	cipher.Observations = observations
+	if !slices.Contains(cipher.Detectors, detector) {
+		cipher.Detectors = append(slices.Clone(cipher.Detectors), detector)
 	}
 }

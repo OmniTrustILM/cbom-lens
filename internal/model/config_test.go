@@ -390,6 +390,84 @@ func TestLoadScanConfig_DiscoveryJobVersion(t *testing.T) {
 	}
 }
 
+func TestLoadBOMSubject(t *testing.T) {
+	t.Setenv("LENS_TEST_SUBJECT_TYPE", "library")
+	t.Setenv("LENS_TEST_SUBJECT_NAME", "test-library")
+	t.Setenv("LENS_TEST_SUBJECT_VERSION", "2.5")
+
+	for _, tc := range []struct {
+		name, cbomConfig string
+		want             *model.BOMSubject
+		wantError        string
+	}{
+		{name: "absent"},
+		{
+			name:       "declared with version",
+			cbomConfig: "cbom:\n  version: \"1.6\"\n  subject: {type: application, name: test-app, version: \"2.5\"}\n",
+			want:       &model.BOMSubject{Type: "application", Name: "test-app", Version: "2.5"},
+		},
+		{
+			name:       "optional version",
+			cbomConfig: "cbom:\n  subject: {type: library, name: test-library}\n",
+			want:       &model.BOMSubject{Type: "library", Name: "test-library"},
+		},
+		{
+			name:       "literal name and version",
+			cbomConfig: "cbom:\n  subject: {type: library, name: '${LENS_TEST_SUBJECT_NAME}', version: '${LENS_TEST_SUBJECT_VERSION}'}\n",
+			want:       &model.BOMSubject{Type: "library", Name: "${LENS_TEST_SUBJECT_NAME}", Version: "${LENS_TEST_SUBJECT_VERSION}"},
+		},
+		{
+			name:       "invalid type",
+			cbomConfig: "cbom:\n  subject: {type: private-fixture-subject, name: test-app}\n",
+			wantError:  "cbom.subject.type",
+		},
+		{
+			name:       "missing type",
+			cbomConfig: "cbom:\n  subject: {name: test-app}\n",
+			wantError:  "cbom.subject",
+		},
+		{
+			name:       "missing name",
+			cbomConfig: "cbom:\n  subject: {type: application}\n",
+			wantError:  "cbom.subject",
+		},
+		{
+			name:       "blank name",
+			cbomConfig: "cbom:\n  subject: {type: application, name: \" \\t \"}\n",
+			wantError:  "cbom.subject.name",
+		},
+		{
+			name:       "environment reference is not a type",
+			cbomConfig: "cbom:\n  subject: {type: '${LENS_TEST_SUBJECT_TYPE}', name: test-app}\n",
+			wantError:  "cbom.subject.type",
+		},
+		{
+			name:       "invalid shape",
+			cbomConfig: "cbom:\n  subject: private-fixture-subject\n",
+			wantError:  "cbom.subject",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := "version: 0\nservice: {mode: manual}\n" + tc.cbomConfig
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(config), 0600))
+			cfg, configErr := model.LoadConfigFromPath(path)
+			scan, scanErr := model.LoadScanConfig(strings.NewReader("version: 0\n" + tc.cbomConfig))
+			if tc.wantError != "" {
+				for _, err := range []error{configErr, scanErr} {
+					require.ErrorContains(t, err, tc.wantError)
+					require.NotContains(t, err.Error(), "private-fixture-subject")
+				}
+				return
+			}
+			require.NoError(t, configErr)
+			require.NoError(t, scanErr)
+			require.Equal(t, tc.want, cfg.CBOM.Subject)
+			require.Equal(t, tc.want, scan.CBOM.Subject)
+		})
+	}
+}
+
 func TestLoadScanConfig_TLSConfig(t *testing.T) {
 	tests := []struct {
 		name    string

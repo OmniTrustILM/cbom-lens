@@ -4,7 +4,7 @@ sidebar_position: 3
 
 # Scanning sources
 
-Add the following source sections at the top level of a [scan configuration](configuration.md). You can combine enabled sources in one scan. Each source is disabled until you set its `enabled` field to `true`.
+Add the following source sections at the top level of a [scan configuration](configuration.md). You can combine enabled sources in one scan. Each source is disabled until you set its `enabled` field to `true`. The [evidence walkthrough](cbom-format.md#trace-an-occurrence) shows how to follow a finding back to its source.
 
 ## Filesystem
 
@@ -26,22 +26,27 @@ Current source builds also inspect selected signature members of ZIP archives on
 
 Start a Docker daemon or Docker-compatible Podman API service, and run Lens as a user that can access its socket or endpoint. Make the images available through that engine before scanning.
 
-Scan one daemon per invocation. Lens uses the configured `host` to contact the daemon and the process-wide `DOCKER_HOST` to retrieve images. Set both to the same endpoint. For additional daemons, start a separate Lens process with the corresponding configuration and `DOCKER_HOST`.
+Each engine provides both its image listing and the files Lens scans. Give engines stable, distinct `name` values to make the sources easy to recognize in the output. Local sockets receive opaque identifiers qualified by a known local namespace. Remote engines use their network authority. See [discovery provenance](cbom-format.md#discovery-provenance).
 
-For a local Unix Docker socket, set `DOCKER_HOST=unix:///var/run/docker.sock` and use the following configuration.
+This example scans two local engines.
 
 ```yaml
 containers:
   enabled: true
   config:
-    - name: local-docker
+    - name: build-docker
       type: docker
-      host: "${DOCKER_HOST}"
+      host: unix:///var/run/docker.sock
       images:
         - docker.io/library/alpine:3.22.1
+    - name: release-podman
+      type: podman
+      host: unix:///run/user/1000/podman/podman.sock
+      images:
+        - registry.example/team/app:1.0
 ```
 
-On Podman, use `type: podman` and the Docker-compatible socket for your installation, such as a rootless socket at `unix:///run/user/1000/podman/podman.sock`. Set `DOCKER_HOST` to that value too. Use exact image references that the engine recognizes. Omit `images` or use `images: []` to scan the images the daemon lists. The image scan reads the image filesystem and can find the same types of artifacts as a filesystem scan.
+For Podman, set `host` to its Docker-compatible socket for your installation. Use image references that the engine recognizes. Omit `images` or use `images: []` to scan the images the daemon lists. The scan reads the image filesystem and can find the same types of artifacts as a filesystem scan. With multiple engines, resolved image identities are listed as components and there is no inferred subject.
 
 ## TCP endpoints
 
@@ -69,12 +74,17 @@ Current source builds support `ports.targets` with either backend. Set it to a l
 ports:
   enabled: true
   ports: "22,443"
+  network_id: east-vpc
   targets:
     - 192.0.2.10
     - 192.0.2.16/30
 ```
 
 A nonempty `targets` list replaces the loopback addresses and enables both address families by default. Use `ipv4: false` or `ipv6: false` to filter out a family. At least one target must match an enabled family. To scan loopback, omit `targets` or use an empty list and enable each family you want to scan. Keep the port list and target ranges small enough for the inventory you need.
+
+Use the same `network_id` for scans of the same address space. Give separate address spaces distinct identifiers when they can reuse the same IP addresses. The identifier labels the report evidence and leaves the scan targets unchanged.
+
+For link-local listeners, Lens also records the local source namespace when known, so two scanners on different links can distinguish the same address within one network.
 
 ### Migrate a configuration with ports.binary
 

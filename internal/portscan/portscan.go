@@ -134,7 +134,7 @@ func hasCryptoEvidence(port model.NmapPort) bool {
 	return port.HasTLSProbeEvidence() || len(port.SSHHostKeys) != 0
 }
 
-func scanOpenPort(ctx context.Context, dialer *net.Dialer, endpoint netip.AddrPort, probe prober) model.NmapPort {
+func scanOpenPort(ctx context.Context, dialer *net.Dialer, endpoint netip.AddrPort, probe prober) (port model.NmapPort) {
 	conn, err := dialer.DialContext(ctx, "tcp", endpoint.String())
 	if err != nil {
 		return model.NmapPort{}
@@ -142,7 +142,10 @@ func scanOpenPort(ctx context.Context, dialer *net.Dialer, endpoint netip.AddrPo
 	_ = conn.Close()
 	ctx, cancel := endpointContext(ctx)
 	defer cancel()
-	port := model.NmapPort{PortNumber: int(endpoint.Port()), State: "open", Protocol: "tcp"}
+	port = model.NmapPort{PortNumber: int(endpoint.Port()), State: "open", Protocol: "tcp", ProbeStartedAt: time.Now()}
+	defer func() {
+		port.ProbeEndedAt = time.Now()
+	}()
 	if scanSTARTTLS(ctx, endpoint, &port, probe, "") || ctx.Err() != nil {
 		return port
 	}
@@ -215,6 +218,10 @@ func Enrich(ctx context.Context, address netip.Addr, result *model.Nmap, probe p
 func enrichDiscoveredPort(ctx context.Context, endpoint netip.AddrPort, port *model.NmapPort, probe prober) {
 	ctx, cancel := endpointContext(ctx)
 	defer cancel()
+	port.ProbeStartedAt = time.Now()
+	defer func() {
+		port.ProbeEndedAt = time.Now()
+	}()
 	if mode := port.Service.STARTTLSProtocol(); mode != "" {
 		scanSTARTTLS(ctx, endpoint, port, probe, starttls.Protocol(mode))
 		return
@@ -284,15 +291,21 @@ func verifiedCiphers(known []model.SSLCipher, verified []tlsprobe.Suite) ([]mode
 	}
 	combined := slices.Clone(known)
 	for _, suite := range verified {
+		observed := model.SSLCipher{
+			Name: suite.Name, KexInfo: suite.KexInfo,
+			TLSGroups: suite.TLSGroups, TLSSignatureSchemes: suite.TLSSignatureSchemes,
+		}
 		index := slices.IndexFunc(combined, func(c model.SSLCipher) bool {
 			return cdxprops.CanonicalCipherSuiteName(c.Name) == suite.Name
 		})
 		if index == -1 {
-			combined = append(combined, model.SSLCipher{Name: suite.Name, KexInfo: suite.KexInfo})
-			index = len(combined) - 1
+			observed.Detectors = []string{model.OpenSSLCipherDetector}
+			combined = append(combined, observed)
+			continue
 		}
-		combined[index].TLSGroups = suite.TLSGroups
-		combined[index].TLSSignatureSchemes = suite.TLSSignatureSchemes
+		combined[index].TLSGroups = observed.TLSGroups
+		combined[index].TLSSignatureSchemes = observed.TLSSignatureSchemes
+		mergeCipherObservation(&combined[index], observed.KexInfo, model.OpenSSLCipherDetector)
 	}
 	return combined, true
 }

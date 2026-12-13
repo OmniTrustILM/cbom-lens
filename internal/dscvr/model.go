@@ -220,12 +220,15 @@ func validateAttr(attrs []attrCodeblock) error {
 			}
 			dd, err := base64.StdEncoding.DecodeString(data.Code)
 			if err != nil {
-				return fmt.Errorf("attribute uuid: %q, name: %q contains an unexpected base64 encoded value: %q: %s", cpy.UUID, cpy.Name, data.Code, err)
+				return fmt.Errorf("attribute uuid: %q, name: %q contains an unexpected base64 encoded value: %w", cpy.UUID, cpy.Name, err)
 			}
 			var m model.Scan
 			err = yaml.Unmarshal(dd, &m)
 			if err != nil {
-				return fmt.Errorf("attribute uuid: %q, name: %q is not a valid yaml cbom-lens scan configuration: %s", cpy.UUID, cpy.Name, err)
+				return fmt.Errorf("attribute uuid: %q, name: %q is not a valid yaml cbom-lens scan configuration", cpy.UUID, cpy.Name)
+			}
+			if err := m.ValidateEvidenceConfig(); err != nil {
+				return err
 			}
 		case lensConfigurationInfoAttrUUID:
 			return nil

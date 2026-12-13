@@ -90,7 +90,15 @@ CipherString = DEFAULT
 				}
 				require.NoError(t, json.Unmarshal(merged[ref], &actual))
 				require.Equal(t, *component.Properties, actual.Properties)
-				require.Equal(t, &[]cdx.EvidenceOccurrence{{Location: configured[0].Location}}, actual.Evidence.Occurrences)
+				require.NotNil(t, actual.Evidence.Occurrences)
+				require.NotEmpty(t, *actual.Evidence.Occurrences)
+				for _, occurrence := range *actual.Evidence.Occurrences {
+					require.Equal(t, configured[0].Location, occurrence.Location)
+					var details model.ObservationContext
+					require.NoError(t, json.Unmarshal([]byte(occurrence.AdditionalContext), &details))
+					require.Equal(t, model.EvidenceConfiguration, details.Role)
+					require.Empty(t, details.Target.Endpoint)
+				}
 				protocol, err := json.Marshal(component.CryptoProperties.ProtocolProperties)
 				require.NoError(t, err)
 				require.JSONEq(t, string(protocol), string(actual.CryptoProperties.Protocol))

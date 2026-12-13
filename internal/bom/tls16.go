@@ -9,11 +9,18 @@ import (
 )
 
 func (b *Builder) componentForRender(component *cdx.Component) cdx.Component {
+	occurrences := sortedOccurrences(component.Evidence)
 	if b.tls16Properties(component) != nil {
 		// Keep the raw references available for future port observations.
-		return cloneOnStore(*component)
+		return cloneOnStore(*component, occurrences)
 	}
-	return *component
+	rendered := *component
+	if component.Evidence != nil {
+		evidence := *component.Evidence
+		evidence.Occurrences = occurrences
+		rendered.Evidence = &evidence
+	}
+	return rendered
 }
 
 func (b *Builder) tls16Properties(component *cdx.Component) *cdx.CryptoProtocolProperties {

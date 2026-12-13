@@ -126,7 +126,7 @@ func (j *Job) Start() {
 		j.overrideUsed = false
 	}
 	if j.configOverride != nil {
-		slog.Info("overriding config", "job_name", j.name, "override", *j.configOverride)
+		slog.Info("overriding config", "job_name", j.name)
 		config = *j.configOverride
 		j.overrideUsed = true
 	}

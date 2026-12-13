@@ -293,54 +293,130 @@ func TestServer_discoverCertificate(t *testing.T) {
 }
 
 func TestServer_discoverCertificate_WithAttributes(t *testing.T) {
-	ctrl := gomock.NewController(t)
+	t.Setenv("LENS_TEST_SUBJECT_TYPE", "library")
+	t.Setenv("LENS_TEST_SUBJECT_NAME", "test-library")
+	t.Setenv("LENS_TEST_SUBJECT_VERSION", "2.5")
 
-	mockSv := mock.NewMockSupervisorContract(ctrl)
-	s := setupTestServerWithSupervisor(t, mockSv)
-
-	testConfig := model.Scan{
-		Version: 0,
-		Filesystem: model.Filesystem{
-			Enabled: true,
+	for _, tc := range []struct {
+		name, cbomConfig string
+		subject          *model.BOMSubject
+		sourceID         model.SourceID
+		networkID        model.SourceID
+		wantError        string
+	}{
+		{name: "omitted subject"},
+		{
+			name:       "remote network override",
+			cbomConfig: "ports: {network_id: east-vpc}\n",
+			networkID:  "east-vpc",
 		},
-	}
+		{
+			name:       "network override cannot reference environment",
+			cbomConfig: "ports: {network_id: '${LENS_TEST_SUBJECT_NAME}'}\n",
+			wantError:  "ports.network_id",
+		},
+		{
+			name:       "local source override",
+			cbomConfig: "cbom: {source_id: prod-server-a}\n",
+			sourceID:   "prod-server-a",
+		},
+		{
+			name:       "source override cannot reference environment",
+			cbomConfig: "cbom: {source_id: '${LENS_TEST_SUBJECT_NAME}'}\n",
+			wantError:  "cbom.source_id",
+		},
+		{
+			name:       "declared subject without version",
+			cbomConfig: "cbom:\n  subject: {type: library, name: discovery-library}\n",
+			subject:    &model.BOMSubject{Type: "library", Name: "discovery-library"},
+		},
+		{
+			name:       "invalid type",
+			cbomConfig: "cbom:\n  subject: {type: private-fixture-subject, name: discovery-library}\n",
+			wantError:  "cbom.subject.type",
+		},
+		{
+			name:       "literal subject name and version",
+			cbomConfig: "cbom:\n  subject: {type: library, name: '${LENS_TEST_SUBJECT_NAME}', version: '${LENS_TEST_SUBJECT_VERSION}'}\n",
+			subject:    &model.BOMSubject{Type: "library", Name: "${LENS_TEST_SUBJECT_NAME}", Version: "${LENS_TEST_SUBJECT_VERSION}"},
+		},
+		{
+			name:       "environment reference is not a subject type",
+			cbomConfig: "cbom:\n  subject: {type: '${LENS_TEST_SUBJECT_TYPE}', name: discovery-library}\n",
+			wantError:  "cbom.subject.type",
+		},
+		{
+			name:       "missing name",
+			cbomConfig: "cbom:\n  subject: {type: library}\n",
+			wantError:  "cbom.subject.name",
+		},
+		{
+			name:       "blank name",
+			cbomConfig: "cbom:\n  subject: {type: library, name: '  '}\n",
+			wantError:  "cbom.subject.name",
+		},
+		{
+			name:       "invalid output version",
+			cbomConfig: "cbom:\n  version: \"1.5\"\n  subject: {type: library, name: discovery-library}\n",
+			wantError:  "cbom.version",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockSv := mock.NewMockSupervisorContract(gomock.NewController(t))
+			s := setupTestServerWithSupervisor(t, mockSv)
 
-	yamlData, err := yaml.Marshal(testConfig)
-	require.NoError(t, err)
+			if tc.wantError == "" {
+				gomock.InOrder(
+					mockSv.EXPECT().ConfigureJob(gomock.Any(), s.jobName, model.Scan{
+						Filesystem: model.Filesystem{Enabled: true},
+						Ports:      model.Ports{NetworkID: tc.networkID},
+						CBOM:       model.CBOM{Subject: tc.subject, SourceID: tc.sourceID},
+					}),
+					mockSv.EXPECT().Start(s.jobName),
+				)
+			}
 
-	mockSv.EXPECT().ConfigureJob(gomock.Any(), s.jobName, gomock.Any())
-	mockSv.EXPECT().Start(s.jobName)
-
-	reqBody := discoverCertificateRequest{
-		Name: "test-discovery",
-		Kind: s.kind,
-		Attributes: []attrCodeblock{
-			{
+			data := "version: 0\nfilesystem: {enabled: true}\n" + tc.cbomConfig
+			attrs := []attrCodeblock{{
 				UUID:        lensConfigurationAttrUUID,
 				Name:        lensConfigurationAttrName,
 				ContentType: ptrString(lensConfigurationAttrContentType),
-				Content: []attrCodeblockContent{
-					{
-						Data: attrCodeblockContentData{
-							Language: "yaml",
-							Code:     base64.StdEncoding.EncodeToString(yamlData),
-						},
+				Content: []attrCodeblockContent{{
+					Data: attrCodeblockContentData{
+						Language: "yaml",
+						Code:     base64.StdEncoding.EncodeToString([]byte(data)),
 					},
-				},
-			},
-		},
+				}},
+			}}
+
+			attrBody, err := json.Marshal(attrs)
+			require.NoError(t, err)
+			attrRequest := httptest.NewRequest(http.MethodPost, "/v1/discoveryProvider/test-kind/attributes/validate", bytes.NewReader(attrBody))
+			attrResponse := httptest.NewRecorder()
+			s.validateAttributes(attrResponse, attrRequest)
+
+			body, err := json.Marshal(discoverCertificateRequest{
+				Name:       "test-discovery",
+				Kind:       s.kind,
+				Attributes: attrs,
+			})
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPost, "/v1/discoveryProvider/discover", bytes.NewReader(body))
+			response := httptest.NewRecorder()
+			s.discoverCertificate(response, req)
+
+			if tc.wantError != "" {
+				require.Equal(t, http.StatusUnprocessableEntity, attrResponse.Code)
+				require.Equal(t, http.StatusBadRequest, response.Code)
+				require.Contains(t, response.Body.String(), tc.wantError)
+				require.NotContains(t, response.Body.String(), "private-fixture-subject")
+				require.False(t, s.runningFlag)
+			} else {
+				require.Equal(t, http.StatusOK, attrResponse.Code)
+				require.Equal(t, http.StatusOK, response.Code)
+			}
+		})
 	}
-
-	body, err := json.Marshal(reqBody)
-	require.NoError(t, err)
-
-	req := httptest.NewRequest(http.MethodPost, "/v1/discoveryProvider/discover", bytes.NewReader(body))
-	w := httptest.NewRecorder()
-
-	s.discoverCertificate(w, req)
-
-	resp := w.Result()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
 func TestServer_discoverCertificate_InvalidJSON(t *testing.T) {

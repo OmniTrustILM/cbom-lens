@@ -294,7 +294,7 @@ func TestLeakToComponent(t *testing.T) {
 
 // TestLeak_PrivateKeyBundleDoesNotPanic covers the mainline "gitleaks found a
 // private key" path, which no test reached before: the private-key row above
-// leaves Finding.PEMBundle zero, so leakToComponents never delegates to
+// leaves Finding.PEMBundle zero, so leakFinding never delegates to
 // PEMBundle there. In production the gitleaks scanner attaches a real bundle
 // for that rule.
 //
@@ -562,6 +562,33 @@ func TestLeak_CarriesTheRelationshipsPEMBundleBuilt(t *testing.T) {
 	})
 	require.NotNil(t, got)
 	require.Equal(t, want.Rels, got.Rels)
+}
+
+func TestLeak_CarriesDelegatedPEMObservations(t *testing.T) {
+	cert, err := cdxtest.GenSelfSignedCert()
+	require.NoError(t, err)
+	certPEM, err := cert.CertPEM()
+	require.NoError(t, err)
+	keyPEM, err := cert.PrivKeyPEM()
+	require.NoError(t, err)
+	content := append(append(keyPEM, certPEM...), certPEM...)
+	const location = "key-and-certificates.pem"
+
+	scanner, err := gitleaks.NewScanner()
+	require.NoError(t, err)
+	leaks, err := scanner.Scan(t.Context(), content, location)
+	require.NoError(t, err)
+	require.Len(t, leaks.Findings, 1)
+	require.Equal(t, "private-key", leaks.Findings[0].RuleID)
+	bundle := leaks.Findings[0].PEMBundle
+	require.Len(t, bundle.Certificates, 2)
+
+	converter := cdxprops.NewConverter()
+	want := converter.PEMBundle(t.Context(), bundle)
+	require.NotEmpty(t, want.Observations)
+	got := converter.Leak(t.Context(), leaks)
+	require.NotNil(t, got)
+	require.Equal(t, want.Observations, got.Observations)
 }
 
 // helper function to create int pointer

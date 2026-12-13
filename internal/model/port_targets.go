@@ -12,6 +12,9 @@ import (
 // TargetPrefixes returns the explicit target set with the enabled IP families.
 // An empty set selects the normal loopback behavior.
 func (p Ports) TargetPrefixes() ([]netip.Prefix, error) {
+	if err := p.validateNetworkID(); err != nil {
+		return nil, err
+	}
 	if !p.Enabled || len(p.Targets) == 0 {
 		return nil, nil
 	}
@@ -26,12 +29,12 @@ func (p Ports) TargetPrefixes() ([]netip.Prefix, error) {
 			continue
 		}
 		if slices.ContainsFunc(prefixes, func(existing netip.Prefix) bool {
-			return existing.Bits() <= prefix.Bits() && existing.Contains(prefix.Addr())
+			return containsPrefix(existing, prefix)
 		}) {
 			continue
 		}
 		prefixes = slices.DeleteFunc(prefixes, func(existing netip.Prefix) bool {
-			return prefix.Bits() <= existing.Bits() && prefix.Contains(existing.Addr())
+			return containsPrefix(prefix, existing)
 		})
 		prefixes = append(prefixes, prefix)
 	}
@@ -39,6 +42,10 @@ func (p Ports) TargetPrefixes() ([]netip.Prefix, error) {
 		return nil, fmt.Errorf("ports.targets contains no targets in the enabled IP families")
 	}
 	return prefixes, nil
+}
+
+func containsPrefix(outer, inner netip.Prefix) bool {
+	return outer.Bits() <= inner.Bits() && outer.Contains(inner.Addr())
 }
 
 func parsePortTarget(value string) netip.Prefix {

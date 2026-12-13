@@ -2,6 +2,7 @@ package walk
 
 import (
 	"archive/tar"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,99 +10,110 @@ import (
 	"io/fs"
 	"iter"
 	"log/slog"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
 	"sync/atomic"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/log"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 	"github.com/OmniTrustILM/cbom-lens/internal/stats"
 
-	"github.com/anchore/stereoscope"
 	"github.com/anchore/stereoscope/pkg/file"
 	"github.com/anchore/stereoscope/pkg/filetree"
 	"github.com/anchore/stereoscope/pkg/filetree/filenode"
 	"github.com/anchore/stereoscope/pkg/image"
+	"github.com/anchore/stereoscope/pkg/image/docker"
+	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 
 	"github.com/moby/moby/client"
 )
 
 // Images traverse through all defined containers and their images and all files inside
 func Images(parentContext context.Context, counter *stats.Stats, configs model.ContainersConfig, opts ...Option) iter.Seq2[model.Entry, error] {
-	globs := resolveZIPGlobs(opts)
+	return ImagesWithObserver(parentContext, counter, configs, "", nil, opts...)
+}
+
+// ImagesWithObserver reports verified images before walking their files.
+func ImagesWithObserver(parentContext context.Context, counter *stats.Stats, configs model.ContainersConfig, sourceID string, observe func(model.ImageIdentity), opts ...Option) iter.Seq2[model.Entry, error] {
+	walker := imageWalker{counter: counter, sourceID: sourceID, observe: observe, globs: resolveZIPGlobs(opts)}
 	return func(yield func(model.Entry, error) bool) {
-		for _, cc := range configs {
-			counter.IncSources()
-			ctx := log.ContextAttrs(parentContext,
-				slog.Group("container",
-					slog.String("name", cc.Name),
-					slog.String("host", cc.Host),
-				),
-			)
-			cli, err := newClient(ctx, cc)
-			if err != nil {
-				counter.IncErrSources()
-				slog.WarnContext(ctx, "can't connect to container host, skipping", "error", err)
-				if !yield(nil, err) {
-					return
-				}
-				continue
-			}
-			slog.DebugContext(ctx, "connected to container host")
-			defer func() {
-				if cli != nil {
-					_ = cli.Close()
-				}
-			}()
-
-			// Failing to enumerate the images makes the whole host
-			// unusable, so it counts as a source failure, like a refused
-			// connection.
-			names, err := imageNames(ctx, cli, cc)
-			if err != nil {
-				counter.IncErrSources()
-				slog.WarnContext(ctx, "can't list images on container host, skipping", "error", err)
-				if !yield(nil, err) {
-					return
-				}
-				continue
-			}
-
-			for _, name := range names {
-				img, err := stereoscope.GetImageFromSource(ctx, name, image.DockerDaemonSource, nil)
-				if err != nil {
-					// One unreadable image does not invalidate the
-					// host, the remaining images are still scanned.
-					counter.IncErrFiles()
-					slog.DebugContext(ctx, "can't load image, skipping", "image", name, "error", err)
-					if !yield(nil, err) {
-						return
-					}
-					continue
-				}
-				if img == nil {
-					slog.DebugContext(ctx, "img is nil skipping")
-					continue
-				}
-
-				var ident string
-				if len(img.Metadata.Tags) >= 1 {
-					ident = img.Metadata.Tags[0].String()
-				} else {
-					ident = img.Metadata.ID
-				}
-
-				slog.DebugContext(ctx, "scanning", "image", ident)
-				for entry, err := range image1(ctx, counter, cc.Name, img, globs) {
-					if !yield(entry, err) {
-						return
-					}
-				}
+		for _, config := range configs {
+			if !walker.walkDaemon(parentContext, config, yield) {
+				return
 			}
 		}
 	}
 }
 
+type imageWalker struct {
+	counter  *stats.Stats
+	sourceID string
+	observe  func(model.ImageIdentity)
+	globs    zipGlobs
+}
+
+func (w imageWalker) walkDaemon(parentContext context.Context, config model.ContainerConfig, yield func(model.Entry, error) bool) bool {
+	w.counter.IncSources()
+	source := containerSource(config, w.sourceID)
+	ctx := log.ContextAttrs(parentContext, slog.String("container_source", source))
+	cli, err := newClient(ctx, config)
+	if err != nil {
+		w.counter.IncErrSources()
+		slog.WarnContext(ctx, "can't connect to container host, skipping", "error", err)
+		return yield(nil, err)
+	}
+	slog.DebugContext(ctx, "connected to container host")
+	defer func() { _ = cli.Close() }()
+
+	names, err := imageNames(ctx, cli, config)
+	if err != nil {
+		w.counter.IncErrSources()
+		slog.WarnContext(ctx, "can't list images on container host, skipping", "error", err)
+		return yield(nil, err)
+	}
+	for _, reference := range names {
+		if !w.walkImage(ctx, cli, config, reference, source, yield) {
+			return false
+		}
+	}
+	return true
+}
+
+func (w imageWalker) walkImage(ctx context.Context, cli *client.Client, config model.ContainerConfig, reference, source string, yield func(model.Entry, error) bool) bool {
+	img, err := loadImage(ctx, cli, reference)
+	if err != nil {
+		w.counter.IncErrFiles()
+		slog.DebugContext(ctx, "can't load image, skipping", "image", reference, "error", err)
+		return yield(nil, err)
+	}
+	if img == nil {
+		slog.DebugContext(ctx, "img is nil skipping")
+		return true
+	}
+
+	ident := img.Metadata.ID
+	if len(img.Metadata.Tags) != 0 {
+		ident = img.Metadata.Tags[0].String()
+	}
+	slog.DebugContext(ctx, "scanning", "image", ident)
+	origin := resolvedImageOrigin(ctx, cli, img.Metadata, reference, len(config.Images) == 0)
+	origin.Source = source
+	if w.observe != nil && origin.Image.Repository != "" {
+		w.observe(origin.Image)
+	}
+	for entry, err := range image1(ctx, w.counter, config.Name, img, origin, w.globs) {
+		if !yield(entry, err) {
+			return false
+		}
+	}
+	return true
+}
+
 // image1 walks regular files and supported ZIP members in an OCI image's squashed layers.
-func image1(ctx context.Context, counter *stats.Stats, name string, image *image.Image, globs zipGlobs) iter.Seq2[model.Entry, error] {
+func image1(ctx context.Context, counter *stats.Stats, name string, image *image.Image, origin model.ObservationOrigin, globs zipGlobs) iter.Seq2[model.Entry, error] {
 	if image == nil {
 		return func(yield func(model.Entry, error) bool) {
 			yield(nil, errors.New("image is nil"))
@@ -123,7 +135,7 @@ func image1(ctx context.Context, counter *stats.Stats, name string, image *image
 				return nil
 			}
 			refs.acquire()
-			entry := dentry{name: name, node: node, image: image, refs: refs}
+			entry := dentry{name: name, node: node, image: image, refs: refs, origin: origin}
 			if !yieldWithZIP(ctx, counter, globs, entry, nil, yield) {
 				close(done)
 			}
@@ -150,6 +162,25 @@ func image1(ctx context.Context, counter *stats.Stats, name string, image *image
 		}
 		_ = image.SquashedTree().Walk(fn, &cond)
 	}
+}
+
+func imageOrigin(metadata image.Metadata, requested string) model.ObservationOrigin {
+	origin := model.ObservationOrigin{Kind: model.OriginImage, Scope: metadata.ID, Digest: metadata.ManifestDigest}
+	if ref, err := name.ParseReference(requested); err == nil && !isImageID(metadata, requested, ref.Name()) {
+		origin.Scope = ref.Name()
+	}
+	return origin
+}
+
+func isImageID(metadata image.Metadata, requested, normalizedRef string) bool {
+	if _, err := v1.NewHash(requested); err == nil {
+		return true
+	}
+	prefix := strings.TrimPrefix(requested, "sha256:")
+	if prefix == "" || !strings.HasPrefix(strings.TrimPrefix(metadata.ID, "sha256:"), prefix) {
+		return false
+	}
+	return !slices.ContainsFunc(metadata.Tags, func(tag name.Tag) bool { return tag.Name() == normalizedRef })
 }
 
 // isHardLink reports whether the layer tar recorded node as a hardlink. Since
@@ -193,7 +224,11 @@ func (r *imageRefs) release() {
 }
 
 func newClient(ctx context.Context, cfg model.ContainerConfig) (*client.Client, error) {
-	cli, err := client.New(client.WithHost(cfg.Host))
+	var options []client.Opt
+	if cfg.Host != "" && cfg.Host == os.Getenv("DOCKER_HOST") {
+		options = append(options, client.WithTLSClientConfigFromEnv(), client.WithAPIVersionFromEnv())
+	}
+	cli, err := client.New(append(options, client.WithHost(cfg.Host))...)
 	if err != nil {
 		return nil, err
 	}
@@ -209,9 +244,27 @@ func newClient(ctx context.Context, cfg model.ContainerConfig) (*client.Client, 
 	// offers no way to detect that, so such a host is treated as usable.
 	if _, err := cli.Ping(ctx, client.PingOptions{NegotiateAPIVersion: true}); err != nil {
 		_ = cli.Close()
-		return nil, fmt.Errorf("ping %s: %w", cfg.Host, err)
+		return nil, fmt.Errorf("ping container engine: %w", err)
 	}
 	return cli, nil
+}
+
+// The provider closes its client after export. The walker owns this client
+// and still needs it to inspect the loaded image and reach the next target.
+type borrowedDockerClient struct{ client.APIClient }
+
+func (borrowedDockerClient) Close() error { return nil }
+
+func loadImage(ctx context.Context, cli *client.Client, reference string) (*image.Image, error) {
+	tempDirs := file.NewTempDirGenerator("cbom-lens-image")
+	provider := docker.NewAPIClientProvider(image.DockerDaemonSource, tempDirs, reference, nil, func() (client.APIClient, error) {
+		return borrowedDockerClient{cli}, nil
+	})
+	img, err := provider.Provide(ctx)
+	if img == nil || err != nil {
+		return nil, errors.Join(err, img.Cleanup(), tempDirs.Cleanup())
+	}
+	return img, nil
 }
 
 // imageNames returns the images to scan on the host: the configured ones, or
@@ -236,10 +289,11 @@ func imageNames(ctx context.Context, cli *client.Client, cfg model.ContainerConf
 // dentry implements model.Entry for an image file node
 // uses OpenReference and FileCatalog.Get for Open/Stat operations
 type dentry struct {
-	name  string
-	node  filenode.FileNode
-	image *image.Image
-	refs  *imageRefs
+	name   string
+	node   filenode.FileNode
+	image  *image.Image
+	refs   *imageRefs
+	origin model.ObservationOrigin
 }
 
 // Release tells the image that this entry has been scanned.
@@ -257,6 +311,21 @@ func (e dentry) Location() string {
 	}
 
 	return "container://" + e.name + "/" + imageRef + string(e.node.RealPath)
+}
+
+func (e dentry) Observation() model.Observation {
+	host := cmp.Or(e.name, "image")
+	if strings.Trim(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") != "" {
+		host = "image"
+	}
+	location := url.URL{Scheme: "container", Host: host, Path: "/" + e.origin.Scope + string(e.node.RealPath)}
+	origin := e.origin
+	if e.image != nil && e.image.FileCatalog != nil && e.node.Reference != nil {
+		if layer := e.image.FileCatalog.Layer(*e.node.Reference); layer != nil {
+			origin.LayerDiffID = layer.Metadata.Digest
+		}
+	}
+	return model.Observation{Location: location.String(), Context: model.ObservationContext{Origin: origin}}
 }
 
 func (e dentry) Open() (io.ReadCloser, error) {

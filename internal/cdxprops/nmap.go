@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,15 +60,16 @@ type TLSInfo struct {
 	OID     string
 }
 
-func (c Converter) parseNmap(ctx context.Context, address string, port model.NmapPort) (compos []cdx.Component, deps []cdx.Dependency, services []cdx.Service, err error) {
+func (c Converter) parseNmap(ctx context.Context, address string, port model.NmapPort, evidence *networkEvidence) (compos []cdx.Component, deps []cdx.Dependency, services []cdx.Service, err error) {
 	tunnelOrService := cmp.Or(port.Service.Tunnel, port.Service.Name)
 
 	switch {
 	case tunnelOrService == "ssh":
 		compos = append(compos, c.sshToCompos(ctx, port)...)
+		evidence.recordSSH(compos)
 	case tunnelOrService == "ssl", tunnelOrService == "http", tunnelOrService == "https", tunnelOrService == "https-alt",
 		port.HasTLSProbeEvidence(), hasMailTLSEvidence(port):
-		compos = append(compos, c.tlsToCompos(ctx, address, port)...)
+		compos = append(compos, c.tlsToCompos(ctx, address, port, evidence)...)
 	default:
 		slog.WarnContext(ctx, "can't parse unsupported nmap service: ignoring", "service_name", port.Service.Name, "tunnel", port.Service.Tunnel)
 	}
@@ -90,12 +92,13 @@ func (c Converter) sshToCompos(_ context.Context, port model.NmapPort) []cdx.Com
 	return ret
 }
 
-func (c Converter) tlsToCompos(ctx context.Context, address string, port model.NmapPort) []cdx.Component {
+func (c Converter) tlsToCompos(ctx context.Context, address string, port model.NmapPort, evidence *networkEvidence) []cdx.Component {
 	compos := c.tlsCertificates(ctx, port.TLSCerts)
+	evidence.recordCertificates(compos, model.SSLEnumCiphers{}, "nmap:ssl-cert")
 	portRefs, portAuthSize := tlsCertificateReference(compos)
 	var endpoint string
-	if c.tlsCapabilities {
-		endpoint = port.Protocol + "/" + net.JoinHostPort(address, strconv.Itoa(port.PortNumber))
+	if c.tlsCapabilities || evidence != nil && evidence.origin.NetworkID != "" {
+		endpoint = tlsProtocolEndpoint(address, port, evidence)
 	}
 	for _, cipher := range port.Ciphers {
 		refs, authSize := portRefs, portAuthSize
@@ -106,10 +109,25 @@ func (c Converter) tlsToCompos(ctx context.Context, address string, port model.N
 			certificates := c.tlsCertificates(ctx, []model.CertHit{*cipher.Certificate})
 			refs, authSize = tlsCertificateReference(certificates)
 			compos = append(compos, certificates...)
+			evidence.recordCertificates(certificates, cipher, cipher.Certificate.Source)
 		}
-		compos = append(compos, c.tlsCipherToCompos(ctx, cipher, refs, authSize, endpoint)...)
+		compos = append(compos, c.tlsCipherToCompos(ctx, cipher, refs, authSize, endpoint, evidence)...)
 	}
 	return compos
+}
+
+func tlsProtocolEndpoint(address string, port model.NmapPort, evidence *networkEvidence) string {
+	endpoint := port.Protocol + "/" + net.JoinHostPort(address, strconv.Itoa(port.PortNumber))
+	if evidence == nil {
+		return endpoint
+	}
+	if evidence.origin.Source != "" {
+		endpoint += "/source/" + url.PathEscape(evidence.origin.Source)
+	}
+	if evidence.origin.NetworkID != "" {
+		endpoint += "/network/" + url.PathEscape(evidence.origin.NetworkID)
+	}
+	return endpoint
 }
 
 func (c Converter) tlsCertificates(ctx context.Context, hits []model.CertHit) []cdx.Component {
@@ -185,11 +203,10 @@ func ParseTLSInfo(input string) TLSInfo {
 }
 
 func (cv Converter) parseTLSCiphers(ctx context.Context, row model.SSLEnumCiphers, authKeyLen string) []cipherSuite {
-	observedOnly := row.LegacyProbe || row.STARTTLS != ""
-	useWireEvidence := observedOnly || row.DirectProbe
+	useWireEvidence := row.LegacyProbe || row.STARTTLS != "" || row.DirectProbe
 	ret := make([]cipherSuite, 0, len(row.Ciphers))
 	for _, c := range row.Ciphers {
-		s := cipherSuite{name: c.Name}
+		s := cipherSuite{name: c.Name, detectors: c.Detectors}
 		if cv.tlsCapabilities {
 			s.tlsGroups = sortedTLSNames(c.TLSGroups)
 			s.tlsSignatureSchemes = sortedTLSNames(c.TLSSignatureSchemes)
@@ -211,7 +228,7 @@ func (cv Converter) parseTLSCiphers(ctx context.Context, row model.SSLEnumCipher
 		if useWireEvidence && len(c.Identifiers) != 0 {
 			s.identifiers = c.Identifiers
 		}
-		s.compos = cv.tlsCipherAlgorithms(suite, authKeyLen, observedOnly, row)
+		cv.addTLSCipherAlgorithms(&s, c, suite, authKeyLen, row)
 		ret = append(ret, s)
 	}
 	return ret
@@ -307,11 +324,13 @@ func cipherSuiteIdentifiers(code CipherSuiteCode) []string {
 }
 
 type cipherSuite struct {
+	detectors           []string
 	name                string
 	compos              []cdx.Component
 	identifiers         []string
 	tlsGroups           *[]string
 	tlsSignatureSchemes *[]string
+	observations        []cipherAlgorithmObservation
 }
 
 func sortedTLSNames(names []string) *[]string {
@@ -342,7 +361,7 @@ func (c cipherSuite) cdx() cdx.CipherSuite {
 	}
 }
 
-func (c Converter) tlsCipherToCompos(ctx context.Context, cipher model.SSLEnumCiphers, cryptoRefArray *[]cdx.BOMReference, authKeyLen, endpoint string) []cdx.Component {
+func (c Converter) tlsCipherToCompos(ctx context.Context, cipher model.SSLEnumCiphers, cryptoRefArray *[]cdx.BOMReference, authKeyLen, endpoint string, evidence *networkEvidence) []cdx.Component {
 	info := ParseTLSInfo(cipher.Name)
 
 	var compos []cdx.Component
@@ -351,6 +370,7 @@ func (c Converter) tlsCipherToCompos(ctx context.Context, cipher model.SSLEnumCi
 	for _, cs := range c.parseTLSCiphers(ctx, cipher, authKeyLen) {
 		compos = append(compos, cs.compos...)
 		suites = append(suites, cs.cdx())
+		cs.recordAlgorithms(evidence, cipher)
 	}
 
 	var suitesp *[]cdx.CipherSuite
@@ -380,6 +400,7 @@ func (c Converter) tlsCipherToCompos(ctx context.Context, cipher model.SSLEnumCi
 	if c.tlsCapabilities {
 		protoCompo.Description = startTLSDescription(cipher.STARTTLS)
 	}
+	evidence.recordTLSProtocol(protoCompo, cipher)
 	return append([]cdx.Component{protoCompo}, compos...)
 }
 
