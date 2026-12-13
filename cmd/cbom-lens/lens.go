@@ -55,7 +55,7 @@ func newLens(ctx context.Context, counter *stats.Stats, config model.Scan, newLe
 	if config.Version != 0 {
 		return Lens{}, fmt.Errorf("config version %d is not supported, expected 0", config.Version)
 	}
-	if err := config.Containers.ValidateLocalImages(); err != nil {
+	if err := config.Containers.ValidateImageInputs(); err != nil {
 		return Lens{}, err
 	}
 	if err := config.ValidateDetectorSelections(); err != nil {
@@ -280,7 +280,7 @@ func yieldPrefixAddresses(ctx context.Context, prefix netip.Prefix, yield func(n
 
 func goScan(ctx context.Context, scanner *service.Scan, seq iter.Seq2[model.Entry, error], detections chan<- model.Detection) error {
 	for results, err := range scanner.Do(ctx, seq) {
-		if errors.Is(err, walk.ErrLocalImageInput) {
+		if errors.Is(err, walk.ErrLocalImageInput) || errors.Is(err, walk.ErrRegistryImageInput) {
 			return err
 		}
 		if err != nil {

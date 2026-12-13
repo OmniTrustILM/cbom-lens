@@ -24,7 +24,8 @@ Use `--verbose` or `service.verbose: true` for debug logging when needed. Debug 
 ## Missing evidence
 
 - **Filesystem or Registry**. Check that the source is enabled and that the scan user can read the specified path. Windows Registry scanning requires Windows. Confirm the selected paths, Registry view, and filters. Check the [scan counters](cbom-format.md#scan-counters) for excluded entries and read failures.
-- **Container images**. Check that Lens can reach the endpoint in `containers.config[].host`, access its socket, and read the image from that daemon.
+- **Engine-backed images**. Check that Lens can reach the endpoint in `containers.config[].host`, access its socket, and read the image from that daemon.
+- **Registry images**. Confirm that the tag or digest exists and that the platform selector matches one image. For authorization failures, check the scan process's credential configuration and helper availability. For TLS failures, check that the process trusts the certificates for the registry, token service, and blob redirects. See [registry images](scanning-sources.md#registry-images).
 - **TCP endpoints**. For loopback, set `ports.ipv4: true`, `ports.ipv6: true`, or both. Confirm that the listener is available in an enabled family and falls within the configured address and port scope. For Nmap scans, confirm that the executable is installed and that any `ports.binary` setting resolves to it. Native scanning requires a bundled build and a working helper. See [TCP endpoint coverage and backend selection](scanning-sources.md#tcp-endpoints).
 
 ## No CBOM file or long-running scan

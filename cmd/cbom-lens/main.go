@@ -78,7 +78,7 @@ func main() {
 	rootCmd.SilenceUsage = true
 
 	rootCmd.AddCommand(runCmd)
-	rootCmd.AddCommand(newScanImageCommand())
+	rootCmd.AddCommand(newScanImageCommand("cbom_lens"))
 	rootCmd.AddCommand(scanCmd)
 	rootCmd.AddCommand(versionCmd)
 

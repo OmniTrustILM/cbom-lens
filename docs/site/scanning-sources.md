@@ -55,6 +55,10 @@ Current source builds also inspect selected signature members of ZIP archives on
 
 ## Container images
 
+Local and registry scans inspect the final filesystem without executing image contents. They apply layer deletions and replacements and skip links and special files. Both support plain, gzip-compressed, and Zstandard-compressed tar layers with non-sparse entries. Each image can have up to 512 layers, with separate 8 GiB limits on total encoded and decoded layer bytes. Byte detectors read files up to 10 MiB.
+
+An entry with omitted `detectors` inherits `containers.detectors`. An explicit `detectors: []` disables byte analysis for that entry. See the [supported detector values](#content-detectors).
+
 ### Local image layouts and archives
 
 Scan an OCI layout directory, an OCI layout tar, or a saved image tar with a top-level `manifest.json`. Tar archives can also be gzip-compressed. Lens reads the final image filesystem offline.
@@ -76,7 +80,38 @@ containers:
       detectors: [x509, pem]
 ```
 
-Relative image paths start beside the YAML file. Each local entry selects one image. Use `reference` for an exact local tag or digest and `platform` for `os/architecture` or `os/architecture/variant`. Supply the selectors needed to resolve an ambiguous image. Local entries inherit `containers.detectors`, and an explicit `detectors: []` disables byte analysis for that entry.
+Relative image paths start beside the YAML file. Use `reference` for an exact local tag or digest and `platform` to select one image when the layout or archive has multiple candidates.
+
+### Registry images
+
+Use `--registry` to read directly from a registry without a container engine or a previous pull. Lens accepts OCI image manifests and indexes, and Docker schema 2 manifests and manifest lists.
+
+Supply a fully qualified `registry/repository:tag` or `registry/repository@digest` reference. The hostname can include a port. Supply the reference without a URL scheme, credentials, or query string. For tag-based scans, write the tag explicitly, including `latest`. Digest references accept `sha256` and `sha512` with lowercase hexadecimal encoding. A reference can also include both tag and digest as `registry/repository:tag@digest`. Lens retrieves that reference by digest.
+
+```sh
+cbom-lens scan-image --registry registry.example/team/app:1.0 --platform linux/amd64
+cbom-lens scan-image --registry "registry.example:5443/team/app@${IMAGE_DIGEST}"
+```
+
+Set `IMAGE_DIGEST` to the full `algorithm:hex` digest for the second command. A tag or digest can identify an index. Lens resolves the reference once per scan and requires exactly one image to match. A selector such as `linux/amd64` matches OS and architecture. Add the variant where needed, as in `linux/arm64/v8`. Matching is case-sensitive and uses the image metadata. Omitting `--platform` leaves all platforms eligible, regardless of the machine running Lens.
+
+Use `cbom-lens run --config scan.yaml` with a registry entry in YAML.
+
+```yaml
+containers:
+  enabled: true
+  detectors: [x509, pem]
+  config:
+    - type: registry
+      reference: registry.example:5443/team/app:1.0
+      platform: linux/arm64/v8
+```
+
+Public registries can be accessed anonymously. For private registries, make credentials available to the scan process through `docker login` or a compatible credential file. Lens supports Basic and Bearer challenge authentication. The Docker credential keychain reads `config.json` from `DOCKER_CONFIG` when set or from `~/.docker` by default. When neither Docker location contains a configuration, the keychain tries `REGISTRY_AUTH_FILE`, then `$XDG_RUNTIME_DIR/containers/auth.json`, then `$XDG_CONFIG_HOME/containers/auth.json` (default `~/.config/containers/auth.json`). Configured credential helpers must be on the scan process's `PATH`. Lens uses anonymous access when the keychain has no matching credentials. Keep credentials in the keychain and supply only the image reference in CLI arguments or YAML.
+
+The registry, token service, and blob redirects require HTTPS with certificate verification against the system trust store. Lens verifies the manifest, configuration, layer digests, and layer DiffIDs before scanning files. Registry retrieval and image verification share a 30-minute deadline per image. An earlier scan deadline takes precedence. A retrieval or verification failure returns an error. A verified empty image can still produce a CBOM, with zero findings from that image.
+
+The CBOM retains the supplied reference and the resolved image manifest digest, even when the supplied digest identifies an index. Compare manifest digests that use the same algorithm to see whether the selected image for a tag changed across runs. See [container occurrence evidence](cbom-format.md#trace-an-occurrence).
 
 ### Engine-backed images
 
@@ -105,8 +140,6 @@ containers:
 ```
 
 For Podman, set `host` to its Docker-compatible socket for your installation. Use image references that the engine recognizes. Omit `images` or use `images: []` to scan the images the daemon lists. The scan reads the image filesystem and can find the same types of artifacts as a filesystem scan. With multiple engines, resolved image identities are listed as components and there is no inferred subject.
-
-Each engine's `detectors` list applies to its selected images. Omit the list on an engine to inherit `containers.detectors`.
 
 ## TCP endpoints
 

@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/opencontainers/go-digest"
 )
 
 const (
@@ -27,8 +29,11 @@ type inputFile struct {
 	size int64
 }
 
+type openBlob func(digest.Digest, int64) (inputFile, error)
+
 type input struct {
 	open      func(string) (inputFile, error)
+	openBlob  openBlob
 	close     func() error
 	directory bool
 }
