@@ -2,6 +2,21 @@
 
 Use `import-observations` to validate a collector's JSON file or turn it into a standalone CycloneDX CBOM. The collector can run independently of CBOM-Lens and only needs the [v1 JSON Schema](../internal/observations/observation-v1.schema.json). The [filesystem example](examples/observations/filesystem.json) reports a stored certificate and its signature algorithm. The [TLS example](examples/observations/tls.json) reports a traffic observation and a certificate reference that the collector could not resolve.
 
+Use the same files in a configured scan, on their own or with other scan sources. Save this example as `scan.yaml` at the repository root.
+
+```yaml
+external_observations:
+  paths:
+    - docs/examples/observations/filesystem.json
+    - docs/examples/observations/tls.json
+cbom:
+  version: "1.7"
+service:
+  mode: manual
+```
+
+Run `cbom-lens run --config scan.yaml`. Lens resolves relative paths against the YAML file's directory, or the working directory when the YAML comes from stdin. An external-observation-only scan can run offline and writes its CBOM to stdout by default. To write to an existing local directory, set `service.dir`.
+
 From the repository root, validate one or more files without writing a BOM.
 
 ```sh
@@ -45,13 +60,17 @@ Supply the literal JSON integer `"version": 1`, a `collector` with `id` and `ver
 - Each relationship requires `id`, `from`, `kind`, and either `to` or `unresolved`. Resolve asset IDs within the same file. Use `unresolved` for a known alias without a corresponding asset, such as a certificate ID from a TLS record. The BOM preserves this alias in the relationship claim without emitting a dangling CycloneDX reference. V1 supports `signature-algorithm`, `protocol-crypto`, and `depends-on`.
 - Coverage may stand alone in a file with no assets or observations. Supply `outcome` and any known counts, visibility reasons, available interval, gaps, or discarded count. An omitted count means unknown. A zero is a measured value. Use `partial` for a known gap and `unknown` when the collector lacks enough information to determine completeness.
 
-Use only labels, paths, and credential-free URIs approved for publication. The command accepts up to 16 local regular files, each up to 1 MiB and 16 JSON levels deep, with up to 1,024 entries per asset, observation, or relationship array. It rejects duplicate JSON keys, unknown versions and fields, malformed records, and dangling local references. Where available, diagnostics identify the input ordinal and the failing field or byte position. Input values and file names stay out of diagnostics. The importer opens only the paths explicitly supplied to `--input`. Locations, endpoints, and relationship handles are data. There is no field for executable code, private keys, credentials, or raw protocol payloads.
+- A [TLS configuration file](examples/observations/tls-configuration.json) can supply `tlsConfiguration` for a network source with a publishable appliance ID and scope label. Use the role `configuration` and supply a source revision when available. Scope-qualified references and sides identify listener bindings, TLS profiles and their parents. Certificate entries record certificate identities. Use `issues` for unresolved or ambiguous references, including their source position and side when available. A resolved binding, parent, declaration, or certificate reference must match a corresponding definition in the same file. Each top-level TLS configuration array is limited to 1,024 entries.
+
+Use only labels, paths, and credential-free URIs approved for publication. The command accepts up to 16 local regular files, each up to 1 MiB and 16 JSON levels deep, with up to 1,024 entries per asset, observation, or relationship array. It rejects duplicate JSON keys, unknown versions and fields, malformed records, and dangling local references. Where available, diagnostics identify the input ordinal and the failing field or byte position. Input values and file names stay out of diagnostics. The importer opens only paths explicitly supplied to `--input` or `external_observations.paths`. Locations, endpoints, and relationship handles are data. There is no field for executable code, private keys, credentials, or raw protocol payloads.
 
 ## Read the resulting BOM
 
 CycloneDX components, relationships, and occurrences carry the supplied asset facts and observations. Occurrence `additionalContext` is a JSON string with the observed origin, target, method, role and times, where supplied. Its `externalClaim` field identifies the collector and claim. If a location was omitted, a target endpoint or source scope can serve as the occurrence location. Check `externalClaim.locationSupplied` before treating that location as collector-supplied.
 
 The `cbom-lens:observation-import:source:v1` and `cbom-lens:observation-import:coverage:v1` metadata properties retain the collector and source that made each assertion. They are separate from scanner-established source identifiers and scan coverage. Likewise, the `cbom-lens:observation-import:asset:v1` and `cbom-lens:observation-import:relationship:v1` component properties retain supplied IDs, provenance, and unresolved or contradictory relationship claims. A claim marked as a successful probe describes the collector's method result.
+
+The `cbom-lens:observation-import:tls-configuration:v1` metadata property retains the collector, source and configuration evidence together. Configuration certificate identities represent named objects in the captured scope.
 
 An asset matches another imported asset only when collector ID, source kind, source scope, optional source ID, scoped asset ID, and normalized asset facts all match. Exact replay adds no components, occurrences, or relationship and coverage claims. Distinct origins stay separate even when names and fingerprints agree. Conflicting declarations for the same asset ID within one input make its references ambiguous and fail validation. Conflicts across files retain their separate claims. When an asset has competing signature-algorithm targets, the BOM keeps both relationship claims and leaves the singular signature-algorithm field unset. A supplied hash or name does not establish a match to a native scanner asset.
 

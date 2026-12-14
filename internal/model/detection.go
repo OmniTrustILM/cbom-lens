@@ -141,10 +141,11 @@ type ObservationArtifact struct {
 
 // Property names for supplied observations in CycloneDX output.
 const (
-	ExternalObservationSourceProperty       = "cbom-lens:observation-import:source:v1"
-	ExternalObservationCoverageProperty     = "cbom-lens:observation-import:coverage:v1"
-	ExternalObservationAssetProperty        = "cbom-lens:observation-import:asset:v1"
-	ExternalObservationRelationshipProperty = "cbom-lens:observation-import:relationship:v1"
+	ExternalObservationSourceProperty           = "cbom-lens:observation-import:source:v1"
+	ExternalObservationTLSConfigurationProperty = "cbom-lens:observation-import:tls-configuration:v1"
+	ExternalObservationCoverageProperty         = "cbom-lens:observation-import:coverage:v1"
+	ExternalObservationAssetProperty            = "cbom-lens:observation-import:asset:v1"
+	ExternalObservationRelationshipProperty     = "cbom-lens:observation-import:relationship:v1"
 )
 
 // ExternalCollector is the supplied identity and release of an independent collector.

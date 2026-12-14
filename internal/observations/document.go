@@ -21,10 +21,11 @@ type Document struct {
 
 type document struct {
 	provenance
-	Assets        []asset        `json:"assets"`
-	Observations  []observation  `json:"observations"`
-	Relationships []relationship `json:"relationships"`
-	Coverage      *coverage      `json:"coverage"`
+	Assets           []asset                 `json:"assets"`
+	Observations     []observation           `json:"observations"`
+	Relationships    []relationship          `json:"relationships"`
+	Coverage         *coverage               `json:"coverage"`
+	TLSConfiguration *model.TLSConfiguration `json:"tlsConfiguration,omitempty"`
 }
 
 type provenance struct {
@@ -85,6 +86,9 @@ type coverage struct {
 func (d *Document) checkClaims() error {
 	if !safeLocation(d.data.Source.Scope, false) {
 		return fmt.Errorf("/source/scope must be a publishable source label")
+	}
+	if err := d.checkTLSConfiguration(); err != nil {
+		return err
 	}
 	assets := make(map[string]asset, len(d.data.Assets))
 	for i := range d.data.Assets {

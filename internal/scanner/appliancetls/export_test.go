@@ -84,7 +84,7 @@ func TestUnspecifiedRevisionAndLocalCertificateOverride(t *testing.T) {
 	require.NotContains(t, property.Value, `"revision"`)
 	require.Equal(t, model.SourceID("edge"), e.Source)
 
-	profiles := make(map[string]profile)
+	profiles := make(map[string]model.TLSConfigurationProfile)
 	for _, p := range e.Profiles {
 		profiles[p.Ref] = p
 	}
@@ -94,7 +94,7 @@ func TestUnspecifiedRevisionAndLocalCertificateOverride(t *testing.T) {
 	require.Equal(t, "/Tenant/override", profiles["/Tenant/override"].Settings["ciphers"].Profile)
 	require.Equal(t, "disabled", profiles["/Tenant/disabled"].Settings["mode"].Value)
 
-	listeners := make(map[string]listener)
+	listeners := make(map[string]model.TLSConfigurationListener)
 	for _, l := range e.Listeners {
 		listeners[l.Ref] = l
 	}

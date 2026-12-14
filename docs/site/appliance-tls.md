@@ -6,6 +6,8 @@ sidebar_position: 9
 
 Appliance TLS scans inventory configured listener bindings, shared TLS profiles and overrides, and certificate references from saved configuration exports. Current source builds support one export format, F5 BIG-IP LTM iControl REST snapshots packaged as `f5-bigip-icontrol-rest-v1`. Each additional appliance format needs its own reader. The scan reads one local JSON file without contacting the appliance. [Scan workflow](scanning-sources.md#configure-a-scan) · [Configuration reference](configuration.md#appliance-tls-exports) · [Building from source](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/development.md#3-building).
 
+For automated collection from an approved BIG-IP management endpoint, use the [read-only F5 workflow](https://github.com/OmniTrustILM/cbom-lens/tree/main/integrations/f5-bigip) from an existing deployment pipeline or scheduler.
+
 ## Run the fixture scan
 
 Download the [synthetic F5 snapshot](https://raw.githubusercontent.com/OmniTrustILM/cbom-lens/main/internal/scanner/appliancetls/testdata/f5-tls.json) as `f5-tls.json`. Save this configuration as `appliance-scan.yaml` in the same directory.

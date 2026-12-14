@@ -1,17 +1,19 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/OmniTrustILM/cbom-lens/internal/model"
 	"github.com/OmniTrustILM/cbom-lens/internal/observations"
 	"github.com/spf13/cobra"
 )
 
 const (
 	importObservationsCommandName = "import-observations"
-	maxObservationInputs          = 16
+	maxObservationInputs          = model.MaxObservationInputs
 )
 
 func newImportObservationsCommand() *cobra.Command {
@@ -34,13 +36,9 @@ func newImportObservationsCommand() *cobra.Command {
 			if specVersion != "1.6" && specVersion != "1.7" {
 				return errors.New("--output-version must be 1.6 or 1.7")
 			}
-			docs := make([]observations.Document, 0, len(inputs))
-			for idx, path := range inputs {
-				doc, err := readObservationFile(path)
-				if err != nil {
-					return fmt.Errorf("input %d: %w", idx+1, err)
-				}
-				docs = append(docs, doc)
+			docs, err := readObservationFiles(cmd.Context(), inputs)
+			if err != nil {
+				return err
 			}
 			if validateOnly {
 				return nil
@@ -56,6 +54,21 @@ func newImportObservationsCommand() *cobra.Command {
 	flags.StringVar(&specVersion, "output-version", "1.7", "CycloneDX output version (1.6 or 1.7)")
 	flags.BoolVar(&validateOnly, "validate-only", false, "validate every input without emitting a BOM")
 	return cmd
+}
+
+func readObservationFiles(ctx context.Context, paths []string) ([]observations.Document, error) {
+	docs := make([]observations.Document, 0, len(paths))
+	for index, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		doc, err := readObservationFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("input %d: %w", index+1, err)
+		}
+		docs = append(docs, doc)
+	}
+	return docs, nil
 }
 
 func readObservationFile(path string) (observations.Document, error) {

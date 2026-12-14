@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "collector": { "id": "sample-adapter", "version": "1.0" },
+  "source": { "kind": "network", "scope": "approved-listeners", "id": "synthetic-edge" },
+  "tlsConfiguration": {
+    "revision": "demo-r17",
+    "role": "configuration",
+    "listeners": [
+      {
+        "ref": "/Other/front",
+        "scope": "Other",
+        "position": "/virtuals/items/0",
+        "mode": "unknown",
+        "bindings": [
+          { "side": "client-facing", "profile": "/Other/shared", "position": "/virtuals/items/0/profilesReference/items/0" }
+        ]
+      },
+      {
+        "ref": "/Tenant/front",
+        "scope": "Tenant",
+        "position": "/virtuals/items/1",
+        "mode": "unknown",
+        "backend": "/Tenant/pool",
+        "bindings": [
+          { "side": "client-facing", "profile": "/Tenant/shared", "position": "/virtuals/items/1/profilesReference/items/0" },
+          { "side": "server-facing", "profile": "/Tenant/shared", "position": "/virtuals/items/1/profilesReference/items/1" }
+        ]
+      }
+    ],
+    "profiles": [
+      {
+        "ref": "/Common/base",
+        "scope": "Common",
+        "position": "/clientSSLProfiles/items/0",
+        "side": "client-facing",
+        "settings": {
+          "ciphers": { "value": "DEFAULT", "profile": "/Common/base", "position": "/clientSSLProfiles/items/0/ciphers" }
+        },
+        "certificates": [
+          { "ref": "/Common/public.crt", "profile": "/Common/base", "position": "/clientSSLProfiles/items/0/cert" }
+        ]
+      },
+      { "ref": "/Other/shared", "scope": "Other", "position": "/clientSSLProfiles/items/1", "side": "client-facing" },
+      {
+        "ref": "/Tenant/shared",
+        "scope": "Tenant",
+        "position": "/clientSSLProfiles/items/2",
+        "side": "client-facing",
+        "parent": "/Common/base",
+        "settings": {
+          "ciphers": { "value": "DEFAULT", "profile": "/Common/base", "position": "/clientSSLProfiles/items/0/ciphers" }
+        },
+        "certificates": [
+          { "ref": "/Common/public.crt", "profile": "/Common/base", "position": "/clientSSLProfiles/items/0/cert" }
+        ]
+      },
+      { "ref": "/Tenant/shared", "scope": "Tenant", "position": "/serverSSLProfiles/items/0", "side": "server-facing" }
+    ],
+    "certificates": [
+      { "ref": "/Common/public.crt", "scope": "Common", "position": "/certificates/items/0" }
+    ],
+    "issues": [
+      {
+        "code": "missing-certificate",
+        "owner": "/Tenant/shared",
+        "reference": "/Tenant/unavailable.crt",
+        "position": "/serverSSLProfiles/items/0/cert",
+        "side": "server-facing"
+      },
+      {
+        "code": "missing-profile",
+        "owner": "/Tenant/front",
+        "reference": "/Tenant/missing",
+        "position": "/virtuals/items/1/profilesReference/items/2",
+        "side": "client-facing"
+      }
+    ],
+    "declaredProfileFields": true
+  }
+}

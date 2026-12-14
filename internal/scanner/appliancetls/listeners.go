@@ -8,20 +8,10 @@ import (
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 )
 
-type listener struct {
-	object
-	Mode     string    `json:"mode"`
-	Backend  string    `json:"backend,omitempty"`
-	Bindings []binding `json:"bindings,omitempty"`
-}
+type listener model.TLSConfigurationListener
+type binding = model.TLSConfigurationBinding
 
-type binding struct {
-	Side     model.ConnectionSide `json:"side"`
-	Profile  string               `json:"profile"`
-	Position string               `json:"position"`
-}
-
-func resolveListeners(e *Export, input f5Export, client, backend map[string]profile) {
+func resolveListeners(e *Export, input F5Snapshot, client, backend map[string]profile) {
 	virtuals := index(e, input.Virtuals.Items, "virtuals", "listener", "")
 	passthrough := declarationRefs(e, input.Passthrough, "passthrough")
 	nonTLS := declarationRefs(e, input.NonTLSProfiles, "nonTLSProfiles")
@@ -35,16 +25,16 @@ func resolveListeners(e *Export, input f5Export, client, backend map[string]prof
 		if def.ambiguous {
 			continue
 		}
-		l := listener{object: def.object, Mode: "unknown"}
+		l := listener{TLSConfigurationObject: def.object, Mode: "unknown"}
 		switch pool := def.raw.Pool; {
 		case pool == "" || pool == "none":
-		case validRef(pool):
+		case ValidF5Reference(pool):
 			l.Backend = pool
 		default:
 			addIssue(e, "invalid-backend-reference", l.Ref, "", l.Position+"/pool", "")
 		}
 		l.resolveBindings(e, def.raw.Profiles.Items, passthrough[ref], nonTLS, client, backend)
-		e.Listeners = append(e.Listeners, l)
+		e.Listeners = append(e.Listeners, model.TLSConfigurationListener(l))
 	}
 }
 
@@ -52,7 +42,7 @@ func declarationRefs(e *Export, items []string, name string) map[string]string {
 	out := make(map[string]string, len(items))
 	for i, ref := range items {
 		position := fmt.Sprintf("/%s/%d", name, i)
-		if !validRef(ref) {
+		if !ValidF5Reference(ref) {
 			addIssue(e, "invalid-declaration", "", "", position, "")
 			continue
 		}
@@ -61,7 +51,7 @@ func declarationRefs(e *Export, items []string, name string) map[string]string {
 	return out
 }
 
-func (l *listener) resolveBindings(e *Export, entries []f5Binding, passthrough string, nonTLS map[string]string, client, backend map[string]profile) {
+func (l *listener) resolveBindings(e *Export, entries []F5Binding, passthrough string, nonTLS map[string]string, client, backend map[string]profile) {
 	if entries == nil {
 		addIssue(e, "incomplete-profiles", l.Ref, "", l.Position+"/profilesReference/items", "")
 		return
@@ -93,7 +83,7 @@ func (l *listener) resolveBindings(e *Export, entries []f5Binding, passthrough s
 	}
 }
 
-func (l listener) resolveBinding(e *Export, entry f5Binding, position string, nonTLS map[string]string, client, backend map[string]profile) (profile, bool, bool) {
+func (l listener) resolveBinding(e *Export, entry F5Binding, position string, nonTLS map[string]string, client, backend map[string]profile) (profile, bool, bool) {
 	ref := entry.FullPath
 	clientProfile, hasClient := client[ref]
 	backendProfile, hasBackend := backend[ref]
@@ -105,7 +95,7 @@ func (l listener) resolveBinding(e *Export, entry f5Binding, position string, no
 	}
 
 	switch {
-	case !validRef(ref):
+	case !ValidF5Reference(ref):
 		addIssue(e, "invalid-profile-reference", l.Ref, "", position, side)
 	case nonTLS[ref] != "" && (hasClient || hasBackend):
 		addIssue(e, "conflicting-profile-kind", l.Ref, ref, position, side)

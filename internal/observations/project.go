@@ -36,6 +36,11 @@ type coverageClaim struct {
 	Coverage coverage `json:"coverage"`
 }
 
+type tlsConfigurationClaim struct {
+	provenance
+	TLSConfiguration *model.TLSConfiguration `json:"tlsConfiguration"`
+}
+
 type importedAsset struct {
 	facts        asset
 	claims       map[cdx.Property]struct{}
@@ -54,11 +59,26 @@ func WriteBOM(ctx context.Context, output io.Writer, version, generatorVersion s
 	if err != nil {
 		return errors.New("cannot prepare the requested CycloneDX version")
 	}
+	if err := AddToBOM(ctx, builder, docs); err != nil {
+		return err
+	}
+	if err := builder.WithGeneratorVersion(generatorVersion).AsJSON(ctx, output); err != nil {
+		return errors.New("cannot emit a validated CycloneDX document to output")
+	}
+	return nil
+}
+
+// AddToBOM projects validated files into one scan while keeping collector
+// provenance separate from native detections.
+func AddToBOM(ctx context.Context, builder *bom.Builder, docs []Document) error {
 	project := projection{
 		metadata: make(map[cdx.Property]struct{}),
 		assets:   make(map[string]*importedAsset),
 	}
 	for i, doc := range docs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := project.add(doc.data); err != nil {
 			return errors.New("cannot encode claims from input " + strconv.Itoa(i+1))
 		}
@@ -66,9 +86,6 @@ func WriteBOM(ctx context.Context, output io.Writer, version, generatorVersion s
 	builder.WithExternalObservationMetadata(sortedProperties(project.metadata)...)
 	for _, key := range slices.Sorted(maps.Keys(project.assets)) {
 		builder.AppendDetections(ctx, project.assets[key].detection(key))
-	}
-	if err := builder.WithGeneratorVersion(generatorVersion).AsJSON(ctx, output); err != nil {
-		return errors.New("cannot emit a validated CycloneDX document to output")
 	}
 	return nil
 }
@@ -80,6 +97,12 @@ func (p *projection) add(doc document) error {
 	if doc.Coverage != nil {
 		claim := coverageClaim{provenance: doc.provenance, Coverage: *doc.Coverage}
 		if err := addClaim(p.metadata, model.ExternalObservationCoverageProperty, claim); err != nil {
+			return err
+		}
+	}
+	if doc.TLSConfiguration != nil {
+		claim := tlsConfigurationClaim{provenance: doc.provenance, TLSConfiguration: doc.TLSConfiguration}
+		if err := addClaim(p.metadata, model.ExternalObservationTLSConfigurationProperty, claim); err != nil {
 			return err
 		}
 	}
