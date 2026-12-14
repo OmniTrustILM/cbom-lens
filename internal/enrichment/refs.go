@@ -7,7 +7,10 @@ import (
 	"strings"
 )
 
-const bomRefField = "bom-ref"
+const (
+	bomRefField   = "bom-ref"
+	pedigreeField = "pedigree"
+)
 
 var dependencyRefFields = []string{"ref", "dependsOn", "provides"}
 
@@ -155,7 +158,7 @@ func rewriteEntity(entity object, resolve refResolver) error {
 	}); err != nil {
 		return err
 	}
-	evidence := objectField(entity, "evidence")
+	evidence := objectField(entity, evidenceField)
 	if err := rewriteIdentityToolLinks(evidence, resolve); err != nil {
 		return err
 	}
@@ -165,6 +168,28 @@ func rewriteEntity(entity object, resolve refResolver) error {
 	}
 	for _, raw := range arrayField(evidence, "occurrences") {
 		if err := rewriteOccurrenceLinks(raw.(map[string]any), resolve); err != nil {
+			return err
+		}
+	}
+	return rewritePedigreeLinks(objectField(entity, pedigreeField), resolve)
+}
+
+func rewritePedigreeLinks(pedigree object, resolve refResolver) error {
+	for _, branch := range []string{"ancestors", "descendants", "variants"} {
+		if err := rewriteComponentTree(arrayField(pedigree, branch), resolve); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func rewriteComponentTree(components []any, resolve refResolver) error {
+	for _, raw := range components {
+		component := raw.(map[string]any)
+		if err := rewriteEntity(component, resolve); err != nil {
+			return err
+		}
+		if err := rewriteComponentTree(arrayField(component, "components"), resolve); err != nil {
 			return err
 		}
 	}
@@ -204,10 +229,10 @@ func rewriteTransformLinks(transforms object, resolve refResolver) error {
 
 func rewriteIdentityToolLinks(evidence object, resolve refResolver) error {
 	fields := []string{"tools"}
-	if err := rewriteFields(objectField(evidence, "identity"), fields, resolve); err != nil {
+	if err := rewriteFields(objectField(evidence, identityField), fields, resolve); err != nil {
 		return err
 	}
-	return rewriteObjectLinks(arrayField(evidence, "identity"), fields, resolve)
+	return rewriteObjectLinks(arrayField(evidence, identityField), fields, resolve)
 }
 
 func rewriteOccurrenceLinks(occurrence object, resolve refResolver) error {
@@ -272,12 +297,12 @@ func rewriteArrayLinks(values []any, resolve refResolver) error {
 
 func (refs refAssignments) resolver(linked map[string]bool) refResolver {
 	return func(ref string) (string, error) {
-		if !localRef(ref) {
-			return ref, nil
-		}
 		if mapped := refs.rewrites[ref]; mapped != "" {
 			linked[mapped] = true
 			return mapped, nil
+		}
+		if !localRef(ref) {
+			return ref, nil
 		}
 		return "", errors.New("scan BOM relationship refers to an unavailable object")
 	}

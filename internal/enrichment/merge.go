@@ -169,6 +169,8 @@ func (refs refAssignments) assignNested(incoming []*entity) error {
 		delete(item.value, "services")
 		if item.replay {
 			reuseNestedRefs(item.value, item.target, refs.rewrites)
+		} else if item.target != nil {
+			reuseMatchedRefs(item.value, item.target, refs.rewrites)
 		}
 		if err := assignNestedRefs(item.value, refs.occupied, refs.rewrites); err != nil {
 			return err
@@ -177,14 +179,34 @@ func (refs refAssignments) assignNested(incoming []*entity) error {
 	return nil
 }
 
+func reuseMatchedRefs(incoming, stored object, rewrites map[string]string) {
+	reuseEvidenceLicenseRefs(objectField(incoming, evidenceField), objectField(stored, evidenceField), rewrites)
+
+	incomingPedigree, storedPedigree := incoming[pedigreeField], stored[pedigreeField]
+	if incomingPedigree == nil || storedPedigree == nil {
+		return
+	}
+	if comparableEntity(object{pedigreeField: incomingPedigree}, true) == comparableEntity(object{pedigreeField: storedPedigree}, true) {
+		pairNestedRefs(incomingPedigree, storedPedigree, rewrites)
+		return
+	}
+	// A matched component keeps its original pedigree when both documents
+	// supply different trees. Its scan-only tree must not supply link targets.
+	delete(incoming, pedigreeField)
+}
+
 func applyFindings(base object, incoming []*entity, resolve refResolver) error {
+	spec := stringField(base, "specVersion")
 	for _, item := range incoming {
 		if err := rewriteEntity(item.value, resolve); err != nil {
 			return err
 		}
 		if item.target != nil {
-			mergeEvidence(item.target, item.value)
+			mergeEvidence(item.target, item.value, spec)
 			mergeCrypto(item.target, item.value)
+			if pedigree := item.value[pedigreeField]; pedigree != nil && item.target[pedigreeField] == nil {
+				item.target[pedigreeField] = pedigree
+			}
 			continue
 		}
 		item.target = item.value
@@ -310,7 +332,7 @@ func comparableEntity(value object, includeEvidence bool) string {
 	delete(shape, "components")
 	delete(shape, "services")
 	if !includeEvidence {
-		delete(shape, "evidence")
+		delete(shape, evidenceField)
 	}
 	snapshot, err := decode([]byte(jsonKey(shape)))
 	if err != nil {
@@ -324,13 +346,32 @@ func comparableEntity(value object, includeEvidence bool) string {
 	return jsonKey(snapshot)
 }
 
-func mergeEvidence(base, scan object) {
-	evidence := objectField(scan, "evidence")
-	occurrences := arrayField(evidence, "occurrences")
+const (
+	evidenceField        = "evidence"
+	identityField        = "identity"
+	licenseEvidenceField = "licenses"
+)
+
+func mergeEvidence(base, scan object, spec string) {
+	evidence := objectField(scan, evidenceField)
+	if len(evidence) == 0 {
+		return
+	}
+	target := ensureObject(base, evidenceField)
+	mergeOccurrences(target, arrayField(evidence, "occurrences"))
+	mergeIdentityEvidence(target, evidence[identityField])
+	mergeLicenseEvidence(target, arrayField(evidence, licenseEvidenceField), spec)
+	mergeArrays(target, evidence, "copyright")
+	const callstackField = "callstack"
+	if callstack := evidence[callstackField]; callstack != nil && target[callstackField] == nil {
+		target[callstackField] = callstack
+	}
+}
+
+func mergeOccurrences(target object, occurrences []any) {
 	if len(occurrences) == 0 {
 		return
 	}
-	target := ensureObject(base, "evidence")
 	original := arrayField(target, "occurrences")
 	seen := make(map[string]bool, len(original))
 	for _, value := range original {
@@ -344,6 +385,82 @@ func mergeEvidence(base, scan object) {
 		}
 	}
 	target["occurrences"] = original
+}
+
+func mergeIdentityEvidence(target object, incoming any) {
+	if incoming == nil {
+		return
+	}
+	if target[identityField] == nil {
+		target[identityField] = incoming
+		return
+	}
+	stored := identityEntries(target[identityField])
+	merged := union(stored, identityEntries(incoming))
+	if len(merged) > len(stored) {
+		target[identityField] = merged
+	}
+}
+
+func identityEntries(value any) []any {
+	if claim, ok := value.(map[string]any); ok {
+		return []any{claim}
+	}
+	claims, _ := value.([]any)
+	return claims
+}
+
+func mergeLicenseEvidence(target object, incoming []any, spec string) {
+	if len(incoming) == 0 {
+		return
+	}
+	stored := arrayField(target, licenseEvidenceField)
+	// CycloneDX 1.6 permits a license list or exactly one expression.
+	// An existing expression or license list takes precedence if the
+	// two choices cannot be combined. CycloneDX 1.7 permits both together.
+	if spec == "1.6" && len(stored) != 0 && (hasLicenseExpression(stored) || hasLicenseExpression(incoming)) {
+		return
+	}
+	target[licenseEvidenceField] = union(stored, incoming)
+}
+
+func hasLicenseExpression(licenses []any) bool {
+	return len(licenses) != 0 && licenses[0].(map[string]any)["expression"] != nil
+}
+
+// Match equal evidence entries one-for-one before allocating nested refs, so
+// a license retains its stored reference when the same scan is replayed.
+func reuseEvidenceLicenseRefs(incoming, stored object, rewrites map[string]string) {
+	oldLicenses, newLicenses := arrayField(stored, licenseEvidenceField), arrayField(incoming, licenseEvidenceField)
+	if len(oldLicenses) == 0 || len(newLicenses) == 0 {
+		return
+	}
+	byContent := make(map[string][]any, len(oldLicenses))
+	for _, license := range oldLicenses {
+		key := licenseShape(license)
+		byContent[key] = append(byContent[key], license)
+	}
+	for _, license := range newLicenses {
+		key := licenseShape(license)
+		if candidates := byContent[key]; len(candidates) != 0 {
+			pairNestedRefs(license, candidates[0], rewrites)
+			byContent[key] = candidates[1:]
+		}
+	}
+}
+
+func licenseShape(license any) string {
+	snapshot, err := decode([]byte(jsonKey(license)))
+	if err != nil {
+		panic(err)
+	}
+	_ = walk(snapshot, func(value object) error {
+		if value[bomRefField] != nil {
+			value[bomRefField] = "#"
+		}
+		return nil
+	})
+	return jsonKey(snapshot)
 }
 
 func occurrenceKey(occurrence object) string {

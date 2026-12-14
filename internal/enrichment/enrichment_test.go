@@ -381,6 +381,221 @@ func TestRejectsLinksToCoalescedOccurrence(t *testing.T) {
 	require.Nil(t, out)
 }
 
+func TestRewritesReferencesInsidePedigree(t *testing.T) {
+	for _, spec := range []string{"1.6", "1.7"} {
+		t.Run(spec, func(t *testing.T) {
+			base := document(spec,
+				object{"bom-ref": "ancestor", "type": "library", "name": "original ancestor ref owner"},
+				object{"bom-ref": "data", "type": "data", "name": "original data ref owner"},
+				object{"bom-ref": "tool", "type": "application", "name": "original tool ref owner"},
+				object{"bom-ref": "variant", "type": "library", "name": "original variant ref owner"},
+			)
+			model := object{
+				"type": "machine-learning-model", "name": "ancestor model",
+				"evidence":  object{"identity": object{"field": "name", "tools": []any{"tool"}}},
+				"modelCard": object{"modelParameters": object{"datasets": []any{object{"ref": "data"}}}},
+			}
+			ancestor := object{
+				"bom-ref": "ancestor", "type": "library", "name": "scan ancestor",
+				"components": []any{model},
+			}
+			descendant := object{"bom-ref": "data", "type": "data", "name": "scan data"}
+			variant := object{
+				"bom-ref": "variant", "type": "library", "name": "scan variant",
+				"pedigree": object{"variants": []any{object{
+					"type": "library", "name": "nested variant",
+					"evidence": object{"occurrences": []any{object{
+						"location": "repo/variant", "additionalContext": jsonKey(object{"componentRef": "ancestor"}),
+					}}},
+				}}},
+			}
+			finding := object{
+				"bom-ref": "finding", "type": "library", "name": "scan finding",
+				"pedigree": object{"ancestors": []any{ancestor}, "descendants": []any{descendant}, "variants": []any{variant}},
+			}
+			scan := document(spec, finding)
+			scan["metadata"] = object{"tools": object{
+				"components": []any{object{"bom-ref": "tool", "type": "application", "name": "pedigree analyzer"}},
+			}}
+			scan["dependencies"] = []any{object{"ref": "finding", "dependsOn": []any{"variant"}}}
+			scanJSON := []byte(jsonKey(scan))
+			out := mergeForTest(t, []byte(jsonKey(base)), scanJSON)
+
+			components := arrayField(out, "components")
+			require.Len(t, components, 6)
+			enrichedFinding := components[4].(map[string]any)
+			pedigree := objectField(enrichedFinding, "pedigree")
+			gotAncestor := arrayField(pedigree, "ancestors")[0].(map[string]any)
+			gotModel := arrayField(gotAncestor, "components")[0].(map[string]any)
+			gotDescendant := arrayField(pedigree, "descendants")[0].(map[string]any)
+			gotVariant := arrayField(pedigree, "variants")[0].(map[string]any)
+			for _, component := range []object{gotAncestor, gotDescendant, gotVariant} {
+				require.NotContains(t, []string{"ancestor", "data", "variant"}, stringField(component, "bom-ref"))
+			}
+			identity := objectField(objectField(gotModel, "evidence"), "identity")
+			toolRef := arrayField(identity, "tools")[0].(string)
+			require.NotEqual(t, "tool", toolRef)
+			require.Equal(t, "pedigree analyzer", byComponentRef(t, out, toolRef)["name"])
+			datasets := arrayField(objectField(objectField(gotModel, "modelCard"), "modelParameters"), "datasets")
+			require.Equal(t, gotDescendant["bom-ref"], datasets[0].(map[string]any)["ref"])
+
+			nested := arrayField(objectField(gotVariant, "pedigree"), "variants")[0].(map[string]any)
+			occ := arrayField(objectField(nested, "evidence"), "occurrences")[0].(map[string]any)
+			context, err := decode([]byte(stringField(occ, "additionalContext")))
+			require.NoError(t, err)
+			require.Equal(t, gotAncestor["bom-ref"], context["componentRef"])
+			require.Equal(t, []any{object{"ref": enrichedFinding["bom-ref"], "dependsOn": []any{gotVariant["bom-ref"]}}}, out["dependencies"])
+			replay := mergeForTest(t, []byte(jsonKey(out)), scanJSON)
+			require.Equal(t, out["components"], replay["components"])
+			require.Equal(t, out["dependencies"], replay["dependencies"])
+		})
+	}
+}
+
+func TestReplaysPedigreeAddedToMatchedCertificate(t *testing.T) {
+	for _, spec := range []string{"1.6", "1.7"} {
+		t.Run(spec, func(t *testing.T) {
+			fingerprint := strings.Repeat("a", 64)
+			base := document(spec, certificate("original", fingerprint), object{
+				"bom-ref": "ancestor", "type": "library", "name": "original ref owner",
+			})
+			incoming := certificate("scan", fingerprint)
+			incoming["pedigree"] = object{"ancestors": []any{
+				object{"bom-ref": "ancestor", "type": "library", "name": "scan ancestor"},
+			}}
+			scan := document(spec, incoming)
+			scan["dependencies"] = []any{object{"ref": "scan", "dependsOn": []any{"ancestor"}}}
+			scanJSON := []byte(jsonKey(scan))
+			out := mergeForTest(t, []byte(jsonKey(base)), scanJSON)
+
+			require.Len(t, arrayField(out, "components"), 2)
+			pedigree := objectField(byComponentRef(t, out, "original"), "pedigree")
+			ancestors := arrayField(pedigree, "ancestors")
+			require.Len(t, ancestors, 1)
+			newRef := stringField(ancestors[0].(map[string]any), "bom-ref")
+			require.NotEmpty(t, newRef)
+			require.NotEqual(t, "ancestor", newRef)
+			require.Equal(t, []any{object{"ref": "original", "dependsOn": []any{newRef}}}, out["dependencies"])
+			replay := mergeForTest(t, []byte(jsonKey(out)), scanJSON)
+			require.Equal(t, out["components"], replay["components"])
+			require.Equal(t, out["dependencies"], replay["dependencies"])
+		})
+	}
+}
+
+func TestRejectsUnresolvedPedigreeReference(t *testing.T) {
+	for _, spec := range []string{"1.6", "1.7"} {
+		t.Run(spec, func(t *testing.T) {
+			base := document(spec, object{"type": "application", "name": "input tool", "bom-ref": "input-only"})
+			scan := document(spec, object{
+				"type": "library", "name": "finding",
+				"pedigree": object{"variants": []any{object{
+					"type": "library", "name": "variant",
+					"evidence": object{"identity": object{"field": "name", "tools": []any{"input-only"}}},
+				}}},
+			})
+			out, err := Merge([]byte(jsonKey(base)), []byte(jsonKey(scan)), Options{})
+			require.ErrorContains(t, err, "unavailable object")
+			require.Nil(t, out)
+		})
+	}
+}
+
+func TestKnownBOMLinkPrefixRefAndExternalLink(t *testing.T) {
+	for _, spec := range []string{"1.6", "1.7"} {
+		t.Run(spec, func(t *testing.T) {
+			const local = "urn:cdx:30dc6832-7403-4767-8615-cc00fe70e5fc/1#tool"
+			const external = "urn:cdx:fabc6832-7403-4767-8615-cc00fe70e5fc/3#external"
+			base := document(spec, object{"type": "library", "name": "original ref owner", "bom-ref": local})
+			scan := document(spec,
+				object{"type": "application", "name": "scan tool", "bom-ref": local},
+				object{
+					"type": "library", "name": "scan finding", "bom-ref": "finding",
+					"evidence": object{"identity": object{"field": "name", "tools": []any{local, external}}},
+				},
+			)
+			out := mergeForTest(t, []byte(jsonKey(base)), []byte(jsonKey(scan)))
+			require.Equal(t, "original ref owner", byComponentRef(t, out, local)["name"])
+			finding := arrayField(out, "components")[2].(map[string]any)
+			refs := arrayField(objectField(objectField(finding, "evidence"), "identity"), "tools")
+			require.Len(t, refs, 2)
+			require.NotEqual(t, local, refs[0])
+			require.Equal(t, "scan tool", byComponentRef(t, out, refs[0].(string))["name"])
+			require.Equal(t, external, refs[1])
+		})
+	}
+}
+
+func TestMergesMatchedCertificateEvidenceAndReplaysNestedLicenseRef(t *testing.T) {
+	for _, spec := range []string{"1.6", "1.7"} {
+		t.Run(spec, func(t *testing.T) {
+			const licenseRef = "evidence-license"
+			fingerprint := strings.Repeat("a", 64)
+			oldCert := certificate("original", fingerprint)
+			oldIdentity := object{"field": "name", "concludedValue": "original name"}
+			oldStack := object{"frames": []any{object{"module": "original"}}}
+			oldCert["evidence"] = object{
+				"identity": oldIdentity, "callstack": oldStack,
+				"licenses":  []any{object{"license": object{"id": "MIT", "bom-ref": licenseRef}}},
+				"copyright": []any{object{"text": "original copyright"}},
+			}
+			incoming := certificate("incoming", fingerprint)
+			incoming["evidence"] = object{
+				"identity":  []any{oldIdentity, object{"field": "name", "concludedValue": "incoming name", "tools": []any{licenseRef}}},
+				"callstack": object{"frames": []any{object{"module": "incoming"}}},
+				"licenses":  []any{object{"license": object{"id": "Apache-2.0", "bom-ref": licenseRef}}},
+				"copyright": []any{object{"text": "incoming copyright"}},
+			}
+			scanJSON := []byte(jsonKey(document(spec, incoming)))
+			out := mergeForTest(t, []byte(jsonKey(document(spec, oldCert))), scanJSON)
+			require.Len(t, arrayField(out, "components"), 1)
+			evidence := objectField(byComponentRef(t, out, "original"), "evidence")
+			require.Equal(t, oldStack, evidence["callstack"])
+			require.Equal(t, []any{object{"text": "original copyright"}, object{"text": "incoming copyright"}}, evidence["copyright"])
+			licenses := arrayField(evidence, "licenses")
+			require.Len(t, licenses, 2)
+			require.Equal(t, arrayField(objectField(oldCert, "evidence"), "licenses")[0], licenses[0])
+			added := objectField(licenses[1].(map[string]any), "license")
+			require.Equal(t, "Apache-2.0", added["id"])
+			require.NotEqual(t, licenseRef, added["bom-ref"])
+			identity := arrayField(evidence, "identity")
+			require.Len(t, identity, 2)
+			require.Equal(t, oldIdentity, identity[0])
+			require.Equal(t, []any{added["bom-ref"]}, arrayField(identity[1].(map[string]any), "tools"))
+			replay := mergeForTest(t, []byte(jsonKey(out)), scanJSON)
+			require.Equal(t, out["components"], replay["components"])
+		})
+	}
+}
+
+func TestMatchedCertificateLicenseChoices(t *testing.T) {
+	for _, spec := range []string{"1.6", "1.7"} {
+		t.Run(spec, func(t *testing.T) {
+			expression := []any{object{"expression": "MIT OR Apache-2.0"}}
+			list := []any{object{"license": object{"id": "MIT"}}}
+			for _, choices := range []struct{ original, addition []any }{
+				{expression, list}, {list, expression},
+			} {
+				fingerprint := strings.Repeat("a", 64)
+				oldCert, incoming := certificate("base", fingerprint), certificate("scan", fingerprint)
+				oldCert["evidence"] = object{"licenses": choices.original}
+				callstack := object{"frames": []any{object{"module": "scan"}}}
+				incomingIdentity := object{"field": "name", "concludedValue": "incoming"}
+				incoming["evidence"] = object{"licenses": choices.addition, "callstack": callstack, "identity": incomingIdentity}
+				out := mergeForTest(t, []byte(jsonKey(document(spec, oldCert))), []byte(jsonKey(document(spec, incoming))))
+				evidence := objectField(byComponentRef(t, out, "base"), "evidence")
+				expected := choices.original
+				if spec == "1.7" {
+					expected = append(append([]any{}, expected...), choices.addition...)
+				}
+				require.Equal(t, expected, evidence["licenses"])
+				require.Equal(t, callstack, evidence["callstack"])
+				require.Equal(t, incomingIdentity, evidence["identity"])
+			}
+		})
+	}
+}
+
 func TestMissingDocumentIdentifiers(t *testing.T) {
 	input := []byte(jsonKey(document("1.7")))
 	out := mergeForTest(t, input, input)
