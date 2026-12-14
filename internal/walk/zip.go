@@ -21,9 +21,10 @@ const maxZIPScanEntries = 256
 var zipSignatures = zipGlobs{include: []string{"*.RSA", "*.DSA", "*.EC", "*.PK7"}}
 
 type zipGlobs struct {
-	include        []string
-	exclude        []string
-	observeArchive func(stats.CoverageReason)
+	include         []string
+	exclude         []string
+	observeArchive  func(stats.CoverageReason)
+	visitFilesystem func() bool
 }
 
 // Option configures a filesystem or container image walk.

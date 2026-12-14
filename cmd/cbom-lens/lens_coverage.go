@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
-	"github.com/OmniTrustILM/cbom-lens/internal/scanner/tlsconfig"
 	"github.com/OmniTrustILM/cbom-lens/internal/service"
 	"github.com/OmniTrustILM/cbom-lens/internal/stats"
 )
@@ -128,7 +127,7 @@ func (c *sourceCoverage) recordEntry(event service.EntryExecution) {
 		c.addReason(stats.ReasonCapabilityUnavailable)
 	}
 	switch {
-	case errors.Is(event.Err, model.ErrTooBig), errors.Is(event.Err, tlsconfig.ErrLimit):
+	case errors.Is(event.Err, model.ErrTooBig), entryAnalysisSizeLimit(event.Err):
 		c.excluded++
 		c.addReason(stats.ReasonSizeLimit)
 	case event.Err != nil:

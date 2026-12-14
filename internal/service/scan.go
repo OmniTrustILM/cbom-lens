@@ -131,19 +131,45 @@ func (s *Scan) WithEntryObserver(observe func(EntryExecution)) *Scan {
 // with stat errors. Byte detectors only read files within the scan size limit.
 // Detections can be returned with an error from content scanning.
 func (s *Scan) Do(parentCtx context.Context, seq iter.Seq2[model.Entry, error]) iter.Seq2[[]model.Detection, error] {
-	mapped := parallel.NewMap(parentCtx, s.limit, s.scan).Iter(seq)
+	var mapped iter.Seq2[scanResult, error]
+	if s.limit == 1 {
+		mapped = s.scanSerial(parentCtx, seq)
+	} else {
+		mapped = parallel.NewMap(parentCtx, s.limit, s.scan).Iter(seq)
+	}
 	return func(yield func([]model.Detection, error) bool) {
 		for result, err := range mapped {
-			if s.observeEntry != nil {
-				if err != nil {
-					result.entry.Err = errors.Join(result.entry.Err, err)
-				}
-				s.observeEntry(result.entry)
-			}
-			for _, execution := range result.executions {
-				s.policy.Observe(execution)
-			}
+			s.observeResult(result, err)
 			if !yield(result.detections, err) {
+				return
+			}
+		}
+	}
+}
+
+func (s *Scan) observeResult(result scanResult, err error) {
+	if s.observeEntry != nil {
+		if err != nil {
+			result.entry.Err = errors.Join(result.entry.Err, err)
+		}
+		s.observeEntry(result.entry)
+	}
+	for _, execution := range result.executions {
+		s.policy.Observe(execution)
+	}
+}
+
+func (s *Scan) scanSerial(ctx context.Context, seq iter.Seq2[model.Entry, error]) iter.Seq2[scanResult, error] {
+	return func(yield func(scanResult, error) bool) {
+		for entry, err := range seq {
+			if ctx.Err() != nil {
+				return
+			}
+			var result scanResult
+			if err == nil {
+				result, err = s.scan(ctx, entry)
+			}
+			if !yield(result, err) {
 				return
 			}
 		}
@@ -242,7 +268,7 @@ func (s *Scan) readContents(ctx context.Context, entry model.Entry, info fs.File
 	clear(buf)
 	// FIXME: memory from the pool is no longer used
 	// fix it or remove the pool in the future
-	buf, err = io.ReadAll(f)
+	buf, err = io.ReadAll(io.LimitReader(f, s.skipIfBigger+1))
 	if err != nil {
 		s.counter.IncErrFiles()
 		s.poolPutErrCounter.Add(1)
@@ -251,6 +277,10 @@ func (s *Scan) readContents(ctx context.Context, entry model.Entry, info fs.File
 	}
 	s.poolPutCounter.Add(1)
 	s.pool.Put(bp)
+	if int64(len(buf)) > s.skipIfBigger {
+		s.counter.IncExcludedFiles()
+		return nil, fmt.Errorf("entry grew beyond file limit (%d bytes): %w", s.skipIfBigger, model.ErrTooBig)
+	}
 	return buf, nil
 }
 

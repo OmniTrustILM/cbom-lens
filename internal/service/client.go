@@ -1,3 +1,5 @@
+//go:build !sensor_minimal
+
 package service
 
 import (

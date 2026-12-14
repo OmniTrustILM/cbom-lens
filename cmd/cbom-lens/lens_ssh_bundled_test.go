@@ -1,4 +1,4 @@
-//go:build bundledopenssl
+//go:build bundledopenssl && !sensor_minimal
 
 package main
 

@@ -1,3 +1,5 @@
+//go:build !sensor_minimal
+
 package main
 
 import (
@@ -6,64 +8,21 @@ import (
 	"fmt"
 	"iter"
 	"log/slog"
-	"os"
 	"slices"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/gitleaks"
-	"github.com/OmniTrustILM/cbom-lens/internal/scanner/pem"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/tlsconfig"
-	"github.com/OmniTrustILM/cbom-lens/internal/scanner/x509"
 	"github.com/OmniTrustILM/cbom-lens/internal/service"
 	"github.com/OmniTrustILM/cbom-lens/internal/stats"
 	"github.com/OmniTrustILM/cbom-lens/internal/walk"
 	"github.com/OmniTrustILM/cbom-lens/internal/walk/registry"
 )
 
-type filesystemScanSource struct {
-	path   string
-	policy service.DetectorPolicy
-}
-
 type containerScanSource struct {
 	config model.ContainerConfig
 	policy service.DetectorPolicy
-}
-
-func contentPolicy(label string, selection *model.DetectorSelection) service.DetectorPolicy {
-	return service.DetectorPolicy{
-		Source: label, Explicit: selection != nil, Requested: selection.Effective(),
-	}
-}
-
-func filesystemSources(cfg model.Filesystem) ([]filesystemScanSource, error) {
-	if !cfg.Enabled {
-		return nil, nil
-	}
-	roots := cfg.Roots
-	if roots == nil {
-		paths := cfg.Paths
-		if len(paths) == 0 {
-			cwd, err := os.Getwd()
-			if err != nil {
-				return nil, fmt.Errorf("getting working directory: %w", err)
-			}
-			paths = []string{cwd}
-		}
-		roots = make([]model.FilesystemRoot, len(paths))
-		for i, path := range paths {
-			roots[i].Path = path
-		}
-	}
-
-	sources := make([]filesystemScanSource, 0, len(roots))
-	for i, root := range roots {
-		policy := contentPolicy(fmt.Sprintf("filesystem[%d]", i), root.Detectors.Or(cfg.Detectors))
-		policy.TrackTLSConfig = true
-		sources = append(sources, filesystemScanSource{path: root.Path, policy: policy})
-	}
-	return sources, nil
 }
 
 func containerSources(cfg model.Containers) []containerScanSource {
@@ -79,15 +38,7 @@ func containerSources(cfg model.Containers) []containerScanSource {
 }
 
 func contentDetectors(requested map[model.DetectorName]bool, converter cdxprops.Converter, newLeaks func() (*gitleaks.Scanner, error)) ([]service.Detector, error) {
-	var detectors []service.Detector
-	if requested[model.DetectorX509] {
-		detectors = append(detectors, x509Detector{s: x509.Scanner{}, convert: converter.CertHit})
-	}
-	if requested[model.DetectorPEM] {
-		detectors = append(detectors, detector[model.PEMBundle]{
-			name: model.DetectorPEM, scanner: pem.Scanner{}, convert: converter.PEMBundle,
-		})
-	}
+	detectors := cryptoDetectors(requested, converter)
 	if requested[model.DetectorLeaks] {
 		scanner, err := newLeaks()
 		if err != nil {
@@ -108,31 +59,11 @@ func (s Lens) scanFilesystems(ctx context.Context, out chan<- model.Detection) {
 		detectEntry = tlsconfig.EntryDetectorWithError(s.sourceID)
 	}
 	for _, source := range s.filesystems {
-		s.scanFilesystem(ctx, source, detectEntry, out)
+		_ = s.scanFilesystem(ctx, source, detectEntry, 4, func(detection model.Detection) error {
+			out <- detection
+			return nil
+		})
 	}
-}
-
-func (s Lens) scanFilesystem(ctx context.Context, source filesystemScanSource, detectEntry func(context.Context, model.Entry) ([]model.Detection, error), out chan<- model.Detection) {
-	coverage := newSourceCoverage(stats.SourceFilesystem, stats.ScopeFilesystemRoot, source.policy, detectEntry != nil)
-	defer func() { s.coverage.Add(coverage.finish(ctx)) }()
-	if ctx.Err() != nil {
-		return
-	}
-	scanner, report := s.sourceScanner(ctx, 4, source.policy, s.sourceID, func() *sourceCoverage { return coverage })
-	defer report()
-	scanner.WithReportingEntryDetector(detectEntry)
-	s.counter.IncSources()
-	root, err := os.OpenRoot(source.path)
-	if err != nil {
-		slog.WarnContext(ctx, "can't open dir, skipping", "dir", source.path, "error", err)
-		s.counter.IncErrSources()
-		coverage.recordError(err)
-		return
-	}
-	defer func() { _ = root.Close() }()
-
-	entries := walk.Root(ctx, s.counter, root, walk.WithArchiveCoverage(coverage.recordArchive))
-	_ = goScan(ctx, scanner, entries, out)
 }
 
 func (s Lens) scanContainers(ctx context.Context, out chan<- model.Detection) error {
@@ -292,75 +223,6 @@ func (s Lens) scanRegistry(ctx context.Context, out chan<- model.Detection) {
 	}
 }
 
-func (s Lens) sourceScanner(ctx context.Context, limit int, policy service.DetectorPolicy, sourceID string, coverage func() *sourceCoverage) (*service.Scan, func()) {
-	observe, report := s.detectorObserver(ctx, policy)
-	policy.Observe = observe
-	scanner := service.New(limit, s.counter, s.detectors).WithSourceID(sourceID)
-	if coverage != nil {
-		policy.Observe = func(event service.DetectorExecution) {
-			coverage().recordAnalysis(event)
-			if observe != nil {
-				observe(event)
-			}
-		}
-		scanner.WithEntryObserver(func(event service.EntryExecution) { coverage().recordEntry(event) })
-	}
-	s.addJVMPolicyAnalysis(scanner, policy, sourceID)
-	return scanner.WithDetectorPolicy(policy), report
-}
-
-type detectorRunStats struct {
-	executed       int
-	findings       int
-	unknownResults int
-	skipped        map[service.DetectorSkipReason]int
-}
-
-func (total *detectorRunStats) record(event service.DetectorExecution) {
-	if !event.Executed {
-		if total.skipped == nil {
-			total.skipped = make(map[service.DetectorSkipReason]int)
-		}
-		total.skipped[event.SkipReason]++
-		return
-	}
-	total.executed++
-	if event.Findings == nil {
-		total.unknownResults++
-		return
-	}
-	total.findings += *event.Findings
-}
-
-func (s Lens) detectorObserver(ctx context.Context, policy service.DetectorPolicy) (func(service.DetectorExecution), func()) {
-	if !slog.Default().Enabled(ctx, slog.LevelDebug) {
-		return s.observe, func() {
-			// With debug logging disabled, there are no execution totals to report.
-		}
-	}
-	slog.DebugContext(ctx, "detector selection",
-		"scan_source", policy.Source, "explicit", policy.Explicit, "detectors", policy.Requested,
-		"tls_config", policy.TrackTLSConfig && s.config.Filesystem.TLSConfig)
-
-	totals := make(map[model.DetectorName]detectorRunStats)
-	observe := func(event service.DetectorExecution) {
-		total := totals[event.Detector]
-		total.record(event)
-		totals[event.Detector] = total
-		if s.observe != nil {
-			s.observe(event)
-		}
-	}
-	report := func() {
-		for name, total := range totals {
-			var findings any
-			if total.executed > total.unknownResults {
-				findings = total.findings
-			}
-			slog.DebugContext(ctx, "detector execution",
-				"scan_source", policy.Source, "detector", name, "executed", total.executed,
-				"findings", findings, "unknown_results", total.unknownResults, "skipped", total.skipped)
-		}
-	}
-	return observe, report
+func entryAnalysisSizeLimit(err error) bool {
+	return errors.Is(err, tlsconfig.ErrLimit)
 }

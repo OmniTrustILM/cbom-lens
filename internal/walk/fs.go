@@ -26,6 +26,11 @@ func Roots(ctx context.Context, counter *stats.Stats, roots ...*os.Root) iter.Se
 	}
 }
 
+// WithFilesystemVisit counts visits before inspecting directory entries. Returning false ends the walk.
+func WithFilesystemVisit(visit func() bool) Option {
+	return func(options *zipGlobs) { options.visitFilesystem = visit }
+}
+
 // Root walks a borrowed filesystem root with the supplied options.
 func Root(ctx context.Context, counter *stats.Stats, root *os.Root, opts ...Option) iter.Seq2[model.Entry, error] {
 	scope := root.Name()
@@ -50,7 +55,7 @@ func walkFS(ctx context.Context, counter *stats.Stats, root fs.FS, name, scope s
 
 	return func(yield func(model.Entry, error) bool) {
 		fn := func(path string, d fs.DirEntry, err error) error {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || globs.visitFilesystem != nil && !globs.visitFilesystem() {
 				return fs.SkipAll
 			}
 			entry := fsEntry{

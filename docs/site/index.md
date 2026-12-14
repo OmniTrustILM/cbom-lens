@@ -10,6 +10,7 @@ CBOM Lens inventories cryptographic assets and writes a CycloneDX Cryptographic 
 
 | If you want to | Start here |
 | --- | --- |
+| Deploy a reduced offline filesystem scanner on Linux | [Lightweight offline sensor](lightweight-sensor.md) |
 | Choose scan inputs and supported content detectors | [Configure a scan](scanning-sources.md#configure-a-scan) |
 | Inventory TLS profiles and listener bindings from an offline F5 BIG-IP export | [Offline appliance TLS configuration](appliance-tls.md) |
 | Look up CLI flags, fields, defaults, and path resolution | [Configuration reference](configuration.md) |

@@ -5,6 +5,7 @@ Start with the [operator guide](site/index.md) or go directly to the [quickstart
 ## Operator guides
 
 - [Scanning sources](site/scanning-sources.md)
+- [Lightweight offline sensor](site/lightweight-sensor.md)
 - [Import external observations](observation-import.md)
 - [Configuration reference](site/configuration.md)
 - [Scanning modes](site/scanning-modes.md)
