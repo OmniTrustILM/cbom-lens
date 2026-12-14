@@ -186,6 +186,10 @@ Each occurrence identifies the source file under the authorized filesystem root,
 
 Each position has a root-relative `file`, a `section`, and a one-based `line` when available.
 
+## Appliance TLS configuration evidence
+
+Current source builds add `cbom-lens:appliance-tls:export:v1` to `metadata.properties` when an offline appliance scan returns configuration evidence. The property has the same structure in CycloneDX 1.6 and 1.7. [Recover listener, profile, and certificate references](appliance-tls.md#read-the-cbom-evidence).
+
 ## Post-quantum algorithms
 
 Lens recognizes ML-DSA, SLH-DSA, ML-KEM, XMSS, XMSS-MT, and HSS-LMS in supported artifacts. For example, an ML-DSA-65 algorithm component can carry OID `2.16.840.1.101.3.4.3.18`, parameter set `65`, and NIST quantum security category `3`. With the [ILM extension](integration-ilm.md#ilm-extension), its properties can also include private and public key sizes and signature size. ML-KEM carries a ciphertext size in place of a signature size. The [PQC support reference](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/pqc-support.md) lists recognized OIDs, supported encodings, field values, and coverage limits.

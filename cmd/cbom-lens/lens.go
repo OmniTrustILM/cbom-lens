@@ -66,6 +66,9 @@ func newLens(ctx context.Context, counter *stats.Stats, config model.Scan, newLe
 	if err := config.TLSRecords.Validate(); err != nil {
 		return Lens{}, err
 	}
+	if err := config.ApplianceTLS.Validate(); err != nil {
+		return Lens{}, err
+	}
 	targets, err := config.Ports.TargetPrefixes()
 	if err != nil {
 		return Lens{}, err
@@ -147,6 +150,9 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 	}
 	b.WithImageSubject(s.config.CanInferImageSubject())
 	b.WithSourceMetadata(s.metadataSourceIDs())
+	if err := s.addApplianceTLS(ctx, b); err != nil {
+		return err
+	}
 	probe, cleanup := s.initPortProbe(ctx)
 	if cleanup != nil {
 		defer cleanup()

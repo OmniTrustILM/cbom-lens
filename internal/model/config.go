@@ -50,20 +50,21 @@ const (
 
 // Scan is a scanning related config
 type Scan struct {
-	Version    int           `json:"version"` // fixed 0 for now
-	Filesystem Filesystem    `json:"filesystem"`
-	Containers Containers    `json:"containers"`
-	Ports      Ports         `json:"ports"`
-	Registry   Registry      `json:"registry"`
-	TLSRecords *TLSRecords   `json:"tls_records,omitempty" yaml:"tls_records,omitempty"`
-	Service    ServiceFields `json:"service"`
-	CBOM       CBOM          `json:"cbom"`
+	Version      int           `json:"version"` // fixed 0 for now
+	Filesystem   Filesystem    `json:"filesystem"`
+	Containers   Containers    `json:"containers"`
+	Ports        Ports         `json:"ports"`
+	Registry     Registry      `json:"registry"`
+	ApplianceTLS *ApplianceTLS `json:"appliance_tls,omitempty" yaml:"appliance_tls,omitempty"`
+	TLSRecords   *TLSRecords   `json:"tls_records,omitempty" yaml:"tls_records,omitempty"`
+	Service      ServiceFields `json:"service"`
+	CBOM         CBOM          `json:"cbom"`
 }
 
 // CanInferImageSubject limits inference to one explicitly selected input image.
 func (s Scan) CanInferImageSubject() bool {
 	if s.CBOM.Subject != nil || !s.Containers.Enabled || len(s.Containers.Config) != 1 ||
-		s.Filesystem.Enabled || s.Ports.Enabled || s.Registry.Enabled || s.TLSRecords != nil {
+		s.Filesystem.Enabled || s.Ports.Enabled || s.Registry.Enabled || s.TLSRecords != nil || s.ApplianceTLS != nil {
 		return false
 	}
 	source := s.Containers.Config[0]
@@ -72,14 +73,15 @@ func (s Scan) CanInferImageSubject() bool {
 
 // Config is a supervisor + scan related config
 type Config struct {
-	Version    int         `json:"version"` // fixed 0 for now
-	Filesystem Filesystem  `json:"filesystem"`
-	Containers Containers  `json:"containers"`
-	Ports      Ports       `json:"ports"`
-	Registry   Registry    `json:"registry"`
-	TLSRecords *TLSRecords `json:"tls_records,omitempty" yaml:"tls_records,omitempty"`
-	Service    Service     `json:"service"`
-	CBOM       CBOM        `json:"cbom"`
+	Version      int           `json:"version"` // fixed 0 for now
+	Filesystem   Filesystem    `json:"filesystem"`
+	Containers   Containers    `json:"containers"`
+	Ports        Ports         `json:"ports"`
+	Registry     Registry      `json:"registry"`
+	ApplianceTLS *ApplianceTLS `json:"appliance_tls,omitempty" yaml:"appliance_tls,omitempty"`
+	TLSRecords   *TLSRecords   `json:"tls_records,omitempty" yaml:"tls_records,omitempty"`
+	Service      Service       `json:"service"`
+	CBOM         CBOM          `json:"cbom"`
 }
 
 // Filesystem scanning settings.
@@ -259,6 +261,7 @@ func (c Config) IsZero() bool {
 		c.Ports.IsZero() &&
 		c.Registry.IsZero() &&
 		c.TLSRecords == nil &&
+		c.ApplianceTLS == nil &&
 		c.Service.IsZero()
 }
 
@@ -494,11 +497,12 @@ func loadConfigFromFile1[PT configPT](path string, pt PT, schema cue.Value) erro
 	var filesystem *Filesystem
 	var containers ContainersConfig
 	var tlsRecords *TLSRecords
+	var applianceTLS *ApplianceTLS
 	switch cfg := any(pt).(type) {
 	case *Scan:
-		filesystem, containers, tlsRecords = &cfg.Filesystem, cfg.Containers.Config, cfg.TLSRecords
+		filesystem, containers, tlsRecords, applianceTLS = &cfg.Filesystem, cfg.Containers.Config, cfg.TLSRecords, cfg.ApplianceTLS
 	case *Config:
-		filesystem, containers, tlsRecords = &cfg.Filesystem, cfg.Containers.Config, cfg.TLSRecords
+		filesystem, containers, tlsRecords, applianceTLS = &cfg.Filesystem, cfg.Containers.Config, cfg.TLSRecords, cfg.ApplianceTLS
 	default:
 		return fmt.Errorf("unsupported config type %T", any(pt))
 	}
@@ -507,6 +511,9 @@ func loadConfigFromFile1[PT configPT](path string, pt PT, schema cue.Value) erro
 	containers.resolveLocalPaths(root)
 	if tlsRecords != nil && !filepath.IsAbs(tlsRecords.Path) {
 		tlsRecords.Path = filepath.Join(root, tlsRecords.Path)
+	}
+	if applianceTLS != nil && !filepath.IsAbs(applianceTLS.Path) {
+		applianceTLS.Path = filepath.Join(root, applianceTLS.Path)
 	}
 	return nil
 }
@@ -559,7 +566,7 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 	var scan Scan
 	switch cfg := any(pt).(type) {
 	case *Config:
-		scan = Scan{CBOM: cfg.CBOM, Ports: cfg.Ports, Filesystem: cfg.Filesystem, Containers: cfg.Containers, Registry: cfg.Registry, TLSRecords: cfg.TLSRecords}
+		scan = Scan{CBOM: cfg.CBOM, Ports: cfg.Ports, Filesystem: cfg.Filesystem, Containers: cfg.Containers, Registry: cfg.Registry, TLSRecords: cfg.TLSRecords, ApplianceTLS: cfg.ApplianceTLS}
 	case *Scan:
 		scan = *cfg
 	}
@@ -575,6 +582,9 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 	if err := scan.TLSRecords.Validate(); err != nil {
 		return err
 	}
+	if err := scan.ApplianceTLS.Validate(); err != nil {
+		return err
+	}
 	_, err = scan.Ports.TargetPrefixes()
 	return err
 }
@@ -582,6 +592,8 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 func configValidationError(err error, config, schema cue.Value) error {
 	for _, issue := range cueerrors.Errors(err) {
 		switch path := normalizePath(issue.Path()); {
+		case path == "appliance_tls" || strings.HasPrefix(path, "appliance_tls."):
+			return errors.New("appliance_tls requires a local file path in appliance_tls.path")
 		case path == "tls_records" || path == "tls_records.path":
 			return errors.New("tls_records requires a local file path in tls_records.path")
 		case path == "tls_records.format":

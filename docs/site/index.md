@@ -10,7 +10,8 @@ CBOM Lens inventories cryptographic assets and writes a CycloneDX Cryptographic 
 
 | If you want to | Start here |
 | --- | --- |
-| Inventory host directories, container images, TCP endpoints, or Registry keys | [Scanning sources](scanning-sources.md) |
+| Choose scan inputs and supported content detectors | [Configure a scan](scanning-sources.md#configure-a-scan) |
+| Inventory TLS profiles and listener bindings from an offline F5 BIG-IP export | [Offline appliance TLS configuration](appliance-tls.md) |
 | Look up CLI flags, fields, defaults, and path resolution | [Configuration reference](configuration.md) |
 | Run a one-shot scan, set a schedule, or let OmniTrust ILM Core trigger scans | [Scanning modes](scanning-modes.md) |
 | Publish results to CBOM Repository or run a discovery from ILM Core | [ILM and CBOM Repository integration](integration-ilm.md) |

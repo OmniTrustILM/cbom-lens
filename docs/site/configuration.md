@@ -6,12 +6,14 @@ sidebar_position: 4
 
 ## CLI commands
 
+Use `cbom-lens run --config PATH` for the YAML-based workflow across sources. The configuration selects inputs and supported detectors, when Lens runs, and where the CBOM goes. [Configure a scan](scanning-sources.md#configure-a-scan).
+
 | Command or flag | Behavior |
 | --- | --- |
 | `cbom-lens run` | Read a YAML configuration and start the configured [scanning mode](scanning-modes.md). |
 | `cbom-lens run --config PATH` | Select a configuration file. Use `-` to read YAML from standard input. |
-| `cbom-lens scan-image PATH` | Scan an OCI layout directory, OCI layout tar, or saved image archive offline and write the CBOM to stdout. Use `run --config` for YAML-based scans. |
-| `cbom-lens scan-image --registry REFERENCE` | Scan one [registry image](scanning-sources.md#registry-images) by explicit tag or digest over HTTPS and write the CBOM to stdout. |
+| `cbom-lens scan-image PATH` | Current source builds. Shortcut for scanning one OCI layout directory, OCI layout tar, or saved image archive with the default content detectors and stdout output. |
+| `cbom-lens scan-image --registry REFERENCE` | Current source builds. Shortcut for scanning one [registry image](scanning-sources.md#registry-images) over HTTPS by explicit tag or digest, with the default content detectors and stdout output. |
 | `scan-image --reference REF` | Select an image by reference or digest within a local layout or archive. With `--registry`, supply the reference as the positional argument. |
 | `scan-image --platform PLATFORM` | Select an image matching `os/architecture` or `os/architecture/variant`. Applies to local and registry image inputs. |
 | `--verbose` | Enable debug logs even if `service.verbose` is false. See [logging](troubleshooting.md#logging). |
@@ -38,10 +40,11 @@ Lens validates YAML using its embedded CUE schema, decodes the fields, and expan
 | `version` | Configuration version, fixed at the integer `0`. Defaults to `0` when omitted. |
 | `service` | Optional service settings. Omit to use manual mode with default destinations and logging. |
 | `filesystem`, `containers`, `ports`, `registry` | Optional source objects. Each source's `enabled` flag defaults to `false`. |
-| `tls_records` | Optional [offline TLS source](#tls-connection-records) for Zeek JSON logs, packet captures, or CBOM Lens JSONL exports. |
+| `tls_records` | Current source builds. Optional [offline TLS source](#tls-connection-records) for Zeek JSON logs, packet captures, or CBOM Lens JSONL exports. |
+| `appliance_tls` | Current source builds. Optional [offline appliance TLS export](#appliance-tls-exports). |
 | `cbom` | Optional output-format object. |
 
-See [Scanning sources](scanning-sources.md) for examples. The [manual YAML example](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/manual-config.yaml) shows how the sections fit together.
+See [Scanning sources](scanning-sources.md#configure-a-scan) for examples and [content detectors](scanning-sources.md#content-detectors) for supported lists and inheritance. The [manual YAML example](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/manual-config.yaml) shows how the sections fit together.
 
 ## Service
 
@@ -78,7 +81,7 @@ The [integration guide](integration-ilm.md) shows a full discovery configuration
 
 ### TLS configuration files
 
-Set `filesystem.tls_config: true` together with `filesystem.enabled: true` to inventory section-based OpenSSL TLS settings. The option defaults to `false`. Lens looks for regular files with case-insensitive `.cnf` or `.conf` suffixes in the selected filesystem roots. A file qualifies when its default section's `openssl_conf` assignment leads to a section containing `ssl_conf`.
+In current source builds, set `filesystem.tls_config: true` together with `filesystem.enabled: true` to inventory section-based OpenSSL TLS settings. The option defaults to `false`. Lens looks for regular files with case-insensitive `.cnf` or `.conf` suffixes in the selected filesystem roots. A file qualifies when its default section's `openssl_conf` assignment leads to a section containing `ssl_conf`.
 
 Lens processes literal includes in place in the configured root, with slash-separated paths relative to that root. Include filenames can use any suffix. Absolute paths, parent traversal, and symlinks that escape the root are rejected. Cycles, missing includes, and parser limits can leave partial findings. Later assignments take precedence within the selected sections.
 
@@ -98,7 +101,7 @@ The resulting CBOM records configured bounds, cipher suites and groups with thei
 | `config[].path` | Required directory or archive path for `local`. Relative paths start beside the configuration file, or in the process working directory when YAML comes from stdin. |
 | `config[].reference` | Optional reference or digest for `local`. Required explicit tag or digest reference for `registry`. See the [registry reference syntax](scanning-sources.md#registry-images). |
 | `config[].platform` | Optional `os/architecture` or `os/architecture/variant` selector for `local` and `registry`. Supply it when the reference otherwise matches multiple images. |
-| `config[].detectors` | Optional list for this source. An omitted list inherits `containers.detectors`. An explicit `[]` disables byte analysis. |
+| `config[].detectors` | Optional detector override for this image source. See [detector selection](scanning-sources.md#content-detectors) for omitted and empty lists. |
 
 Omit `host` and `images` for `local` and `registry`. Use `path` only for `local`. [Container image examples](scanning-sources.md#container-images).
 
@@ -116,6 +119,10 @@ If the engine uses client TLS settings from `DOCKER_CERT_PATH` or `DOCKER_TLS_VE
 
 See [TCP endpoints](scanning-sources.md#tcp-endpoints) for backend selection, compatibility, and target examples.
 
+## Appliance TLS exports
+
+Current source builds accept one regular local F5 BIG-IP TLS configuration snapshot at `appliance_tls.path`. A relative path uses the configuration file’s directory, or the process working directory when YAML comes from stdin. Omit other scan sources for an appliance-only import. [Snapshot schema and scan example](appliance-tls.md).
+
 ## TLS connection records
 
 Include `tls_records` to import one offline file. See [Offline TLS connection records](scanning-sources.md#offline-tls-connection-records) for scan examples and evidence limits.
@@ -131,7 +138,7 @@ Include `tls_records` to import one offline file. See [Offline TLS connection re
 
 Omit `listener`, `side`, `source`, and `scope` for Lens JSONL. Aliases use 1–128 ASCII letters, digits, dots, underscores, or hyphens, beginning with a letter or digit. Choose values suitable for publication in the CBOM.
 
-`tls_records` selects its own format reader. Set [`detectors`](scanning-sources.md#content-detectors) only on filesystem, image, and Registry sources. Their policies apply independently of the records import, and all enabled sources contribute to the same CBOM. Configure `tls_records` alone to run an offline records-only scan.
+`tls_records` selects its own format reader. A records-only offline run uses this source and a [local output destination](#output-destinations).
 
 ## Registry
 

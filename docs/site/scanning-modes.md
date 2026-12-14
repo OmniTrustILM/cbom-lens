@@ -4,6 +4,8 @@ sidebar_position: 5
 
 # Scanning modes
 
+Start Lens with `cbom-lens run --config scan.yaml` in each mode. Choose `service.mode` to control when it starts a scan. Configure the [sources and supported content detectors](scanning-sources.md#configure-a-scan) and [output destinations](configuration.md#output-destinations) separately. Discovery has additional requirements for connecting to ILM Core.
+
 | Set `service.mode` to | When a scan starts |
 | --- | --- |
 | `manual` | Once per invocation. |
@@ -12,7 +14,7 @@ sidebar_position: 5
 
 ## Manual mode
 
-Use manual mode for a one-shot scan, CI job, or an external scheduler. For example, scan a container image in CI before deployment, or generate CBOMs before and after a change to compare the observed assets. Start with the [filesystem quickstart](quickstart.md) and add your [scan sources](scanning-sources.md). CBOM Lens exits after publishing the result of a successful scan. An upload error is returned in manual mode.
+Use manual mode for a one-shot scan, CI job, or an external scheduler. For example, scan a container image in CI before deployment, or generate CBOMs before and after a change to compare the observed assets. Start with the [quickstart](quickstart.md) or select a [source example](scanning-sources.md#configure-a-scan). After a successful scan, Lens writes or uploads the CBOM according to the configured destination and exits. An upload error is returned in manual mode.
 
 ## Timer mode
 

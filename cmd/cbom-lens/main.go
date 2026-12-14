@@ -144,14 +144,15 @@ func doScan(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("loading config fail: %w", errors.Join(err, fallbackErr))
 		}
 		config = model.Scan{
-			Version:    0,
-			Filesystem: serviceConfig.Filesystem,
-			Containers: serviceConfig.Containers,
-			Ports:      serviceConfig.Ports,
-			Registry:   serviceConfig.Registry,
-			TLSRecords: serviceConfig.TLSRecords,
-			Service:    serviceConfig.Service.ServiceFields,
-			CBOM:       serviceConfig.CBOM,
+			Version:      0,
+			Filesystem:   serviceConfig.Filesystem,
+			Containers:   serviceConfig.Containers,
+			Ports:        serviceConfig.Ports,
+			Registry:     serviceConfig.Registry,
+			TLSRecords:   serviceConfig.TLSRecords,
+			ApplianceTLS: serviceConfig.ApplianceTLS,
+			Service:      serviceConfig.Service.ServiceFields,
+			CBOM:         serviceConfig.CBOM,
 		}
 	}
 
@@ -218,12 +219,13 @@ func doRun(cmd *cobra.Command, args []string) error {
 		errChan <- supervisor.Do(ctx)
 	}()
 	supervisor.AddJob(ctx, configPath, model.Scan{
-		Version:    0,
-		Filesystem: config.Filesystem,
-		Containers: config.Containers,
-		Ports:      config.Ports,
-		Registry:   config.Registry,
-		TLSRecords: config.TLSRecords,
+		Version:      0,
+		Filesystem:   config.Filesystem,
+		Containers:   config.Containers,
+		Ports:        config.Ports,
+		Registry:     config.Registry,
+		TLSRecords:   config.TLSRecords,
+		ApplianceTLS: config.ApplianceTLS,
 		Service: model.ServiceFields{
 			Verbose: flagVerbose || config.Service.Verbose,
 			Log:     config.Service.Log,

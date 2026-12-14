@@ -1,6 +1,6 @@
 # Extending Detectors
 
-Detectors are the core abstraction for finding cryptographic assets in CBOM-Lens. This document explains how they work and how to add new ones.
+CBOM Lens uses content detectors to inspect eligible entries from filesystem, container image and Windows Registry sources. Sources supply the input and its provenance. Users select the supported detectors in the scan YAML. [Operator workflow and selection rules](site/scanning-sources.md#configure-a-scan).
 
 For an architectural overview, see [Architecture](architecture.md). For general development workflow, see the [Development guide](development.md).
 
@@ -8,7 +8,7 @@ For an architectural overview, see [Architecture](architecture.md). For general 
 
 ## 1. Detector interface
 
-Detectors implement a common interface (simplified here):
+The [`service.Detector` interface](../internal/service/scan.go) accepts an entry's bytes and logical location.
 
 ```go
 type Detector interface {
@@ -16,29 +16,20 @@ type Detector interface {
 }
 ```
 
-Where:
+Treat `b` as immutable and honor cancellation. Detectors can run concurrently. Use `path` as a logical label, for example in allowlist or ignore rules.
 
-- `ctx` – Go `context.Context` for cancellation and timeouts.
-- `b` – raw bytes from the scanned source (file contents, etc.).
-- `path` – logical path of the scanned item (filesystem path, image path, etc.).
-- Return value – a slice of `model.Detection` objects or an error.
-
-`Detection` (from `internal/model/detection.go`) contains:
-
-- `Path` – where the detection was made.
-- `Components` – a list of CycloneDX components describing the discovered assets.
-- `Dependencies` – dependency links between components.
+A [`model.Detection`](../internal/model/detection.go) can carry `Location`, CycloneDX `Components`, `Dependencies`, and `Observations` that describe the source and evidence. Built-in detectors dispatched under a source policy also expose `Name() model.DetectorName`. [Policy dispatch](../internal/service/detector_execution.go).
 
 ---
 
 ## 2. Existing detectors
 
-CBOM-Lens ships with several built-in detectors, for example:
+The [`contentDetectors` function](../cmd/cbom-lens/lens_detectors.go) in the scan process constructs the adapters that requested sources need. Each source applies its own effective detector selection.
 
-- `x509.Detector` – detects X.509 certificates and keys.
-- Gitleaks-based detector – detects secrets (tokens, passwords, etc.) using gitleaks rules.
+- `x509` adapts [`x509.Scanner`](../internal/scanner/x509/x509.go) and converts certificate hits to detections.
+- `pem` and `leaks` use the generic adapter and convert parsed results with [`internal/cdxprops`](../internal/cdxprops/).
 
-These are wired in `cmd/cbom-lens/main.go`, where a list of detectors is constructed and passed to the scan logic.
+JVM policy and filesystem OpenSSL configuration analysis run as entry analyses. Live TCP discovery, saved TLS connection records and appliance configuration exports use their source's probes or reader. [Detector and source flow](architecture.md#4-detector-interface).
 
 ---
 
@@ -46,83 +37,35 @@ These are wired in `cmd/cbom-lens/main.go`, where a list of detectors is constru
 
 ### 3.1 Implement the interface
 
-Create a new package under `internal/scanner/` (or an appropriate subdirectory) and implement the `Detector` interface:
-
-```go
-package mydetector
-
-import (
-    "context"
-
-    "github.com/OmniTrustILM/cbom-lens/internal/model"
-)
-
-type Detector struct {
-    // configuration and dependencies
-}
-
-func (d *Detector) Detect(ctx context.Context, b []byte, path string) ([]model.Detection, error) {
-    // Inspect b, build one or more model.Detection values, and return them.
-}
-```
+Put a byte parser under [`internal/scanner`](../internal/scanner/) and return typed findings. Use the existing [generic adapter and converter](../cmd/cbom-lens/lens.go) when one scanner result maps to one detection. Follow the X.509 adapter when a scanner result contains multiple separate hits.
 
 ### 3.2 Register the detector
 
-In `cmd/cbom-lens/main.go`, add your detector to the list of detectors that are passed to the scan logic:
-
-```go
-func init() {
-    // ...existing code...
-
-    // configure default detectors
-    leaks, err := gitleaks.NewDetector()
-    if err != nil {
-        panic(err)
-    }
-
-    detectors = []scan.Detector{
-        x509.Detector{},
-        leaks,
-        // add your detector here, e.g.:
-        // mydetector.Detector{},
-    }
-}
-```
-
-Ensure your new detector type satisfies the `scan.Detector` interface.
+Give the adapter a stable `model.DetectorName`. Wire it through [`contentDetectors`](../cmd/cbom-lens/lens_detectors.go) and update [detector selection and validation](../internal/model/detector_config.go) for the applicable sources. Check how the new detector affects dispatch order, explicit selections, and the behavior of configurations with no detector list.
 
 ### 3.3 Add tests
 
-- Add unit tests for your detector in the same package.
-- Use fixtures under `testing/` or add new ones as needed.
-- Verify that your detector produces expected components and dependencies.
+- Test the parser with representative inputs and verify the resulting components and evidence.
+- Test source eligibility and the user-facing configuration path, including applicable inheritance and default behavior.
 
 ---
 
 ## 4. Best practices
 
-- **Performance** – avoid reading the same data multiple times; reuse parsed structures where possible.
-- **False positives** – balance detection sensitivity with accuracy; prefer explicit rules over overly broad heuristics.
-- **Error handling** – return errors only for truly exceptional conditions; skip files that are clearly not relevant without failing the entire scan.
-- **Logging** – keep logging in detectors minimal and let the higher layers handle structured logging where possible.
+- Reuse shared parsers and parsed structures where possible.
+- Prefer explicit detection rules over broad heuristics.
+- Return an empty result for irrelevant entries and an error for analysis failures.
+- Use the existing execution logging and omit sensitive values.
 
 ---
 
 ## 5. Extending CBOM modeling
 
-If your detector introduces new kinds of cryptographic assets or properties:
-
-- Extend the modeling in `internal/bom` or related packages as appropriate.
-- Ensure CBOM components follow CycloneDX 1.6 conventions.
-- Add properties or `cryptoProperties` fields where needed to describe new asset types.
-
-For examples, see how algorithms and PQC assets are modelled and described in the [CBOM output format guide](site/cbom-format.md).
+Convert findings in [`internal/cdxprops`](../internal/cdxprops/) and use [`internal/bom`](../internal/bom/) to build and validate reports. Preserve source evidence and check the emitted result in both supported CycloneDX versions, 1.6 and 1.7. [CBOM output format](site/cbom-format.md).
 
 ---
 
 ## 6. Next steps
 
-- Explore existing detectors in `internal/scanner/` for concrete examples.
-- Adjust configuration or schema if your detector requires new config fields (see the CUE schema [config.cue](../internal/model/config.cue) and the [Configuration reference](site/configuration.md)).
-- Add or update documentation when new detector types or capabilities are introduced.
-- For how algorithms and PQC assets are modelled in CBOMs, see [CBOM output format](site/cbom-format.md).
+- See the [CUE schema](../internal/model/config.cue) and [configuration reference](site/configuration.md) when adding or modifying configuration fields.
+- Update the [supported detector list](site/scanning-sources.md#content-detectors) when capabilities change.

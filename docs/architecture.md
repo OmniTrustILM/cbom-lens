@@ -24,8 +24,8 @@ CBOM-Lens is a single binary that operates in two cooperating roles when you run
 ### Scan responsibilities
 
 - Receive scan configuration from the supervisor via stdin.
-- Perform the actual scanning (filesystem, containers, ports) using configured detectors.
-- Emit detections and results to stdout.
+- Read inputs selected by the scan configuration and apply the relevant detector policy, reader or protocol probe.
+- Build and validate the CycloneDX CBOM and write it to stdout.
 - Write errors to stderr.
 
 The supervisor and scan communicate purely over stdin/stdout, which keeps the design portable across platforms.
@@ -39,16 +39,10 @@ The supervisor and scan communicate purely over stdin/stdout, which keeps the de
 
 - `internal/model/`
   - Configuration models (`Config`, `Scan`) and detection types.
-  - `Detection` structure:
-    - Path.
-    - Components (CycloneDX components).
-    - Dependencies.
+  - `Detection` can carry the input location, CycloneDX components and dependencies, and observations that identify the source and evidence.
 
 - `internal/scanner/`
-  - Implementations of the `scan.Detector` interface for various artifact types:
-    - `gitleaks` – secret detection.
-    - `x509` – certificates and keys.
-    - Additional detectors can be added here.
+  - Content parsers such as `gitleaks`, `pem` and `x509`, and source-specific readers and analysis such as appliance TLS, OpenSSL configuration and JVM policy.
 
 - `internal/walk/`
   - Filesystem and container image traversal.
@@ -75,9 +69,9 @@ There are two main configuration objects:
 
 1. **Config** (`model.Config`, CUE `#Config`)
    - Represents the full configuration for the supervisor and scan.
-   - Includes service-level fields (mode, repository, server, schedule) and scan-related sections (filesystem, containers, ports).
+   - Includes service settings and the [scan source sections](site/scanning-sources.md#configure-a-scan).
 
-2. **Scan** (`model.Scan`, CUE `#Scan`)
+2. **Scan** (`model.Scan`, CUE `#ScanConfig`)
    - Represents the subset of configuration used for actual scans.
    - Focuses on scan-related fields, decoupled from long-lived supervisor settings.
 
@@ -91,29 +85,9 @@ The split allows:
 
 ## 4. Detector interface
 
-Detectors encapsulate logic for discovering cryptographic assets in specific types of data.
+Content detectors implement [`service.Detector`](../internal/service/scan.go). They receive eligible entry bytes and a logical input location and return [`model.Detection`](../internal/model/detection.go) values. In the scan process, [`contentDetectors`](../cmd/cbom-lens/lens_detectors.go) constructs the requested adapters and each source applies its effective [detector policy](../internal/service/detector_execution.go). `internal/cdxprops` converts parsed findings to components and source observations.
 
-Conceptually:
-
-- `Detection` (from `internal/model/detection.go`) contains:
-  - `Path` – where the detection came from (file, image path, etc.).
-  - `Components` – list of CycloneDX components.
-  - `Dependencies` – component dependencies.
-
-- `Detector` (from `internal/scanner` or `internal/scan`) has the shape:
-
-  ```go
-  type Detector interface {
-      Detect(ctx context.Context, b []byte, path string) ([]model.Detection, error)
-  }
-  ```
-
-Existing detectors are wired in `cmd/cbom-lens/main.go`, for example:
-
-- `x509.Detector{}` – certificate and key detection.
-- `gitleaks.NewDetector()` – secret detection based on gitleaks rules.
-
-See `extending-detectors.md` for how to add and register new detectors.
+Source-specific analysis follows the same configuration-to-CBOM flow. The filesystem source can enable OpenSSL configuration analysis, and filesystem and image sources can select JVM policy analysis. TCP endpoints use protocol probes. Saved TLS records and appliance exports use their format readers. [Extending detectors](extending-detectors.md) · [Operator workflow](site/scanning-sources.md#configure-a-scan).
 
 ---
 
@@ -125,17 +99,14 @@ See `extending-detectors.md` for how to add and register new detectors.
 
 2. **Supervisor setup**
    - Logging, repository, and mode-specific resources are initialized.
-   - Detectors are constructed and registered.
 
 3. **Scan execution**
-   - The supervisor spawns a `_scan` subprocess.
-   - Configuration relevant to the scan is sent to `_scan` via stdin.
-   - `_scan` walks filesystems, images, and ports, invoking detectors.
+   - The supervisor spawns a `_scan` subprocess and sends the scan configuration over stdin.
+   - The subprocess constructs the requested content detectors and runs the configured sources, applying their detector policies, readers or probes.
+   - The subprocess builds and validates the selected CycloneDX version with `internal/bom` and emits the complete CBOM.
 
 4. **Result handling**
-   - `_scan` produces a set of detections.
-   - The supervisor collects detections and builds a CBOM using `internal/bom` utilities.
-   - The CBOM is written to stdout, a directory, and/or uploaded to a repository.
+   - The supervisor receives the CBOM from the subprocess and writes it to stdout or a configured directory, repository, or both.
 
 5. **Repeat or exit**
    - In `manual` mode, the process exits after the scan.

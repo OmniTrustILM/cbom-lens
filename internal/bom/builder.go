@@ -33,6 +33,7 @@ type Builder struct {
 	occurrenceKeys    map[string]map[occurrenceKey]struct{}
 	sourceMetadata    map[cdx.Property]struct{}
 	jvmPolicy         jvmPolicyProperties
+	applianceTLS      []cdx.Property
 	services          map[string]cdx.Service
 	dependencies      map[string]*[]string
 	// rels are crypto relationships a converter stated outright, keyed by the
@@ -562,8 +563,13 @@ func (b *Builder) model(ctx context.Context) cbom.BOMModel {
 		Subject:          subject,
 		GeneratorVersion: b.generatorVersion,
 		StatsProps:       statsProps,
-		SourceProps:      append(b.sourceProperties(), b.jvmPolicy.metadata...),
+		SourceProps:      slices.Concat(b.sourceProperties(), b.jvmPolicy.metadata, b.applianceTLS),
 	}
+}
+
+// WithApplianceTLS supplies configuration evidence from one offline appliance export.
+func (b *Builder) WithApplianceTLS(property cdx.Property) {
+	b.applianceTLS = []cdx.Property{property}
 }
 
 // cryptoRels derives version-neutral crypto relationships from the embedded
