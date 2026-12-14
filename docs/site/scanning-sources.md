@@ -206,6 +206,8 @@ To use the native scanner in a bundled build, remove `ports.binary` or set it to
 
 Point `tls_records.path` at a regular local file. CBOM Lens accepts Zeek JSON `ssl.log`, uncompressed pcap and pcapng, or a JSON Lines export using its own versioned [record schema and examples](https://github.com/OmniTrustILM/cbom-lens/blob/main/internal/tlsrecords/README.md). Zeek logs and packet captures are read directly using the same offline scan command.
 
+Use the [capture-tool workflows](https://github.com/OmniTrustILM/cbom-lens/tree/main/integrations/capture-workflows) to generate a CBOM from a saved file in Wireshark, a completed tcpdump capture, or a rotated Zeek TLS log.
+
 Keep the other source sections omitted for a records-only scan. The [TLS connection records configuration](configuration.md#tls-connection-records) describes every setting, including relative paths and format detection.
 
 ```yaml
