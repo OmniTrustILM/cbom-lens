@@ -146,14 +146,9 @@ func scanSensor(parent context.Context, config model.Config, limits sensorLimits
 	}
 	builder.WithSourceMetadata(model.SourceID(lens.sourceID), "")
 
-	entries, evidenceRecords := 0, 0
-	visit := walk.WithFilesystemVisit(func() bool {
-		if entries == limits.FilesystemEntries {
-			stop(fmt.Errorf("minimal profile filesystem entry limit exceeded (%d)", limits.FilesystemEntries))
-			return false
-		}
-		entries++
-		return true
+	evidenceRecords := 0
+	entryLimit := walk.WithFilesystemEntryLimit(limits.FilesystemEntries, func() {
+		stop(fmt.Errorf("minimal profile filesystem entry limit exceeded (%d)", limits.FilesystemEntries))
 	})
 	consume := func(detection model.Detection) error {
 		records := max(1, len(detection.Components)+len(detection.Dependencies)+len(detection.Observations)+len(detection.Rels))
@@ -166,7 +161,7 @@ func scanSensor(parent context.Context, config model.Config, limits sensorLimits
 		return nil
 	}
 	for _, source := range sources {
-		err := lens.scanFilesystem(ctx, source, nil, limits.Workers, consume, visit)
+		err := lens.scanFilesystem(ctx, source, nil, limits.Workers, consume, entryLimit)
 		if cause := context.Cause(ctx); cause != nil {
 			return nil, fmt.Errorf("minimal scan stopped: %w", cause)
 		}
