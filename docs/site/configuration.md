@@ -43,6 +43,7 @@ Lens validates YAML using its embedded CUE schema, decodes the fields, and expan
 | `ikev2` | Current source builds. Optional [IKEv2 proposal discovery](#ikev2-gateways) for explicitly configured UDP gateways. |
 | `tls_records` | Current source builds. Optional [offline TLS source](#tls-connection-records) for Zeek JSON logs, packet captures, or CBOM Lens JSONL exports. |
 | `appliance_tls` | Current source builds. Optional [offline appliance TLS export](#appliance-tls-exports). |
+| `external_observations.paths` | Optional list of one to 16 local [external observation JSON files](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/observation-import.md). Relative paths use the YAML file's directory, or the working directory when reading YAML from stdin. |
 | `cbom` | Optional output-format object. |
 
 See [Scanning sources](scanning-sources.md#configure-a-scan) for examples and [content detectors](scanning-sources.md#content-detectors) for supported lists and inheritance. The [manual YAML example](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/manual-config.yaml) shows how the sections fit together.

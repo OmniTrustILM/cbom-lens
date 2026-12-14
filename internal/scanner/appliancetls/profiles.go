@@ -9,31 +9,16 @@ import (
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 )
 
-type profile struct {
-	object
-	Side         model.ConnectionSide `json:"side"`
-	Parent       string               `json:"parent,omitempty"`
-	Settings     map[string]setting   `json:"settings,omitempty"`
-	Certificates []certificateBinding `json:"certificates,omitempty"`
-	Incomplete   bool                 `json:"incomplete,omitempty"`
-}
+type profile model.TLSConfigurationProfile
+type setting = model.TLSConfigurationSetting
+type certificateBinding = model.TLSConfigurationCertificateReference
 
-type setting struct {
-	Value    string `json:"value"`
-	Profile  string `json:"profile,omitempty"`
-	Position string `json:"position"`
-}
-
-type certificateBinding struct {
-	Ref      string `json:"ref"`
-	Profile  string `json:"profile,omitempty"`
-	Position string `json:"position"`
-}
-
-func resolve(input f5Export) Export {
+func resolve(input F5Snapshot) Export {
 	e := Export{
-		Format: input.Format, Source: input.Source, Revision: input.Revision,
-		DeclaredProfileFields: input.DeclaredProfileFields, Role: model.EvidenceConfiguration,
+		Format: input.Format, Source: input.Source,
+		TLSConfiguration: model.TLSConfiguration{
+			Revision: input.Revision, Role: model.EvidenceConfiguration, DeclaredProfileFields: input.DeclaredProfileFields,
+		},
 	}
 	certs := index(&e, input.Certificates.Items, "certificates", "certificate", "")
 	for _, ref := range slices.Sorted(maps.Keys(certs)) {
@@ -48,7 +33,7 @@ func resolve(input f5Export) Export {
 	return e
 }
 
-func resolveProfiles(e *Export, items []f5Profile, collection string, side model.ConnectionSide, certs map[string]definition[f5Object]) map[string]profile {
+func resolveProfiles(e *Export, items []F5Profile, collection string, side model.ConnectionSide, certs map[string]definition[F5Object]) map[string]profile {
 	indexed := index(e, items, collection, "profile", side)
 	out := make(map[string]profile, len(indexed))
 	for _, ref := range slices.Sorted(maps.Keys(indexed)) {
@@ -57,7 +42,7 @@ func resolveProfiles(e *Export, items []f5Profile, collection string, side model
 			out[ref] = profile{}
 			continue
 		}
-		p := profile{object: def.object, Side: side, Settings: make(map[string]setting)}
+		p := profile{TLSConfigurationObject: def.object, Side: side, Settings: make(map[string]setting)}
 		chain, complete := profileChain(e, def, side, indexed)
 		p.Incomplete = !complete
 		if len(chain) > 1 {
@@ -77,13 +62,13 @@ func resolveProfiles(e *Export, items []f5Profile, collection string, side model
 			}
 		}
 		out[ref] = p
-		e.Profiles = append(e.Profiles, p)
+		e.Profiles = append(e.Profiles, model.TLSConfigurationProfile(p))
 	}
 	return out
 }
 
-func profileChain(e *Export, def definition[f5Profile], side model.ConnectionSide, indexed map[string]definition[f5Profile]) ([]definition[f5Profile], bool) {
-	chain := []definition[f5Profile]{def}
+func profileChain(e *Export, def definition[F5Profile], side model.ConnectionSide, indexed map[string]definition[F5Profile]) ([]definition[F5Profile], bool) {
+	chain := []definition[F5Profile]{def}
 	seen := map[string]bool{def.Ref: true}
 	current := def
 	for current.raw.DefaultsFrom != "" && current.raw.DefaultsFrom != "none" {
@@ -91,7 +76,7 @@ func profileChain(e *Export, def definition[f5Profile], side model.ConnectionSid
 		position := current.Position + "/defaultsFrom"
 		parent, found := indexed[ref]
 		switch {
-		case !validRef(ref):
+		case !ValidF5Reference(ref):
 			addIssue(e, "invalid-parent", def.Ref, "", position, side)
 		case !found:
 			addIssue(e, "missing-parent", def.Ref, ref, position, side)
@@ -114,7 +99,7 @@ func profileChain(e *Export, def definition[f5Profile], side model.ConnectionSid
 
 var cipherExpression = regexp.MustCompile(`^[A-Za-z0-9!@+_=:., -]{1,256}$`)
 
-func (p *profile) takeSettings(e *Export, def definition[f5Profile], seen map[string]bool) {
+func (p *profile) takeSettings(e *Export, def definition[F5Profile], seen map[string]bool) {
 	raw := def.raw
 	for _, flag := range []struct {
 		name  string
@@ -132,11 +117,11 @@ func (p *profile) takeSettings(e *Export, def definition[f5Profile], seen map[st
 	}
 	p.takeSetting(e, def, seen, "ciphers", raw.Ciphers, cipherExpression.MatchString)
 	p.takeSetting(e, def, seen, "cipherGroup", raw.CipherGroup, func(value string) bool {
-		return value == "none" || validRef(value)
+		return value == "none" || ValidF5Reference(value)
 	})
 }
 
-func (p *profile) takeSetting(e *Export, def definition[f5Profile], seen map[string]bool, name string, value *string, accept func(string) bool) {
+func (p *profile) takeSetting(e *Export, def definition[F5Profile], seen map[string]bool, name string, value *string, accept func(string) bool) {
 	if value == nil || seen[name] {
 		return
 	}
@@ -150,7 +135,7 @@ func (p *profile) takeSetting(e *Export, def definition[f5Profile], seen map[str
 	p.Settings[name] = setting{Value: *value, Profile: e.declaringProfile(def.Ref), Position: position}
 }
 
-func (p *profile) takeCertificates(e *Export, def definition[f5Profile], certs map[string]definition[f5Object]) {
+func (p *profile) takeCertificates(e *Export, def definition[F5Profile], certs map[string]definition[F5Object]) {
 	if references := def.raw.CertKeyChain; references != nil {
 		for i, entry := range references {
 			p.takeCertificate(e, def, entry.Cert, fmt.Sprintf("%s/certKeyChain/%d/cert", def.Position, i), certs)
@@ -160,11 +145,11 @@ func (p *profile) takeCertificates(e *Export, def definition[f5Profile], certs m
 	p.takeCertificate(e, def, *def.raw.Cert, def.Position+"/cert", certs)
 }
 
-func (p *profile) takeCertificate(e *Export, def definition[f5Profile], ref, position string, certs map[string]definition[f5Object]) {
+func (p *profile) takeCertificate(e *Export, def definition[F5Profile], ref, position string, certs map[string]definition[F5Object]) {
 	cert, found := certs[ref]
 	switch {
 	case ref == "" || ref == "none":
-	case !validRef(ref):
+	case !ValidF5Reference(ref):
 		addIssue(e, "invalid-certificate-reference", p.Ref, "", position, p.Side)
 	case !found:
 		addIssue(e, "missing-certificate", p.Ref, ref, position, p.Side)

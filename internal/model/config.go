@@ -60,12 +60,15 @@ type Scan struct {
 	TLSRecords   *TLSRecords   `json:"tls_records,omitempty" yaml:"tls_records,omitempty"`
 	Service      ServiceFields `json:"service"`
 	CBOM         CBOM          `json:"cbom"`
+
+	ExternalObservations *ExternalObservations `json:"external_observations,omitempty" yaml:"external_observations,omitempty"`
 }
 
 // CanInferImageSubject limits inference to one explicitly selected input image.
 func (s Scan) CanInferImageSubject() bool {
 	if s.CBOM.Subject != nil || !s.Containers.Enabled || len(s.Containers.Config) != 1 ||
-		s.Filesystem.Enabled || s.Ports.Enabled || s.IKEv2 != nil || s.Registry.Enabled || s.TLSRecords != nil || s.ApplianceTLS != nil {
+		s.Filesystem.Enabled || s.Ports.Enabled || s.IKEv2 != nil || s.Registry.Enabled ||
+		s.TLSRecords != nil || s.ApplianceTLS != nil || s.ExternalObservations != nil {
 		return false
 	}
 	source := s.Containers.Config[0]
@@ -84,6 +87,8 @@ type Config struct {
 	TLSRecords   *TLSRecords   `json:"tls_records,omitempty" yaml:"tls_records,omitempty"`
 	Service      Service       `json:"service"`
 	CBOM         CBOM          `json:"cbom"`
+
+	ExternalObservations *ExternalObservations `json:"external_observations,omitempty" yaml:"external_observations,omitempty"`
 }
 
 // Filesystem scanning settings.
@@ -265,6 +270,7 @@ func (c Config) IsZero() bool {
 		c.Registry.IsZero() &&
 		c.TLSRecords == nil &&
 		c.ApplianceTLS == nil &&
+		c.ExternalObservations == nil &&
 		c.Service.IsZero()
 }
 
@@ -501,11 +507,14 @@ func loadConfigFromFile1[PT configPT](path string, pt PT, schema cue.Value) erro
 	var containers ContainersConfig
 	var tlsRecords *TLSRecords
 	var applianceTLS *ApplianceTLS
+	var externalObservations *ExternalObservations
 	switch cfg := any(pt).(type) {
 	case *Scan:
 		filesystem, containers, tlsRecords, applianceTLS = &cfg.Filesystem, cfg.Containers.Config, cfg.TLSRecords, cfg.ApplianceTLS
+		externalObservations = cfg.ExternalObservations
 	case *Config:
 		filesystem, containers, tlsRecords, applianceTLS = &cfg.Filesystem, cfg.Containers.Config, cfg.TLSRecords, cfg.ApplianceTLS
+		externalObservations = cfg.ExternalObservations
 	default:
 		return fmt.Errorf("unsupported config type %T", any(pt))
 	}
@@ -517,6 +526,9 @@ func loadConfigFromFile1[PT configPT](path string, pt PT, schema cue.Value) erro
 	}
 	if applianceTLS != nil && !filepath.IsAbs(applianceTLS.Path) {
 		applianceTLS.Path = filepath.Join(root, applianceTLS.Path)
+	}
+	if externalObservations != nil {
+		externalObservations.resolvePaths(root)
 	}
 	return nil
 }
@@ -569,7 +581,11 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 	var scan Scan
 	switch cfg := any(pt).(type) {
 	case *Config:
-		scan = Scan{CBOM: cfg.CBOM, Ports: cfg.Ports, IKEv2: cfg.IKEv2, Filesystem: cfg.Filesystem, Containers: cfg.Containers, Registry: cfg.Registry, TLSRecords: cfg.TLSRecords, ApplianceTLS: cfg.ApplianceTLS}
+		scan = Scan{
+			CBOM: cfg.CBOM, Ports: cfg.Ports, IKEv2: cfg.IKEv2,
+			Filesystem: cfg.Filesystem, Containers: cfg.Containers, Registry: cfg.Registry,
+			TLSRecords: cfg.TLSRecords, ApplianceTLS: cfg.ApplianceTLS, ExternalObservations: cfg.ExternalObservations,
+		}
 	case *Scan:
 		scan = *cfg
 	}
@@ -588,6 +604,9 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 	if err := scan.ApplianceTLS.Validate(); err != nil {
 		return err
 	}
+	if err := scan.ExternalObservations.Validate(); err != nil {
+		return err
+	}
 	if _, err := scan.IKEv2.Endpoints(); err != nil {
 		return err
 	}
@@ -598,6 +617,8 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 func configValidationError(err error, config, schema cue.Value) error {
 	for _, issue := range cueerrors.Errors(err) {
 		switch path := normalizePath(issue.Path()); {
+		case path == "external_observations" || strings.HasPrefix(path, "external_observations."):
+			return errors.New("external_observations.paths requires a list of local file paths")
 		case path == "appliance_tls" || strings.HasPrefix(path, "appliance_tls."):
 			return errors.New("appliance_tls requires a local file path in appliance_tls.path")
 		case path == "tls_records" || path == "tls_records.path":

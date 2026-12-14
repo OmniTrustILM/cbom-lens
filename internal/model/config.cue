@@ -15,6 +15,7 @@ ikev2?: #IKEv2
 registry?: #Registry
 tls_records?: #TLSRecords
 appliance_tls?: {path: string & !=""}
+external_observations?: #ExternalObservations
 cbom?: #CBOM
 }
 
@@ -28,6 +29,7 @@ ikev2?: #IKEv2
 registry?: #Registry
 tls_records?: #TLSRecords
 appliance_tls?: {path: string & !=""}
+external_observations?: #ExternalObservations
 service?: #ServiceFields
 cbom?: #CBOM
 }
@@ -42,6 +44,10 @@ cbom?: #CBOM
     name: string
     version?: string
   }
+}
+
+#ExternalObservations: {
+  paths: [string, ...string]
 }
 
 #IKEv2: {

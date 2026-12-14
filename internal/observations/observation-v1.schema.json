@@ -25,7 +25,20 @@
       "maxItems": 1024,
       "items": { "$ref": "#/$defs/relationship" }
     },
-    "coverage": { "$ref": "#/$defs/coverage" }
+    "coverage": { "$ref": "#/$defs/coverage" },
+    "tlsConfiguration": { "$ref": "#/$defs/tlsConfiguration" }
+  },
+  "if": { "required": ["tlsConfiguration"] },
+  "then": {
+    "properties": {
+      "source": {
+        "required": ["id"],
+        "properties": {
+          "kind": { "const": "network" },
+          "scope": { "$ref": "#/$defs/identifier" }
+        }
+      }
+    }
   },
   "$defs": {
     "identifier": {
@@ -160,6 +173,169 @@
         "kind": { "enum": ["signature-algorithm", "protocol-crypto", "depends-on"] },
         "to": { "$ref": "#/$defs/identifier" },
         "unresolved": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "tlsConfiguration": {
+      "type": "object",
+      "required": ["role"],
+      "additionalProperties": false,
+      "properties": {
+        "revision": { "$ref": "#/$defs/identifier" },
+        "role": { "const": "configuration" },
+        "listeners": {
+          "type": "array",
+          "maxItems": 1024,
+          "items": { "$ref": "#/$defs/tlsListener" }
+        },
+        "profiles": {
+          "type": "array",
+          "maxItems": 1024,
+          "items": { "$ref": "#/$defs/tlsProfile" }
+        },
+        "certificates": {
+          "type": "array",
+          "maxItems": 1024,
+          "items": { "$ref": "#/$defs/tlsCertificate" }
+        },
+        "issues": {
+          "type": "array",
+          "maxItems": 1024,
+          "items": { "$ref": "#/$defs/tlsIssue" }
+        },
+        "declaredProfileFields": { "type": "boolean" }
+      }
+    },
+    "tlsObjectRef": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^(/[A-Za-z0-9_][A-Za-z0-9._-]*){2,}$"
+    },
+    "tlsObjectScope": {
+      "type": "string",
+      "maxLength": 254,
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$"
+    },
+    "tlsPosition": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$"
+    },
+    "tlsSide": { "enum": ["client-facing", "server-facing"] },
+    "tlsListener": {
+      "type": "object",
+      "required": ["ref", "scope", "position", "mode"],
+      "additionalProperties": false,
+      "properties": {
+        "ref": { "$ref": "#/$defs/tlsObjectRef" },
+        "scope": { "$ref": "#/$defs/tlsObjectScope" },
+        "position": { "$ref": "#/$defs/tlsPosition" },
+        "mode": { "enum": ["unknown", "termination", "re-encryption", "passthrough"] },
+        "backend": { "$ref": "#/$defs/tlsObjectRef" },
+        "bindings": {
+          "type": "array",
+          "maxItems": 1024,
+          "items": { "$ref": "#/$defs/tlsBinding" }
+        }
+      }
+    },
+    "tlsBinding": {
+      "type": "object",
+      "required": ["side", "profile", "position"],
+      "additionalProperties": false,
+      "properties": {
+        "side": { "$ref": "#/$defs/tlsSide" },
+        "profile": { "$ref": "#/$defs/tlsObjectRef" },
+        "position": { "$ref": "#/$defs/tlsPosition" }
+      }
+    },
+    "tlsProfile": {
+      "type": "object",
+      "required": ["ref", "scope", "position", "side"],
+      "additionalProperties": false,
+      "properties": {
+        "ref": { "$ref": "#/$defs/tlsObjectRef" },
+        "scope": { "$ref": "#/$defs/tlsObjectScope" },
+        "position": { "$ref": "#/$defs/tlsPosition" },
+        "side": { "$ref": "#/$defs/tlsSide" },
+        "parent": { "$ref": "#/$defs/tlsObjectRef" },
+        "settings": { "$ref": "#/$defs/tlsSettings" },
+        "certificates": {
+          "type": "array",
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/tlsCertificateReference" }
+        },
+        "incomplete": { "type": "boolean" }
+      }
+    },
+    "tlsSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "$ref": "#/$defs/tlsSwitchSetting" },
+        "proxySsl": { "$ref": "#/$defs/tlsSwitchSetting" },
+        "proxySslPassthrough": { "$ref": "#/$defs/tlsSwitchSetting" },
+        "sslForwardProxy": { "$ref": "#/$defs/tlsSwitchSetting" },
+        "sslForwardProxyBypass": { "$ref": "#/$defs/tlsSwitchSetting" },
+        "ciphers": {
+          "allOf": [
+            { "$ref": "#/$defs/tlsSetting" },
+            { "properties": { "value": { "pattern": "^[A-Za-z0-9!@+_=:., -]{1,256}$" } } }
+          ]
+        },
+        "cipherGroup": {
+          "allOf": [
+            { "$ref": "#/$defs/tlsSetting" },
+            { "properties": { "value": { "anyOf": [{ "const": "none" }, { "$ref": "#/$defs/tlsObjectRef" }] } } }
+          ]
+        }
+      }
+    },
+    "tlsSwitchSetting": {
+      "allOf": [
+        { "$ref": "#/$defs/tlsSetting" },
+        { "properties": { "value": { "enum": ["enabled", "disabled"] } } }
+      ]
+    },
+    "tlsSetting": {
+      "type": "object",
+      "required": ["value", "position"],
+      "additionalProperties": false,
+      "properties": {
+        "value": { "type": "string" },
+        "profile": { "$ref": "#/$defs/tlsObjectRef" },
+        "position": { "$ref": "#/$defs/tlsPosition" }
+      }
+    },
+    "tlsCertificate": {
+      "type": "object",
+      "required": ["ref", "scope", "position"],
+      "additionalProperties": false,
+      "properties": {
+        "ref": { "$ref": "#/$defs/tlsObjectRef" },
+        "scope": { "$ref": "#/$defs/tlsObjectScope" },
+        "position": { "$ref": "#/$defs/tlsPosition" }
+      }
+    },
+    "tlsCertificateReference": {
+      "type": "object",
+      "required": ["ref", "position"],
+      "additionalProperties": false,
+      "properties": {
+        "ref": { "$ref": "#/$defs/tlsObjectRef" },
+        "profile": { "$ref": "#/$defs/tlsObjectRef" },
+        "position": { "$ref": "#/$defs/tlsPosition" }
+      }
+    },
+    "tlsIssue": {
+      "type": "object",
+      "required": ["code", "position"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "$ref": "#/$defs/identifier" },
+        "owner": { "$ref": "#/$defs/tlsObjectRef" },
+        "reference": { "$ref": "#/$defs/tlsObjectRef" },
+        "position": { "$ref": "#/$defs/tlsPosition" },
+        "side": { "$ref": "#/$defs/tlsSide" }
       }
     },
     "coverage": {

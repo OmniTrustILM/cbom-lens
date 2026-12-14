@@ -32,86 +32,75 @@ var (
 	ErrRead    = errors.New("cannot read appliance TLS export")
 )
 
-type f5Export struct {
-	Format            string                `json:"format"`
-	Source            model.SourceID        `json:"source"`
-	Revision          model.SourceID        `json:"revision"`
-	Virtuals          collection[f5Virtual] `json:"virtuals"`
-	ClientSSLProfiles collection[f5Profile] `json:"clientSSLProfiles"`
-	ServerSSLProfiles collection[f5Profile] `json:"serverSSLProfiles"`
-	Certificates      collection[f5Object]  `json:"certificates"`
-	NonTLSProfiles    []string              `json:"nonTLSProfiles"`
-	Passthrough       []string              `json:"passthrough"`
+// F5Snapshot is the selected configuration from one BIG-IP snapshot.
+type F5Snapshot struct {
+	Format            string                  `json:"format"`
+	Source            model.SourceID          `json:"source"`
+	Revision          model.SourceID          `json:"revision"`
+	Virtuals          F5Collection[F5Virtual] `json:"virtuals"`
+	ClientSSLProfiles F5Collection[F5Profile] `json:"clientSSLProfiles"`
+	ServerSSLProfiles F5Collection[F5Profile] `json:"serverSSLProfiles"`
+	Certificates      F5Collection[F5Object]  `json:"certificates"`
+	NonTLSProfiles    []string                `json:"nonTLSProfiles"`
+	Passthrough       []string                `json:"passthrough"`
 
 	DeclaredProfileFields bool `json:"declaredProfileFields"`
 }
 
-type collection[T any] struct {
+// F5Collection holds the objects in one BIG-IP configuration collection.
+type F5Collection[T any] struct {
 	Items []T `json:"items"`
 }
 
-type f5Object struct {
+// F5Object carries the exact BIG-IP object identity.
+type F5Object struct {
 	FullPath string `json:"fullPath"`
 }
 
-func (o f5Object) ref() string { return o.FullPath }
+func (o F5Object) ref() string { return o.FullPath }
 
-type f5Virtual struct {
-	f5Object
-	Pool     string                `json:"pool"`
-	Profiles collection[f5Binding] `json:"profilesReference"`
+// F5Virtual carries a listener and its complete binding subcollection.
+type F5Virtual struct {
+	F5Object
+	Pool     string                  `json:"pool"`
+	Profiles F5Collection[F5Binding] `json:"profilesReference"`
 }
 
-type f5Binding struct {
-	f5Object
+// F5Binding identifies a profile bound to a listener and its context.
+type F5Binding struct {
+	F5Object
 	Context string `json:"context"`
 }
 
-type f5Profile struct {
-	f5Object
-	DefaultsFrom          string   `json:"defaultsFrom"`
-	Mode                  *string  `json:"mode"`
-	Ciphers               *string  `json:"ciphers"`
-	CipherGroup           *string  `json:"cipherGroup"`
-	ProxySSL              *string  `json:"proxySsl"`
-	ProxySSLPassthrough   *string  `json:"proxySslPassthrough"`
-	SSLForwardProxy       *string  `json:"sslForwardProxy"`
-	SSLForwardProxyBypass *string  `json:"sslForwardProxyBypass"`
-	Cert                  *string  `json:"cert"`
-	CertKeyChain          []f5Cert `json:"certKeyChain"`
+// F5Profile carries the supported fields from a client or server SSL profile.
+type F5Profile struct {
+	F5Object
+	DefaultsFrom          string                   `json:"defaultsFrom"`
+	Mode                  *string                  `json:"mode"`
+	Ciphers               *string                  `json:"ciphers"`
+	CipherGroup           *string                  `json:"cipherGroup"`
+	ProxySSL              *string                  `json:"proxySsl"`
+	ProxySSLPassthrough   *string                  `json:"proxySslPassthrough"`
+	SSLForwardProxy       *string                  `json:"sslForwardProxy"`
+	SSLForwardProxyBypass *string                  `json:"sslForwardProxyBypass"`
+	Cert                  *string                  `json:"cert"`
+	CertKeyChain          []F5CertificateReference `json:"certKeyChain"`
 }
 
-type f5Cert struct {
+// F5CertificateReference identifies a certificate in a profile's key chain.
+type F5CertificateReference struct {
 	Cert string `json:"cert"`
 }
 
 // Export holds configuration evidence and source positions from one snapshot.
 type Export struct {
-	Format       string             `json:"format"`
-	Source       model.SourceID     `json:"source,omitempty"`
-	Revision     model.SourceID     `json:"revision,omitempty"`
-	Role         model.EvidenceRole `json:"role"`
-	Listeners    []listener         `json:"listeners,omitempty"`
-	Profiles     []profile          `json:"profiles,omitempty"`
-	Certificates []object           `json:"certificates,omitempty"`
-	Issues       []issue            `json:"issues,omitempty"`
-
-	DeclaredProfileFields bool `json:"declaredProfileFields,omitempty"`
+	Format string         `json:"format"`
+	Source model.SourceID `json:"source,omitempty"`
+	model.TLSConfiguration
 }
 
-type object struct {
-	Ref      string `json:"ref"`
-	Scope    string `json:"scope"`
-	Position string `json:"position"`
-}
-
-type issue struct {
-	Code      string               `json:"code"`
-	Owner     string               `json:"owner,omitempty"`
-	Reference string               `json:"reference,omitempty"`
-	Position  string               `json:"position"`
-	Side      model.ConnectionSide `json:"side,omitempty"`
-}
+type object = model.TLSConfigurationObject
+type issue = model.TLSConfigurationIssue
 
 // Property renders the source snapshot as a standalone CycloneDX metadata property.
 func (e Export) Property() (cdx.Property, error) {
@@ -135,8 +124,16 @@ func Parse(reader io.Reader) (Export, error) {
 		return Export{}, err
 	}
 
-	var input f5Export
-	if jsonv2.Unmarshal(data, &input) != nil || input.Format != F5Format || input.Virtuals.Items == nil ||
+	var input F5Snapshot
+	if jsonv2.Unmarshal(data, &input) != nil {
+		return Export{}, ErrInvalid
+	}
+	return ResolveF5Snapshot(input)
+}
+
+// ResolveF5Snapshot validates selected BIG-IP objects and resolves their configuration evidence.
+func ResolveF5Snapshot(input F5Snapshot) (Export, error) {
+	if input.Format != F5Format || input.Virtuals.Items == nil ||
 		(input.Source != "" && !input.Source.Valid()) || (input.Revision != "" && !input.Revision.Valid()) {
 		return Export{}, ErrInvalid
 	}
@@ -163,13 +160,13 @@ func checkJSONDepth(data []byte) error {
 	}
 }
 
-func (f f5Export) objectCount() (int, bool) {
+func (f F5Snapshot) objectCount() (int, bool) {
 	count := len(f.Virtuals.Items) + len(f.ClientSSLProfiles.Items) + len(f.ServerSSLProfiles.Items) +
 		len(f.Certificates.Items) + len(f.Passthrough) + len(f.NonTLSProfiles)
 	for _, virtual := range f.Virtuals.Items {
 		count += len(virtual.Profiles.Items)
 	}
-	for _, profiles := range [][]f5Profile{f.ClientSSLProfiles.Items, f.ServerSSLProfiles.Items} {
+	for _, profiles := range [][]F5Profile{f.ClientSSLProfiles.Items, f.ServerSSLProfiles.Items} {
 		for _, profile := range profiles {
 			if len(profile.CertKeyChain) > maxCertificateChain {
 				return 0, false
@@ -188,7 +185,8 @@ type definition[T any] struct {
 
 var pathPart = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
 
-func validRef(ref string) bool {
+// ValidF5Reference reports whether a path is a scoped BIG-IP object reference.
+func ValidF5Reference(ref string) bool {
 	if len(ref) > 256 || !strings.HasPrefix(ref, "/") {
 		return false
 	}
@@ -213,7 +211,7 @@ func index[T interface{ ref() string }](e *Export, items []T, collection, kind s
 	for i, raw := range items {
 		ref := raw.ref()
 		position := fmt.Sprintf("/%s/items/%d", collection, i)
-		if !validRef(ref) {
+		if !ValidF5Reference(ref) {
 			addIssue(e, "invalid-"+kind, "", "", position, side)
 			continue
 		}

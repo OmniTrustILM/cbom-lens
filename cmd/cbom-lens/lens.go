@@ -70,6 +70,9 @@ func newLens(ctx context.Context, counter *stats.Stats, config model.Scan, newLe
 	if err := config.ApplianceTLS.Validate(); err != nil {
 		return Lens{}, err
 	}
+	if err := config.ExternalObservations.Validate(); err != nil {
+		return Lens{}, err
+	}
 	ikeTargets, err := config.IKEv2.Endpoints()
 	if err != nil {
 		return Lens{}, err
@@ -150,13 +153,8 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 	s.coverage = new(stats.Coverage)
 	s.initJVMPolicy()
 
-	b, err := bom.NewBuilder(s.config.CBOM)
+	b, err := s.prepareBuilder(ctx)
 	if err != nil {
-		return fmt.Errorf("creating CBOM builder: %w", err)
-	}
-	b.WithImageSubject(s.config.CanInferImageSubject())
-	b.WithSourceMetadata(s.metadataSourceIDs())
-	if err := s.addApplianceTLS(ctx, b); err != nil {
 		return err
 	}
 	probe, cleanup := s.initPortProbe(ctx)
@@ -246,6 +244,23 @@ func (s Lens) scheduleNetworkScans(ctx context.Context, g *errgroup.Group, probe
 			return nil
 		})
 	}
+}
+
+func (s Lens) prepareBuilder(ctx context.Context) (*bom.Builder, error) {
+	b, err := bom.NewBuilder(s.config.CBOM)
+	if err != nil {
+		return nil, fmt.Errorf("creating CBOM builder: %w", err)
+	}
+	b.WithImageSubject(s.config.CanInferImageSubject())
+	b.WithSourceMetadata(s.metadataSourceIDs())
+	if err := s.addApplianceTLS(ctx, b); err != nil {
+		return nil, err
+	}
+	if err := s.addExternalObservations(ctx, b); err != nil {
+		return nil, err
+	}
+
+	return b, nil
 }
 
 func (s Lens) initPortProbe(ctx context.Context) (*tlsprobe.Prober, func()) {

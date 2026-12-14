@@ -198,6 +198,11 @@ var schemaFields = []string{
 	"detector", "ref", "endpoint", "service", "from", "to", "unresolved", "coverage",
 	"outcome", "counts", "reasons", "available", "gaps", "discarded", "considered",
 	"inspected", "excluded", "failed", "start", "end",
+	"tlsConfiguration", "revision", "listeners", "profiles", "certificates", "issues",
+	"declaredProfileFields", "position", "mode", "backend", "bindings", "profile",
+	"parent", "settings", "incomplete", "value", "code", "owner", "reference",
+	"proxySsl", "proxySslPassthrough", "sslForwardProxy", "sslForwardProxyBypass",
+	"ciphers", "cipherGroup",
 }
 
 func safeSchemaPath(pointer string) string {
@@ -214,7 +219,13 @@ func safeSchemaPath(pointer string) string {
 		}
 		path.WriteByte('/')
 		path.WriteString(field)
-		arrayIndex = field == "assets" || field == "observations" || field == "relationships" || field == "gaps" || field == "reasons"
+		switch field {
+		case "assets", "observations", "relationships", "gaps", "reasons",
+			"listeners", "profiles", "certificates", "bindings", "issues":
+			arrayIndex = true
+		default:
+			arrayIndex = false
+		}
 	}
 	return path.String()
 }

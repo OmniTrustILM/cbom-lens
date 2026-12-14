@@ -33,7 +33,8 @@ func observationAssetKey(value object) (key string, supplied bool) {
 
 func mergeObservationMetadata(base, scan object) {
 	properties := selectObservationProperties(objectField(scan, "metadata"),
-		model.ExternalObservationSourceProperty, model.ExternalObservationCoverageProperty)
+		model.ExternalObservationSourceProperty, model.ExternalObservationCoverageProperty,
+		model.ExternalObservationTLSConfigurationProperty)
 	if len(properties) > 0 {
 		metadata := ensureObject(base, "metadata")
 		metadata["properties"] = union(arrayField(metadata, "properties"), properties)

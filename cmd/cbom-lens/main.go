@@ -157,6 +157,8 @@ func doScan(cmd *cobra.Command, args []string) error {
 			ApplianceTLS: serviceConfig.ApplianceTLS,
 			Service:      serviceConfig.Service.ServiceFields,
 			CBOM:         serviceConfig.CBOM,
+
+			ExternalObservations: serviceConfig.ExternalObservations,
 		}
 	}
 
@@ -235,7 +237,8 @@ func doRun(cmd *cobra.Command, args []string) error {
 			Verbose: flagVerbose || config.Service.Verbose,
 			Log:     config.Service.Log,
 		},
-		CBOM: config.CBOM,
+		CBOM:                 config.CBOM,
+		ExternalObservations: config.ExternalObservations,
 	})
 
 	var discoveryHttp *http.Server
