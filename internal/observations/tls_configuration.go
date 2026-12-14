@@ -63,20 +63,27 @@ func (d *Document) checkTLSConfiguration() error {
 			return fmt.Errorf("/tlsConfiguration/certificates/%d requires a unique scoped certificate", i)
 		}
 	}
-	listeners := make(map[string]struct{}, len(evidence.Listeners))
-	for i, listener := range evidence.Listeners {
-		if !registerTLSObject(listeners, listener.Ref, listener.TLSConfigurationObject, struct{}{}) {
+	if err := checkTLSListeners(evidence.Listeners, profiles); err != nil {
+		return err
+	}
+	for i, profile := range evidence.Profiles {
+		if err := checkTLSProfile(profile, profiles, certificates); err != nil {
+			return fmt.Errorf("/tlsConfiguration/profiles/%d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func checkTLSListeners(listeners []model.TLSConfigurationListener, profiles map[tlsProfileKey]model.TLSConfigurationProfile) error {
+	registered := make(map[string]struct{}, len(listeners))
+	for i, listener := range listeners {
+		if !registerTLSObject(registered, listener.Ref, listener.TLSConfigurationObject, struct{}{}) {
 			return fmt.Errorf("/tlsConfiguration/listeners/%d requires a unique scoped listener", i)
 		}
 		for j, binding := range listener.Bindings {
 			if _, ok := profiles[tlsProfileKey{ref: binding.Profile, side: binding.Side}]; !ok {
 				return fmt.Errorf("/tlsConfiguration/listeners/%d/bindings/%d requires a resolved profile and side", i, j)
 			}
-		}
-	}
-	for i, profile := range evidence.Profiles {
-		if err := checkTLSProfile(profile, profiles, certificates); err != nil {
-			return fmt.Errorf("/tlsConfiguration/profiles/%d: %w", i, err)
 		}
 	}
 	return nil

@@ -146,6 +146,70 @@ func TestCollectScopedConfiguration(t *testing.T) {
 	require.Equal(t, data, reordered)
 }
 
+func TestCollectVerifiesNonTLSBindings(t *testing.T) {
+	const otherPath = virtualEndpoint + "~App~sites~other"
+	_, cfg := mockBIGIP(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case edgePath:
+			reply(t, w, map[string]string{"fullPath": "/App/sites/edge"})
+		case otherPath:
+			reply(t, w, map[string]string{"fullPath": "/App/sites/other"})
+		case edgePath + "/profiles":
+			reply(t, w, map[string]any{"items": []map[string]string{
+				{"fullPath": "/App/site-tls", "context": "clientside"},
+				{"fullPath": "/Common/tcp", "context": "all"},
+			}})
+		case otherPath + "/profiles":
+			reply(t, w, map[string]any{"items": []map[string]string{
+				{"fullPath": "/App/site-tls", "context": "clientside"},
+				{"fullPath": "/App/tcp", "context": "clientside"},
+				{"fullPath": "/Other/tcp", "context": "clientside"},
+			}})
+		case clientProfile + "~App~site-tls":
+			reply(t, w, map[string]string{
+				"fullPath": "/App/site-tls", "mode": "enabled",
+				"proxySsl": "disabled", "proxySslPassthrough": "disabled",
+				"sslForwardProxy": "disabled", "sslForwardProxyBypass": "disabled",
+			})
+		case profileEndpoint + "tcp/~Common~tcp":
+			assert.Equal(t, selectIdentity, r.URL.Query().Get("$select"))
+			reply(t, w, map[string]string{"fullPath": "tcp", "partition": "Common"})
+		case clientProfile + "~Common~tcp", serverProfile + "~Common~tcp",
+			serverProfile + "~App~site-tls", clientProfile + "~App~tcp", serverProfile + "~App~tcp",
+			profileEndpoint + "tcp/~App~tcp", profileEndpoint + "http/~App~tcp",
+			profileEndpoint + "udp/~App~tcp", profileEndpoint + "fastl4/~App~tcp",
+			profileEndpoint + "fasthttp/~App~tcp", profileEndpoint + "http2/~App~tcp",
+			profileEndpoint + "one-connect/~App~tcp":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			t.Error("collector requested an unexpected or unapproved object")
+			w.WriteHeader(http.StatusForbidden)
+		}
+	})
+	cfg.VirtualServers = append(cfg.VirtualServers, "/App/sites/other")
+	cfg.AdditionalPartitions = []string{"Common"}
+
+	data, err := Collect(t.Context(), cfg)
+	require.NoError(t, err)
+	var observation struct{ TLSConfiguration model.TLSConfiguration }
+	require.NoError(t, json.Unmarshal(data, &observation))
+	evidence := observation.TLSConfiguration
+	require.Len(t, evidence.Listeners, 2)
+	require.Equal(t, "/App/sites/edge", evidence.Listeners[0].Ref)
+	require.Equal(t, "termination", evidence.Listeners[0].Mode)
+	require.Len(t, evidence.Listeners[0].Bindings, 1)
+	require.Equal(t, "/App/site-tls", evidence.Listeners[0].Bindings[0].Profile)
+	require.Equal(t, "/App/sites/other", evidence.Listeners[1].Ref)
+	require.Equal(t, "unknown", evidence.Listeners[1].Mode)
+	require.Len(t, evidence.Issues, 2)
+	for _, issue := range evidence.Issues {
+		require.Equal(t, "missing-profile", issue.Code)
+		require.Equal(t, "/App/sites/other", issue.Owner)
+	}
+	require.Equal(t, "/App/tcp", evidence.Issues[0].Reference)
+	require.Equal(t, "/Other/tcp", evidence.Issues[1].Reference)
+}
+
 func TestCollectResolvesProfileAncestors(t *testing.T) {
 	_, cfg := mockBIGIP(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

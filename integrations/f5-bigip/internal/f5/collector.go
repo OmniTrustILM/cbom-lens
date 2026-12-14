@@ -22,9 +22,11 @@ const (
 	maxEntries        = 1024
 	pageSize          = 100
 	virtualEndpoint   = "/mgmt/tm/ltm/virtual/"
-	clientProfile     = "/mgmt/tm/ltm/profile/client-ssl/"
-	serverProfile     = "/mgmt/tm/ltm/profile/server-ssl/"
+	profileEndpoint   = "/mgmt/tm/ltm/profile/"
+	clientProfile     = profileEndpoint + "client-ssl/"
+	serverProfile     = profileEndpoint + "server-ssl/"
 	certificate       = "/mgmt/tm/sys/file/ssl-cert/"
+	selectParam       = "$select"
 	selectIdentity    = "fullPath,name,partition,subPath"
 	selectProfile     = selectIdentity + ",defaultsFrom,mode,ciphers,cipherGroup,proxySsl,proxySslPassthrough,sslForwardProxy,sslForwardProxyBypass,cert,certKeyChain"
 )
@@ -65,15 +67,7 @@ func Collect(ctx context.Context, cfg Config) ([]byte, error) {
 		return nil, err
 	}
 
-	bound := make(map[string]bool)
-	for _, virtual := range snapshot.Virtuals.Items {
-		for _, binding := range virtual.Profiles.Items {
-			if approved(partitions, binding.FullPath) {
-				bound[binding.FullPath] = true
-			}
-		}
-	}
-	profileRefs := slices.Sorted(maps.Keys(bound))
+	profileRefs := approvedProfileRefs(snapshot.Virtuals.Items, partitions)
 	certificateRefs := make(map[string]bool)
 	snapshot.ClientSSLProfiles.Items, err = client.profiles(ctx, clientProfile, profileRefs, partitions, certificateRefs)
 	if err != nil {
@@ -85,6 +79,10 @@ func Collect(ctx context.Context, cfg Config) ([]byte, error) {
 	}
 	if len(snapshot.ClientSSLProfiles.Items)+len(snapshot.ServerSSLProfiles.Items) > maxEntries {
 		return nil, errLimit
+	}
+	snapshot.NonTLSProfiles, err = client.nonTLSProfiles(ctx, profileRefs, snapshot.ClientSSLProfiles.Items, snapshot.ServerSSLProfiles.Items)
+	if err != nil {
+		return nil, err
 	}
 	snapshot.Certificates.Items, err = client.certificates(ctx, slices.Sorted(maps.Keys(certificateRefs)))
 	if err != nil {
@@ -133,6 +131,18 @@ func approved(partitions map[string]bool, ref string) bool {
 	return appliancetls.ValidF5Reference(ref) && partitions[partitionOf(ref)]
 }
 
+func approvedProfileRefs(virtuals []appliancetls.F5Virtual, partitions map[string]bool) []string {
+	bound := make(map[string]bool)
+	for _, virtual := range virtuals {
+		for _, binding := range virtual.Profiles.Items {
+			if approved(partitions, binding.FullPath) {
+				bound[binding.FullPath] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(bound))
+}
+
 func partitionOf(ref string) string {
 	scope, _, _ := strings.Cut(ref[1:], "/")
 	return scope
@@ -179,7 +189,7 @@ func (c *managementClient) virtualServers(ctx context.Context, references []stri
 			appliancetls.F5Virtual
 		}
 		path := virtualEndpoint + naturalKey(ref)
-		found, err := c.get(ctx, path, url.Values{"$select": {selectIdentity + ",pool"}}, &resource)
+		found, err := c.get(ctx, path, url.Values{selectParam: {selectIdentity + ",pool"}}, &resource)
 		if err != nil {
 			return nil, err
 		}
@@ -204,42 +214,51 @@ func (c *managementClient) virtualServers(ctx context.Context, references []stri
 	return virtuals, nil
 }
 
+type bindingPage struct {
+	Items []struct {
+		restIdentity
+		appliancetls.F5Binding
+	} `json:"items"`
+	NextLink   string `json:"nextLink"`
+	TotalItems *int   `json:"totalItems"`
+}
+
+func (p bindingPage) validate(previous int, found bool) error {
+	count := previous + len(p.Items)
+	hasMore := p.NextLink != ""
+	if !found || (p.Items == nil && (p.TotalItems == nil || *p.TotalItems != 0)) ||
+		(hasMore && len(p.Items) == 0) ||
+		(p.TotalItems != nil && (*p.TotalItems < count || hasMore != (*p.TotalItems > count))) {
+		return errors.New("BIG-IP profile binding collection is incomplete")
+	}
+	if count > maxEntries {
+		return errLimit
+	}
+	return nil
+}
+
 func (c *managementClient) bindings(ctx context.Context, path string) ([]appliancetls.F5Binding, error) {
 	bindings := make([]appliancetls.F5Binding, 0)
 	for {
-		var page struct {
-			Items []struct {
-				restIdentity
-				appliancetls.F5Binding
-			} `json:"items"`
-			NextLink   string `json:"nextLink"`
-			TotalItems *int   `json:"totalItems"`
-		}
+		var page bindingPage
 		query := url.Values{
-			"$select": {selectIdentity + ",context"},
-			"$top":    {strconv.Itoa(pageSize)},
-			"$skip":   {strconv.Itoa(len(bindings))},
+			selectParam: {selectIdentity + ",context"},
+			"$top":      {strconv.Itoa(pageSize)},
+			"$skip":     {strconv.Itoa(len(bindings))},
 		}
 		found, err := c.get(ctx, path, query, &page)
 		if err != nil {
 			return nil, err
 		}
-		count := len(bindings) + len(page.Items)
-		hasMore := page.NextLink != ""
-		if !found || (page.Items == nil && (page.TotalItems == nil || *page.TotalItems != 0)) ||
-			(hasMore && len(page.Items) == 0) ||
-			(page.TotalItems != nil && (*page.TotalItems < count || hasMore != (*page.TotalItems > count))) {
-			return nil, errors.New("BIG-IP profile binding collection is incomplete")
-		}
-		if count > maxEntries {
-			return nil, errLimit
+		if err := page.validate(len(bindings), found); err != nil {
+			return nil, err
 		}
 		for _, item := range page.Items {
 			item.FullPath = item.reference(item.FullPath)
 			bindings = append(bindings, item.F5Binding)
 		}
 		// A full page without pagination metadata may have a successor.
-		if !hasMore && (page.TotalItems != nil || len(page.Items) != pageSize) {
+		if page.NextLink == "" && (page.TotalItems != nil || len(page.Items) != pageSize) {
 			break
 		}
 	}
@@ -267,7 +286,7 @@ func (c *managementClient) profiles(ctx context.Context, endpoint string, refs [
 			restIdentity
 			appliancetls.F5Profile
 		}
-		found, err := c.get(ctx, endpoint+naturalKey(ref), url.Values{"$select": {selectProfile}}, &resource)
+		found, err := c.get(ctx, endpoint+naturalKey(ref), url.Values{selectParam: {selectProfile}}, &resource)
 		if err != nil {
 			return nil, err
 		}
@@ -285,17 +304,67 @@ func (c *managementClient) profiles(ctx context.Context, endpoint string, refs [
 		if approved(partitions, resource.DefaultsFrom) {
 			pending = append(pending, resource.DefaultsFrom)
 		}
-		if resource.CertKeyChain == nil && resource.Cert != nil && approved(partitions, *resource.Cert) {
-			certs[*resource.Cert] = true
-		}
-		for _, link := range resource.CertKeyChain {
-			if approved(partitions, link.Cert) {
-				certs[link.Cert] = true
-			}
-		}
+		collectProfileCertificates(resource.F5Profile, partitions, certs)
 	}
 	slices.SortFunc(profiles, func(a, b appliancetls.F5Profile) int { return strings.Compare(a.FullPath, b.FullPath) })
 	return profiles, nil
+}
+
+func collectProfileCertificates(profile appliancetls.F5Profile, partitions, certs map[string]bool) {
+	if profile.CertKeyChain == nil && profile.Cert != nil && approved(partitions, *profile.Cert) {
+		certs[*profile.Cert] = true
+	}
+	for _, link := range profile.CertKeyChain {
+		if approved(partitions, link.Cert) {
+			certs[link.Cert] = true
+		}
+	}
+}
+
+func (c *managementClient) nonTLSProfiles(ctx context.Context, refs []string, tlsProfiles ...[]appliancetls.F5Profile) ([]string, error) {
+	tlsRefs := make(map[string]bool)
+	for _, profiles := range tlsProfiles {
+		for _, profile := range profiles {
+			tlsRefs[profile.FullPath] = true
+		}
+	}
+
+	var verified []string
+	for _, ref := range refs {
+		if tlsRefs[ref] {
+			continue
+		}
+		found, err := c.verifyNonTLSProfile(ctx, ref)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			verified = append(verified, ref)
+		}
+	}
+	return verified, nil
+}
+
+func (c *managementClient) verifyNonTLSProfile(ctx context.Context, ref string) (bool, error) {
+	for _, family := range []string{"tcp", "http", "udp", "fastl4", "fasthttp", "http2", "one-connect"} {
+		var resource struct {
+			restIdentity
+			appliancetls.F5Object
+		}
+		path := profileEndpoint + family + "/" + naturalKey(ref)
+		found, err := c.get(ctx, path, url.Values{selectParam: {selectIdentity}}, &resource)
+		if err != nil {
+			return false, err
+		}
+		if !found {
+			continue
+		}
+		if resource.reference(resource.FullPath) != ref {
+			return false, errIdentity
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 func (c *managementClient) certificates(ctx context.Context, refs []string) ([]appliancetls.F5Object, error) {
@@ -305,7 +374,7 @@ func (c *managementClient) certificates(ctx context.Context, refs []string) ([]a
 	var certificates []appliancetls.F5Object
 	for _, ref := range refs {
 		var resource appliancetls.F5Object
-		found, err := c.get(ctx, certificate+naturalKey(ref), url.Values{"$select": {"fullPath"}}, &resource)
+		found, err := c.get(ctx, certificate+naturalKey(ref), url.Values{selectParam: {"fullPath"}}, &resource)
 		if err != nil {
 			return nil, err
 		}
