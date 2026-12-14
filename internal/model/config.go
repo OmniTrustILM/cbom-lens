@@ -54,6 +54,7 @@ type Scan struct {
 	Filesystem   Filesystem    `json:"filesystem"`
 	Containers   Containers    `json:"containers"`
 	Ports        Ports         `json:"ports"`
+	IKEv2        *IKEv2        `json:"ikev2,omitempty" yaml:"ikev2,omitempty"`
 	Registry     Registry      `json:"registry"`
 	ApplianceTLS *ApplianceTLS `json:"appliance_tls,omitempty" yaml:"appliance_tls,omitempty"`
 	TLSRecords   *TLSRecords   `json:"tls_records,omitempty" yaml:"tls_records,omitempty"`
@@ -66,7 +67,8 @@ type Scan struct {
 // CanInferImageSubject limits inference to one explicitly selected input image.
 func (s Scan) CanInferImageSubject() bool {
 	if s.CBOM.Subject != nil || !s.Containers.Enabled || len(s.Containers.Config) != 1 ||
-		s.Filesystem.Enabled || s.Ports.Enabled || s.Registry.Enabled || s.TLSRecords != nil || s.ApplianceTLS != nil || s.ExternalObservations != nil {
+		s.Filesystem.Enabled || s.Ports.Enabled || s.IKEv2 != nil || s.Registry.Enabled ||
+		s.TLSRecords != nil || s.ApplianceTLS != nil || s.ExternalObservations != nil {
 		return false
 	}
 	source := s.Containers.Config[0]
@@ -79,6 +81,7 @@ type Config struct {
 	Filesystem   Filesystem    `json:"filesystem"`
 	Containers   Containers    `json:"containers"`
 	Ports        Ports         `json:"ports"`
+	IKEv2        *IKEv2        `json:"ikev2,omitempty" yaml:"ikev2,omitempty"`
 	Registry     Registry      `json:"registry"`
 	ApplianceTLS *ApplianceTLS `json:"appliance_tls,omitempty" yaml:"appliance_tls,omitempty"`
 	TLSRecords   *TLSRecords   `json:"tls_records,omitempty" yaml:"tls_records,omitempty"`
@@ -263,6 +266,7 @@ func (c Config) IsZero() bool {
 	return c.Filesystem.IsZero() &&
 		c.Containers.Config.IsZero() &&
 		c.Ports.IsZero() &&
+		c.IKEv2 == nil &&
 		c.Registry.IsZero() &&
 		c.TLSRecords == nil &&
 		c.ApplianceTLS == nil &&
@@ -577,7 +581,11 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 	var scan Scan
 	switch cfg := any(pt).(type) {
 	case *Config:
-		scan = Scan{CBOM: cfg.CBOM, Ports: cfg.Ports, Filesystem: cfg.Filesystem, Containers: cfg.Containers, Registry: cfg.Registry, TLSRecords: cfg.TLSRecords, ApplianceTLS: cfg.ApplianceTLS, ExternalObservations: cfg.ExternalObservations}
+		scan = Scan{
+			CBOM: cfg.CBOM, Ports: cfg.Ports, IKEv2: cfg.IKEv2,
+			Filesystem: cfg.Filesystem, Containers: cfg.Containers, Registry: cfg.Registry,
+			TLSRecords: cfg.TLSRecords, ApplianceTLS: cfg.ApplianceTLS, ExternalObservations: cfg.ExternalObservations,
+		}
 	case *Scan:
 		scan = *cfg
 	}
@@ -599,6 +607,9 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 	if err := scan.ExternalObservations.Validate(); err != nil {
 		return err
 	}
+	if _, err := scan.IKEv2.Endpoints(); err != nil {
+		return err
+	}
 	_, err = scan.Ports.TargetPrefixes()
 	return err
 }
@@ -618,6 +629,10 @@ func configValidationError(err error, config, schema cue.Value) error {
 			return errors.New("tls_records.side must be client-facing or backend")
 		case strings.HasPrefix(path, "tls_records."):
 			return errors.New("tls_records accepts path, format, listener, side, source, and scope as strings")
+		case path == "ikev2" || path == "ikev2.targets" || strings.HasPrefix(path, "ikev2.targets."):
+			return errors.New("ikev2.targets must be a nonempty list of endpoint strings")
+		case path == "ikev2.network_id":
+			return errors.New("ikev2.network_id must be a string")
 		case path == "ports.detectors":
 			return errors.New("ports.detectors is unsupported; select content detectors on filesystem, containers or registry sources")
 		case strings.HasSuffix(path, ".detectors"), strings.Contains(path, ".detectors."):

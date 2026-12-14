@@ -44,7 +44,7 @@ Lens can also identify the subject from the scan target. With only container sca
 
 When Lens has neither a declaration nor a verified single subject, it omits `metadata.component` and still identifies the generator. Examples include daemon-wide image discovery, multiple explicitly selected images, and a scan of both a filesystem and a network listener. A declaration for a shared deployment establishes the scope of the report. Each occurrence still identifies the source that supplied the evidence.
 
-The report also lists known public source identifiers in `metadata.properties`, independently of the subject. `cbom-lens:source:id` records a configured `cbom.source_id` or a known local hostname used by a scanner. `cbom-lens:network:id` records the configured address space for remote port scanning. Lens can include these identifiers even if the configured scan finds no assets. It lists each distinct name and value once, in sorted order. Use the individual occurrences for the exact file, image, or listener where a finding was observed.
+The report also lists known public source identifiers in `metadata.properties`, independently of the subject. `cbom-lens:source:id` records a configured `cbom.source_id` or a known local hostname used by a scanner. `cbom-lens:network:id` records a configured address space from `ports.network_id` for TCP or `ikev2.network_id` for IKEv2. For TCP scans, Lens can include these identifiers even if the scan finds no assets. For IKEv2, Lens takes the identifiers from endpoint observations. It lists each distinct name and value once, in sorted order. Use the individual occurrences for the exact file, image, or listener where a finding was observed.
 
 ```json
 {
@@ -167,6 +167,12 @@ These schema-validated examples were generated using synthetic scan data. Each r
 | 1.6 | [CBOM with a declared subject](examples/network-1.6-subject.json) | [CBOM without a subject](examples/network-1.6-no-subject.json) |
 | 1.7 | [CBOM with a declared subject](examples/network-1.7-subject.json) | [CBOM without a subject](examples/network-1.7-no-subject.json) |
 
+## IKEv2 proposal evidence
+
+In CycloneDX 1.6 and 1.7, an IKEv2 reply with a selected proposal or an explicit `NO_PROPOSAL_CHOSEN` notification produces a protocol component of type `ike` and version `2.0`. The occurrence identifies the UDP endpoint and its source namespace when known.
+
+`cbom-lens:ikev2:outcome` is `selected` or `rejected`. A selection carries `cbom-lens:ikev2:proposal-number` and `protocolProperties.ikev2TransformTypes` references to the observed algorithms. A rejection carries the notification name in `cbom-lens:ikev2:notify`. Silent endpoints contribute to aggregate coverage as inconclusive probes. [IKEv2 scan example](scanning-sources.md#ikev2-gateways) · [Per-source coverage](#per-source-coverage).
+
 ## TLS configuration evidence
 
 With [TLS configuration discovery](configuration.md#tls-configuration-files) enabled, both CycloneDX versions emit protocol components for selected profiles and present cipher directives. The component for `Ciphersuites` carries `protocolProperties.version: "1.3"`. The component for `CipherString` uses the `tls-1.2-and-earlier` scope and omits the native version field. Both carry resolved cipher names in order in `protocolProperties.cipherSuites`. An explicit empty `Ciphersuites` produces `cipherSuites: []`. An unresolved cipher directive keeps its setting record with the list omitted. An absent directive produces no setting record.
@@ -222,6 +228,7 @@ Each record in `sources` describes a selected scope and has a report-local ident
 | `container_engine` | `explicit_images` or `discovered_images` | `images` counts selected images. An inspected image loaded successfully. Its own coverage record describes file inspection. |
 | `container_image` | `image` | `image_entries` counts entries in the merged image filesystem and eligible archive members. |
 | `network` | `network_target`, `local_interface`, or `loopback` | `tcp_endpoints` counts TCP address-port pairs. |
+| `ikev2` | `network_target` | `udp_endpoints` counts configured IKEv2 address-port pairs. |
 | `registry` | `registry_subtree` | `registry_values` counts values in a selected subtree and view. |
 | `observation` | `observation_window` | `observation_records` counts input records. |
 
@@ -237,7 +244,9 @@ Within each unit, `counts.considered` measures identified inputs, `inspected` me
 
 Intentional selection filters define the scope for completeness. Limits within that scope, such as a size limit or unavailable capability, can reduce coverage. Bounded `reasons` identify conditions such as `permission_denied`, `size_limit`, `unavailable`, and `timeout`. Treat partial, failed, excluded, and unknown records as insufficient evidence of absence or removal. Findings from successful inspection remain available in the document. For Registry scans, key and value filters, supported value types, and the configured traversal depth define the selected values. Values within that scope that exceed the size limit are recorded as excluded.
 
-Network coverage reports one scope per loopback address or one for the explicit target set. Backend inventories can omit endpoints, so endpoint totals and whole-scope completion stay unknown when only an inventory is available. Usable TCP observations from an interrupted inventory can establish partial coverage and supply timing bounds. The document retains findings from successful inventories and findings confirmed by the native scanner before interruption. An interruption or unavailable scanner can fail the scope before it supplies usable evidence.
+TCP coverage reports one scope per loopback address or one for the explicit target set. Backend inventories can omit endpoints, so endpoint totals and whole-scope completion stay unknown when only an inventory is available. Usable TCP observations from an interrupted inventory can establish partial coverage and supply timing bounds. The document retains findings from successful inventories and findings confirmed by the native scanner before interruption. An interruption or unavailable scanner can fail the scope before it supplies usable evidence.
+
+IKEv2 coverage reports one scope for the configured gateways. A selected proposal or explicit rejection counts as an inspected endpoint. A silent gateway counts as a failed probe with reason `timeout`. The scope is `partial` when only some endpoints yielded usable replies and `unknown` when none did.
 
 `selection` records explicit detector selection, legacy defaults, or unknown policy. Each `analyses` row records whether an analysis was `requested` by the effective policy, `enabled` for the source, and `executed`. Each field accepts `yes`, `no`, `mixed`, or `unknown`. Mixed means both yes and no occurred across inputs. `skipReasons` can explain an earlier match or an unavailable capability. A zero `findings` count records a measured result for executed work. A null count means unknown or inapplicable. The execution status of an analysis with no row is unknown.
 
