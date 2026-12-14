@@ -67,6 +67,7 @@ func mergeFindings(base, scan object) error {
 	if err := mergeDependencies(base, scan, resolve); err != nil {
 		return err
 	}
+	mergeObservationMetadata(base, scan)
 	return validateLinks(base, linked)
 }
 
@@ -208,6 +209,7 @@ func applyFindings(base object, incoming []*entity, resolve refResolver) error {
 		if item.target != nil {
 			mergeEvidence(item.target, item.value, spec)
 			mergeCrypto(item.target, item.value)
+			mergeObservationAssetClaims(item.target, item.value)
 			if pedigree := item.value[pedigreeField]; pedigree != nil && item.target[pedigreeField] == nil {
 				item.target[pedigreeField] = pedigree
 			}
@@ -256,6 +258,18 @@ func indexIdentities(items []*entity) map[string][]*entity {
 }
 
 func identity(item *entity) string {
+	value := item.value
+	if key, supplied := observationAssetKey(value); supplied {
+		assetType := stringField(objectField(value, "cryptoProperties"), "assetType")
+		if key == "" || assetType == "" || stringField(value, "type") != "cryptographic-asset" {
+			return ""
+		}
+		return "external-observation:" + assetType + ":" + key
+	}
+	return nativeIdentity(item)
+}
+
+func nativeIdentity(item *entity) string {
 	value := item.value
 	crypto := objectField(value, "cryptoProperties")
 	assetType := stringField(crypto, "assetType")

@@ -81,6 +81,7 @@ func main() {
 	rootCmd.AddCommand(newScanImageCommand("cbom_lens"))
 	rootCmd.AddCommand(newScanArtifactCommand())
 	rootCmd.AddCommand(newEnrichCommand())
+	rootCmd.AddCommand(newImportObservationsCommand())
 	rootCmd.AddCommand(scanCmd)
 	rootCmd.AddCommand(versionCmd)
 
@@ -88,7 +89,7 @@ func main() {
 		slog.Error("cbom-lens failed", "err", err)
 		if strings.HasPrefix(err.Error(), "unknown command") {
 			_ = rootCmd.Help() // ./cmd bflmp
-		} else {
+		} else if cmd.Name() != importObservationsCommandName {
 			_ = cmd.Help() // ./cmd run gfagf (extra arg)
 		}
 		os.Exit(1)

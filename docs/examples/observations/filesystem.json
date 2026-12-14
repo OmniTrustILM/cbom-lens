@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "collector": { "id": "fixture-files", "version": "2.1.0" },
+  "source": { "kind": "file", "scope": "filesystem-fixture", "id": "workspace" },
+  "assets": [
+    {
+      "id": "leaf",
+      "type": "certificate",
+      "name": "shared.fixture.test",
+      "fingerprintSha256": "3d98446b062fc0a2f6ca6f10e963a3898f0c399bc6602d1f395baa78b9f1ecf6",
+      "format": "X.509"
+    },
+    {
+      "id": "signature",
+      "type": "algorithm",
+      "name": "ECDSA-SHA256",
+      "oid": "1.2.840.10045.4.3.2"
+    }
+  ],
+  "observations": [
+    {
+      "id": "reading",
+      "assetId": "leaf",
+      "method": "file-parse",
+      "role": "stored-artifact",
+      "detector": "pem",
+      "location": "shared.pem",
+      "line": 1,
+      "offset": 0
+    },
+    {
+      "id": "signature-reading",
+      "assetId": "signature",
+      "method": "file-parse",
+      "role": "stored-artifact",
+      "detector": "pem",
+      "location": "shared.pem"
+    }
+  ],
+  "relationships": [
+    { "id": "certificate-signature", "from": "leaf", "kind": "signature-algorithm", "to": "signature" }
+  ],
+  "coverage": { "outcome": "unknown", "counts": { "inspected": 1 } }
+}

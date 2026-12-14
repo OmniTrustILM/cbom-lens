@@ -242,15 +242,19 @@ func copyPosition(position *int) *int {
 }
 
 func (b *Builder) renderObservationContext(details model.ObservationContext) string {
-	b.WithSourceMetadata(model.SourceID(details.Origin.Source), model.SourceID(details.Origin.NetworkID))
+	var imageRef string
+	if details.ExternalClaim == nil {
+		b.WithSourceMetadata(model.SourceID(details.Origin.Source), model.SourceID(details.Origin.NetworkID))
+		imageRef = b.recordImage(details.Origin.Image)
+	}
 	// The schema has native position fields and a string for further context.
 	// Encode the scoped fields together so each occurrence keeps its own claim.
 	payload, _ := json.Marshal(observationContext{
 		ObservationContext: details,
 		ObservedAt:         observationTime(details.ObservedAt),
 		ObservedUntil:      observationTime(details.ObservedUntil),
-		ServiceRef:         b.recordObservedService(details.Origin, details.Target),
-		ComponentRef:       b.recordImage(details.Origin.Image),
+		ServiceRef:         b.recordObservedService(details.Origin, details.Target, details.ExternalClaim),
+		ComponentRef:       imageRef,
 	})
 	if string(payload) == "{}" {
 		return ""
@@ -265,7 +269,7 @@ func observationTime(value time.Time) string {
 	return value.UTC().Format(time.RFC3339Nano)
 }
 
-func (b *Builder) recordObservedService(origin model.ObservationOrigin, target model.ObservationTarget) string {
+func (b *Builder) recordObservedService(origin model.ObservationOrigin, target model.ObservationTarget, claim *model.ExternalObservationClaim) string {
 	if target.Endpoint == "" || target.Service == "" {
 		return ""
 	}
@@ -276,7 +280,13 @@ func (b *Builder) recordObservedService(origin model.ObservationOrigin, target m
 	if origin.NetworkID != "" {
 		fields = append(fields, "network", origin.NetworkID)
 	}
+	if claim != nil {
+		fields = append(fields, "collector", claim.Collector.ID, string(origin.Kind))
+	}
 	identity, _ := json.Marshal(fields)
+	if claim != nil {
+		identity = append([]byte("external-observation:"), identity...)
+	}
 	ref := "service:" + uuid.NewSHA1(uuid.NameSpaceURL, identity).String()
 	service, exists := b.services[ref]
 	if !exists {
