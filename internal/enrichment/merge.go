@@ -55,8 +55,12 @@ func mergeFindings(base, scan object) error {
 		return err
 	}
 
+	aliases, err := coalescedOccurrenceTargets(incoming, refs.resolver(nil, nil))
+	if err != nil {
+		return err
+	}
 	linked := make(map[string]bool)
-	resolve := refs.resolver(linked)
+	resolve := refs.resolver(linked, aliases)
 	if err := applyFindings(base, incoming, resolve); err != nil {
 		return err
 	}
@@ -297,7 +301,7 @@ func scanAssetShape(value object, assetType string) string {
 		return jsonKey([]any{value["type"], value["name"], value["properties"], protocol["type"], protocol["version"]})
 	case "related-crypto-material":
 		material := objectField(objectField(value, "cryptoProperties"), "relatedCryptoMaterialProperties")
-		return jsonKey([]any{value["type"], value["name"], material["type"], material["id"], material["size"], material["fingerprint"], material["value"]})
+		return jsonKey([]any{value["type"], value["name"], material["type"], material["id"], material["size"], material["fingerprint"], material["value"], value["hashes"]})
 	default:
 		return comparableEntity(value, false)
 	}
@@ -350,6 +354,7 @@ const (
 	evidenceField        = "evidence"
 	identityField        = "identity"
 	licenseEvidenceField = "licenses"
+	occurrencesField     = "occurrences"
 )
 
 func mergeEvidence(base, scan object, spec string) {
@@ -358,7 +363,7 @@ func mergeEvidence(base, scan object, spec string) {
 		return
 	}
 	target := ensureObject(base, evidenceField)
-	mergeOccurrences(target, arrayField(evidence, "occurrences"))
+	mergeOccurrences(target, arrayField(evidence, occurrencesField))
 	mergeIdentityEvidence(target, evidence[identityField])
 	mergeLicenseEvidence(target, arrayField(evidence, licenseEvidenceField), spec)
 	mergeArrays(target, evidence, "copyright")
@@ -372,7 +377,7 @@ func mergeOccurrences(target object, occurrences []any) {
 	if len(occurrences) == 0 {
 		return
 	}
-	original := arrayField(target, "occurrences")
+	original := arrayField(target, occurrencesField)
 	seen := make(map[string]bool, len(original))
 	for _, value := range original {
 		seen[occurrenceKey(value.(map[string]any))] = true
@@ -384,7 +389,7 @@ func mergeOccurrences(target object, occurrences []any) {
 			seen[key] = true
 		}
 	}
-	target["occurrences"] = original
+	target[occurrencesField] = original
 }
 
 func mergeIdentityEvidence(target object, incoming any) {
@@ -536,6 +541,7 @@ func mergeDependencies(base, scan object, resolve refResolver) error {
 		if err := rewriteFields(row, dependencyRefFields, resolve); err != nil {
 			return err
 		}
+		deduplicateRefLists(row, "dependsOn", "provides")
 		ref := stringField(row, "ref")
 		if stored := byRef[ref]; stored != nil {
 			mergeArrays(stored, row, "dependsOn", "provides")

@@ -152,6 +152,79 @@ func assignNestedRefs(entity object, occupied map[string]bool, rewrites map[stri
 	return nil
 }
 
+type retainedOccurrence struct {
+	value       object
+	fallbackRef string
+}
+
+func (occurrence *retainedOccurrence) ref() string {
+	if ref := stringField(occurrence.value, bomRefField); ref != "" {
+		return ref
+	}
+	// A coalesced occurrence only needs a BOM ref when a relationship
+	// actually names it. Prefer the first allocated incoming ref.
+	occurrence.value[bomRefField] = occurrence.fallbackRef
+	return occurrence.fallbackRef
+}
+
+func coalescedOccurrenceTargets(incoming []*entity, resolve refResolver) (map[string]*retainedOccurrence, error) {
+	aliases := make(map[string]*retainedOccurrence)
+	for _, item := range incoming {
+		// Exact replays already pair retained nested refs by position.
+		if item.target == nil || item.replay {
+			continue
+		}
+		oldOccurrences := arrayField(objectField(item.target, evidenceField), occurrencesField)
+		newOccurrences := arrayField(objectField(item.value, evidenceField), occurrencesField)
+		if err := indexOccurrenceAliases(oldOccurrences, newOccurrences, aliases, resolve); err != nil {
+			return nil, err
+		}
+	}
+	return aliases, nil
+}
+
+func indexOccurrenceAliases(original, incoming []any, aliases map[string]*retainedOccurrence, resolve refResolver) error {
+	if len(incoming) == 0 {
+		return nil
+	}
+	targets := retainedOccurrencesByKey(original)
+	for _, raw := range incoming {
+		occurrence := raw.(map[string]any)
+		// Compare final scope refs without rewriting the actual occurrence
+		// twice. The normal relationship pass will rewrite it once.
+		mapped := maps.Clone(occurrence)
+		if err := rewriteOccurrenceLinks(mapped, resolve); err != nil {
+			return err
+		}
+		key := occurrenceKey(mapped)
+		target := targets[key]
+		if target == nil {
+			targets[key] = &retainedOccurrence{value: occurrence}
+			continue
+		}
+		if ref := stringField(occurrence, bomRefField); ref != "" {
+			if target.fallbackRef == "" {
+				target.fallbackRef = ref
+			}
+			aliases[ref] = target
+		}
+	}
+	return nil
+}
+
+func retainedOccurrencesByKey(occurrences []any) map[string]*retainedOccurrence {
+	targets := make(map[string]*retainedOccurrence, len(occurrences))
+	for _, raw := range occurrences {
+		occurrence := raw.(map[string]any)
+		key := occurrenceKey(occurrence)
+		current := targets[key]
+		if current == nil || stringField(current.value, bomRefField) == "" && stringField(occurrence, bomRefField) != "" {
+			targets[key] = &retainedOccurrence{value: occurrence}
+		}
+	}
+	return targets
+}
+
 func rewriteEntity(entity object, resolve refResolver) error {
 	if err := walk(objectField(entity, "cryptoProperties"), func(value object) error {
 		return rewriteCryptoLinks(value, resolve)
@@ -166,7 +239,7 @@ func rewriteEntity(entity object, resolve refResolver) error {
 	if err := rewriteObjectLinks(arrayField(parameters, "datasets"), []string{"ref"}, resolve); err != nil {
 		return err
 	}
-	for _, raw := range arrayField(evidence, "occurrences") {
+	for _, raw := range arrayField(evidence, occurrencesField) {
 		if err := rewriteOccurrenceLinks(raw.(map[string]any), resolve); err != nil {
 			return err
 		}
@@ -228,11 +301,23 @@ func rewriteTransformLinks(transforms object, resolve refResolver) error {
 }
 
 func rewriteIdentityToolLinks(evidence object, resolve refResolver) error {
-	fields := []string{"tools"}
-	if err := rewriteFields(objectField(evidence, identityField), fields, resolve); err != nil {
-		return err
+	const toolsField = "tools"
+	for _, raw := range identityEntries(evidence[identityField]) {
+		identity := raw.(map[string]any)
+		if err := rewriteArrayLinks(arrayField(identity, toolsField), resolve); err != nil {
+			return err
+		}
+		deduplicateRefLists(identity, toolsField)
 	}
-	return rewriteObjectLinks(arrayField(evidence, identityField), fields, resolve)
+	return nil
+}
+
+func deduplicateRefLists(value object, fields ...string) {
+	for _, field := range fields {
+		if refs := arrayField(value, field); len(refs) > 1 {
+			value[field] = union(nil, refs)
+		}
+	}
 }
 
 func rewriteOccurrenceLinks(occurrence object, resolve refResolver) error {
@@ -295,10 +380,15 @@ func rewriteArrayLinks(values []any, resolve refResolver) error {
 	return nil
 }
 
-func (refs refAssignments) resolver(linked map[string]bool) refResolver {
+func (refs refAssignments) resolver(linked map[string]bool, aliases map[string]*retainedOccurrence) refResolver {
 	return func(ref string) (string, error) {
 		if mapped := refs.rewrites[ref]; mapped != "" {
-			linked[mapped] = true
+			if target := aliases[mapped]; target != nil {
+				mapped = target.ref()
+			}
+			if linked != nil {
+				linked[mapped] = true
+			}
 			return mapped, nil
 		}
 		if !localRef(ref) {

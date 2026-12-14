@@ -263,6 +263,49 @@ func TestDistinctRelatedMaterialValuesDoNotCoalesce(t *testing.T) {
 	}
 }
 
+func TestDistinctRelatedMaterialHashesDoNotCoalesce(t *testing.T) {
+	for _, spec := range []string{"1.6", "1.7"} {
+		t.Run(spec, func(t *testing.T) {
+			const sharedRef = "crypto/key/public@63d4cedf-5a31-57e9-b27b-fbb6942404b0"
+			material := func(digest string) object {
+				return object{
+					"bom-ref": sharedRef, "type": "cryptographic-asset", "name": "public key",
+					"hashes": []any{object{"alg": "SHA-256", "content": digest}},
+					"cryptoProperties": object{
+						"assetType":                       "related-crypto-material",
+						"relatedCryptoMaterialProperties": object{"type": "public-key", "size": 256},
+					},
+				}
+			}
+			oldKey, newKey := material(strings.Repeat("a", 64)), material(strings.Repeat("b", 64))
+			base := document(spec, oldKey)
+			cert := certificate("scan-cert", strings.Repeat("c", 64))
+			certProps := objectField(objectField(cert, "cryptoProperties"), "certificateProperties")
+			if spec == "1.6" {
+				certProps["subjectPublicKeyRef"] = sharedRef
+			} else {
+				certProps["relatedCryptographicAssets"] = []any{object{"type": "publicKey", "ref": sharedRef}}
+			}
+			scanJSON := []byte(jsonKey(document(spec, newKey, cert)))
+			out := mergeForTest(t, []byte(jsonKey(base)), scanJSON)
+			components := arrayField(out, "components")
+			require.Len(t, components, 3)
+			require.Equal(t, oldKey["hashes"], byComponentRef(t, out, sharedRef)["hashes"])
+			gotCertProps := objectField(objectField(byComponentRef(t, out, "scan-cert"), "cryptoProperties"), "certificateProperties")
+			gotRef := stringField(gotCertProps, "subjectPublicKeyRef")
+			if spec == "1.7" {
+				gotRef = stringField(arrayField(gotCertProps, "relatedCryptographicAssets")[0].(map[string]any), "ref")
+			}
+			require.NotEmpty(t, gotRef)
+			require.NotEqual(t, sharedRef, gotRef)
+			require.Equal(t, newKey["hashes"], byComponentRef(t, out, gotRef)["hashes"])
+
+			replay := mergeForTest(t, []byte(jsonKey(out)), scanJSON)
+			require.Equal(t, out["components"], replay["components"])
+		})
+	}
+}
+
 func TestRemapsEvidenceToolsAndModelDatasets(t *testing.T) {
 	for _, spec := range []string{"1.6", "1.7"} {
 		t.Run(spec, func(t *testing.T) {
@@ -370,15 +413,88 @@ func TestReplayWithCollidingLicenseRef(t *testing.T) {
 	}
 }
 
-func TestRejectsLinksToCoalescedOccurrence(t *testing.T) {
-	const spec = "1.7"
-	fingerprint := strings.Repeat("a", 64)
-	base := document(spec, certificate("base-cert", fingerprint, object{"bom-ref": "base-occurrence", "location": "shared.pem"}))
-	scan := document(spec, certificate("scan-cert", fingerprint, object{"bom-ref": "scan-occurrence", "location": "shared.pem"}))
-	scan["dependencies"] = []any{object{"ref": "scan-cert", "dependsOn": []any{"scan-occurrence"}}}
-	out, err := Merge([]byte(jsonKey(base)), []byte(jsonKey(scan)), Options{})
-	require.ErrorContains(t, err, "object that was not retained")
-	require.Nil(t, out)
+func TestRemapsLinksToCoalescedOccurrences(t *testing.T) {
+	for _, spec := range []string{"1.6", "1.7"} {
+		t.Run(spec, func(t *testing.T) {
+			for _, storedRef := range []string{"base-occurrence", ""} {
+				fingerprint := strings.Repeat("a", 64)
+				stored := object{"location": "shared.pem"}
+				if storedRef != "" {
+					stored["bom-ref"] = storedRef
+				}
+				unlinked := object{"location": "unlinked.pem"}
+				base := document(spec, certificate("base-cert", fingerprint, stored, unlinked))
+				scan := document(spec, certificate("scan-cert", fingerprint,
+					object{"bom-ref": "scan-occurrence", "location": "shared.pem"},
+					object{"bom-ref": "also-shared", "location": "shared.pem"},
+					object{"bom-ref": "scan-unlinked", "location": "unlinked.pem"},
+				))
+				scan["dependencies"] = []any{object{"ref": "scan-cert", "dependsOn": []any{"also-shared", "scan-occurrence"}}}
+				scanJSON := []byte(jsonKey(scan))
+				out := mergeForTest(t, []byte(jsonKey(base)), scanJSON)
+				findings := objectField(byComponentRef(t, out, "base-cert"), "evidence")
+				occurrences := arrayField(findings, "occurrences")
+				require.Len(t, occurrences, 2)
+				wantRef := storedRef
+				if wantRef == "" {
+					wantRef = "scan-occurrence"
+				}
+				require.Equal(t, object{"location": "shared.pem", "bom-ref": wantRef}, occurrences[0])
+				require.Equal(t, unlinked, occurrences[1])
+				require.Equal(t, []any{object{"ref": "base-cert", "dependsOn": []any{wantRef}}}, out["dependencies"])
+				replay := mergeForTest(t, []byte(jsonKey(out)), scanJSON)
+				require.Equal(t, out["components"], replay["components"])
+				require.Equal(t, out["dependencies"], replay["dependencies"])
+			}
+		})
+	}
+}
+
+func TestReferencedOccurrenceReplayUsesRemappedContext(t *testing.T) {
+	for _, spec := range []string{"1.6", "1.7"} {
+		t.Run(spec, func(t *testing.T) {
+			fingerprint := strings.Repeat("a", 64)
+			base := document(spec, certificate("base-cert", fingerprint))
+			base["services"] = []any{object{"bom-ref": "service", "name": "original ref owner"}}
+			scanOccurrence := func(ref, origin string, line int) object {
+				return object{
+					"bom-ref": ref, "location": "shared.pem", "line": line,
+					"additionalContext": jsonKey(object{"origin": object{"scope": origin}, "serviceRef": "service"}),
+				}
+			}
+			cert := certificate("scan-cert", fingerprint,
+				scanOccurrence("retained", "/source", 1),
+				scanOccurrence("coalesced", "/source", 1),
+				scanOccurrence("different-line", "/source", 2),
+				scanOccurrence("different-origin", "/other", 1),
+			)
+			objectField(cert, "evidence")["identity"] = object{
+				"field": "name", "tools": []any{"coalesced", "retained", "different-line", "different-origin"},
+			}
+			scan := document(spec, cert)
+			scan["services"] = []any{object{"bom-ref": "service", "name": "scan service", "endpoints": []any{"tcp://127.0.0.1:443"}}}
+			scanJSON := []byte(jsonKey(scan))
+			out := mergeForTest(t, []byte(jsonKey(base)), scanJSON)
+
+			evidence := objectField(byComponentRef(t, out, "base-cert"), "evidence")
+			occurrences := arrayField(evidence, "occurrences")
+			tools := arrayField(objectField(evidence, "identity"), "tools")
+			require.Equal(t, []any{"retained", "different-line", "different-origin"}, tools)
+			require.Len(t, occurrences, len(tools))
+			service := arrayField(out, "services")[1].(map[string]any)
+			require.NotEqual(t, "service", service["bom-ref"])
+			for i, raw := range occurrences {
+				occ := raw.(map[string]any)
+				require.Equal(t, tools[i], occ["bom-ref"])
+				context, err := decode([]byte(stringField(occ, "additionalContext")))
+				require.NoError(t, err)
+				require.Equal(t, service["bom-ref"], context["serviceRef"])
+			}
+			replay := mergeForTest(t, []byte(jsonKey(out)), scanJSON)
+			require.Equal(t, out["components"], replay["components"])
+			require.Equal(t, out["services"], replay["services"])
+		})
+	}
 }
 
 func TestRewritesReferencesInsidePedigree(t *testing.T) {
