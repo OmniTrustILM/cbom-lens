@@ -48,4 +48,14 @@ When an existing pipeline delivers CBOMs remotely, capture the completed local f
 
 ## Interpret collected evidence
 
-The collector reads individual objects and binding pages. Run the deployment trigger after configuration writes finish. A supplied revision labels the collection and provides no transactional guarantee across separate management reads. Expanded REST fields provide reported configuration values, with the original profile declarations remaining unknown. Unresolved references and unknown profile modes remain in the evidence. Certificate records identify configured certificate references. The workflow reports static configuration. Runtime handshakes and negotiated settings are outside this evidence. [Offline appliance TLS evidence](../../docs/site/appliance-tls.md) · [Shared observation contract](../../docs/observation-import.md).
+The collector reads individual objects and binding pages. Run the deployment trigger after configuration writes finish. A supplied revision labels the collection and provides no transactional guarantee across separate management reads. Expanded REST fields provide reported configuration values, with the original profile declarations remaining unknown. The collector verifies TCP, HTTP, UDP, Fast L4, Fast HTTP, HTTP/2, and OneConnect bindings by reading the bound object in the corresponding iControl REST family. Unresolved references and unknown profile modes remain in the evidence. Certificate records identify configured certificate references. The workflow reports static configuration. Runtime handshakes and negotiated settings are outside this evidence. [Offline appliance TLS evidence](../../docs/site/appliance-tls.md) · [Shared observation contract](../../docs/observation-import.md).
+
+## Run the offline Lens integration test
+
+From the repository root, build Lens as shown above and pass its absolute path to the test.
+
+```sh
+CBOM_F5_TEST_LENS="$PWD/build/cbom-lens" go test -count=1 -run '^TestWorkflowWithOfflineLens$' ./integrations/f5-bigip
+```
+
+The test uses a mock HTTPS management endpoint and a reachable loopback canary. The Lens child runs inside a network-denied macOS sandbox or an isolated Linux network namespace. Install Python's `jsonschema` package for independent validation against the vendored CycloneDX schemas. On Linux, run as a non-root user with passwordless `sudo` and util-linux `unshare` and `setpriv`.

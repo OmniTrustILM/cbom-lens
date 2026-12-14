@@ -15,10 +15,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0  # Shallow clones should be disabled for a better relevancy of analysis
-      - name: Install nmap
+      - name: Install test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y nmap
+          sudo apt-get install -y nmap python3-jsonschema
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -53,6 +53,8 @@ jobs:
       - name: Build cbom-lens-ci
         run: go build -race -cover -covermode=atomic -o cbom-lens-ci ./cmd/cbom-lens
       - name: Run tests
+        env:
+          CBOM_F5_TEST_LENS: ${{ github.workspace }}/cbom-lens-ci
         run: go test -v -race -vet=off -coverpkg=./... -coverprofile=coverage.unit.out ./...
       - name: Convert cbom-lens-ci coverage
         run: go tool covdata textfmt -i=coverage/ -o coverage.integration.out

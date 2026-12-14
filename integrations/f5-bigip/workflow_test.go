@@ -33,6 +33,7 @@ const (
 type testRig struct {
 	args      []string
 	path      string
+	lens      string
 	control   string
 	lensCalls string
 	cipher    atomic.Value
@@ -94,17 +95,20 @@ func newTestRig(t *testing.T, beforeVirtual func()) *testRig {
 
 	binary, err := os.Executable()
 	require.NoError(t, err)
-	lens := filepath.Join(root, "lens")
-	quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
+	rig.lens = filepath.Join(root, "lens")
 	script := fmt.Sprintf("#!/bin/sh\nexec %s -test.run=^TestLensProcess$ -- cbom-f5-helper %s %s %s %s \"$@\"\n",
-		quote(binary), quote(rig.control), quote(rig.lensCalls), quote(os.Getenv("HOME")), quote(os.Getenv("XDG_CONFIG_HOME")))
-	require.NoError(t, os.WriteFile(lens, []byte(script), 0700))
+		shellQuote(binary), shellQuote(rig.control), shellQuote(rig.lensCalls), shellQuote(os.Getenv("HOME")), shellQuote(os.Getenv("XDG_CONFIG_HOME")))
+	require.NoError(t, os.WriteFile(rig.lens, []byte(script), 0700))
 
 	rig.args = []string{
 		"--alias", "test-edge", "--revision", "r7", "--state-dir", filepath.Dir(rig.path),
-		"--virtual", "/Tenant/edge", "--cbom-lens", lens, "--ca-file", ca,
+		"--virtual", "/Tenant/edge", "--cbom-lens", rig.lens, "--ca-file", ca,
 	}
 	return rig
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
 func TestWorkflowLifecycle(t *testing.T) {
