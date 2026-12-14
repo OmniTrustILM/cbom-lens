@@ -2,7 +2,6 @@ package enrichment
 
 import (
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"maps"
 	"strconv"
@@ -43,107 +42,142 @@ func entities(root object) []*entity {
 }
 
 func mergeFindings(base, scan object) error {
-	existing := entities(base)
 	baseRefs, err := collectRefs(base)
 	if err != nil {
 		return fmt.Errorf("input BOM: %w", err)
 	}
+	if err := prepareScan(scan); err != nil {
+		return err
+	}
+	incoming := entities(scan)
+	refs := assignEntityRefs(entities(base), incoming, baseRefs)
+	if err := refs.assignNested(incoming); err != nil {
+		return err
+	}
+
+	linked := make(map[string]bool)
+	resolve := refs.resolver(linked)
+	if err := applyFindings(base, incoming, resolve); err != nil {
+		return err
+	}
+	if err := mergeDependencies(base, scan, resolve); err != nil {
+		return err
+	}
+	return validateLinks(base, linked)
+}
+
+func prepareScan(scan object) error {
 	if _, err := collectRefs(scan); err != nil {
 		return fmt.Errorf("scan BOM: %w", err)
 	}
 	// A scan's explicit subject may have no reference and simply name the
 	// thing scanned. A referenced scan subject can serve as finding context
 	// and is imported as an ordinary component.
-	if subject := objectField(objectField(scan, "metadata"), "component"); stringField(subject, "bom-ref") == "" &&
-		len(arrayField(subject, "components")) == 0 {
-		delete(objectField(scan, "metadata"), "component")
+	metadata := objectField(scan, "metadata")
+	subject := objectField(metadata, "component")
+	if stringField(subject, bomRefField) == "" && len(arrayField(subject, "components")) == 0 {
+		delete(metadata, "component")
 	}
-	if err := addReferencedTools(scan); err != nil {
-		return err
-	}
-	incoming := entities(scan)
+	return addReferencedTools(scan)
+}
+
+type refAssignments struct {
+	occupied map[string]bool
+	rewrites map[string]string
+}
+
+func assignEntityRefs(existing, incoming []*entity, reserved map[string]object) refAssignments {
 	baseIdentities := indexIdentities(existing)
 	scanIdentities := indexIdentities(incoming)
-
-	occupied := make(map[string]bool, len(baseRefs)+len(incoming))
-	for ref := range baseRefs {
-		occupied[ref] = true
+	refs := refAssignments{
+		occupied: make(map[string]bool, len(reserved)+len(incoming)),
+		rewrites: make(map[string]string, len(incoming)),
 	}
-	rewrites := make(map[string]string, len(incoming))
+	for ref := range reserved {
+		refs.occupied[ref] = true
+	}
+
 	existingEntities := make(map[string]object, len(existing))
 	for _, item := range existing {
-		if ref := stringField(item.value, "bom-ref"); ref != "" {
+		if ref := stringField(item.value, bomRefField); ref != "" {
 			existingEntities[ref] = item.value
 		}
 	}
-
 	claimed := make(map[string]bool)
 	for _, item := range incoming {
-		rawRef := stringField(item.value, "bom-ref")
 		key := identity(item)
-		candidates := baseIdentities[key]
-		if key != "" && len(candidates) == 1 && len(scanIdentities[key]) == 1 {
-			item.target = candidates[0].value
-			ref := stringField(item.target, "bom-ref")
-			if ref == "" && rawRef != "" {
-				ref = availableRef(rawRef, occupied)
-				item.target["bom-ref"] = ref
-			}
-			if rawRef != "" {
-				rewrites[rawRef] = ref
-			}
+		if key != "" && len(scanIdentities[key]) == 1 && refs.assignIdentity(item, baseIdentities[key]) {
 			continue
 		}
-		if key != "" && len(candidates) == 0 && len(scanIdentities[key]) == 1 && rawRef != "" && !occupied[rawRef] {
-			occupied[rawRef] = true
-			rewrites[rawRef] = rawRef
+		refs.assignReplayRef(item, existingEntities, claimed)
+	}
+	return refs
+}
+
+func (refs refAssignments) assignIdentity(item *entity, candidates []*entity) bool {
+	rawRef := stringField(item.value, bomRefField)
+	switch len(candidates) {
+	case 1:
+		item.target = candidates[0].value
+		ref := stringField(item.target, bomRefField)
+		if ref == "" && rawRef != "" {
+			ref = availableRef(rawRef, refs.occupied)
+			item.target[bomRefField] = ref
+		}
+		if rawRef != "" {
+			refs.rewrites[rawRef] = ref
+		}
+		return true
+	case 0:
+		if rawRef != "" && !refs.occupied[rawRef] {
+			refs.occupied[rawRef] = true
+			refs.rewrites[rawRef] = rawRef
+			return true
+		}
+	}
+	return false
+}
+
+// A deterministic content-derived reference makes an unchanged ambiguous
+// finding replayable without trusting its scan-local ref.
+func (refs refAssignments) assignReplayRef(item *entity, existingEntities map[string]object, claimed map[string]bool) {
+	rawRef := stringField(item.value, bomRefField)
+	shape := comparableEntity(item.value, true)
+	digest := jsonKey([]any{item.field, rawRef, item.value})
+	for salt := 0; ; salt++ {
+		ref := enrichedRef(rawRef, digest, salt)
+		if stored := existingEntities[ref]; stored != nil && !claimed[ref] && comparableEntity(stored, true) == shape {
+			item.target = stored
+			item.replay = true
+			claimed[ref] = true
+		} else if refs.occupied[ref] {
 			continue
 		}
-
-		// A deterministic content-derived reference makes an unchanged
-		// ambiguous finding replayable without trusting its scan-local ref.
-		shape := comparableEntity(item.value, true)
-		digest := jsonKey([]any{item.field, rawRef, item.value})
-		for salt := 0; ; salt++ {
-			ref := enrichedRef(rawRef, digest, salt)
-			if stored := existingEntities[ref]; stored != nil && !claimed[ref] && comparableEntity(stored, true) == shape {
-				item.target = stored
-				item.replay = true
-				claimed[ref] = true
-			} else if occupied[ref] {
-				continue
-			}
-			occupied[ref] = true
-			if rawRef != "" {
-				rewrites[rawRef] = ref
-			}
-			item.value["bom-ref"] = ref
-			break
+		refs.occupied[ref] = true
+		if rawRef != "" {
+			refs.rewrites[rawRef] = ref
 		}
+		item.value[bomRefField] = ref
+		return
 	}
+}
 
-	linked := make(map[string]bool)
-	resolve := func(ref string) (string, error) {
-		if !localRef(ref) {
-			return ref, nil
-		}
-		if mapped := rewrites[ref]; mapped != "" {
-			linked[mapped] = true
-			return mapped, nil
-		}
-		return "", errors.New("scan BOM relationship refers to an unavailable object")
-	}
+func (refs refAssignments) assignNested(incoming []*entity) error {
 	for _, item := range incoming {
 		// Nested entities have their own reference pass.
 		delete(item.value, "components")
 		delete(item.value, "services")
 		if item.replay {
-			reuseNestedRefs(item.value, item.target, rewrites)
+			reuseNestedRefs(item.value, item.target, refs.rewrites)
 		}
-		if err := assignNestedRefs(item.value, occupied, rewrites); err != nil {
+		if err := assignNestedRefs(item.value, refs.occupied, refs.rewrites); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+func applyFindings(base object, incoming []*entity, resolve refResolver) error {
 	for _, item := range incoming {
 		if err := rewriteEntity(item.value, resolve); err != nil {
 			return err
@@ -159,18 +193,6 @@ func mergeFindings(base, scan object) error {
 			parent = item.parent.target
 		}
 		parent[item.field] = append(arrayField(parent, item.field), item.value)
-	}
-	if err := mergeDependencies(base, scan, resolve); err != nil {
-		return err
-	}
-	definitions, err := collectRefs(base)
-	if err != nil {
-		return err
-	}
-	for ref := range linked {
-		if definitions[ref] == nil {
-			return errors.New("scan BOM relationship refers to an object that was not retained during enrichment")
-		}
 	}
 	return nil
 }
@@ -211,7 +233,7 @@ func identity(item *entity) string {
 	value := item.value
 	crypto := objectField(value, "cryptoProperties")
 	assetType := stringField(crypto, "assetType")
-	ref := stringField(value, "bom-ref")
+	ref := stringField(value, bomRefField)
 	if assetType == "certificate" && stringField(value, "type") == "cryptographic-asset" {
 		if sha256 := fingerprint(value); sha256 != "" {
 			return "certificate:" + sha256
@@ -284,22 +306,22 @@ func comparableEntity(value object, includeEvidence bool) string {
 	// Copy only the entity fields. The reference walk edits this temporary
 	// JSON object so identity never changes the input or the stored value.
 	shape := maps.Clone(value)
-	delete(shape, "bom-ref")
+	delete(shape, bomRefField)
 	delete(shape, "components")
 	delete(shape, "services")
 	if !includeEvidence {
 		delete(shape, "evidence")
 	}
-	copy, err := decode([]byte(jsonKey(shape)))
+	snapshot, err := decode([]byte(jsonKey(shape)))
 	if err != nil {
 		panic(err)
 	}
-	_ = rewriteEntity(copy, func(string) (string, error) { return "#", nil })
-	_ = walk(copy, func(value object) error {
-		delete(value, "bom-ref")
+	_ = rewriteEntity(snapshot, func(string) (string, error) { return "#", nil })
+	_ = walk(snapshot, func(value object) error {
+		delete(value, bomRefField)
 		return nil
 	})
-	return jsonKey(copy)
+	return jsonKey(snapshot)
 }
 
 func mergeEvidence(base, scan object) {
@@ -394,7 +416,7 @@ func mergeDependencies(base, scan object, resolve refResolver) error {
 	}
 	for _, raw := range arrayField(scan, "dependencies") {
 		row := raw.(map[string]any)
-		if err := rewriteFields(row, []string{"ref", "dependsOn", "provides"}, resolve); err != nil {
+		if err := rewriteFields(row, dependencyRefFields, resolve); err != nil {
 			return err
 		}
 		ref := stringField(row, "ref")

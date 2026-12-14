@@ -7,12 +7,16 @@ import (
 	"strings"
 )
 
+const bomRefField = "bom-ref"
+
+var dependencyRefFields = []string{"ref", "dependsOn", "provides"}
+
 type refResolver func(string) (string, error)
 
 func collectRefs(root object) (map[string]object, error) {
 	definitions := make(map[string]object)
 	err := walk(root, func(value object) error {
-		ref := stringField(value, "bom-ref")
+		ref := stringField(value, bomRefField)
 		if ref == "" {
 			return nil
 		}
@@ -30,51 +34,13 @@ func collectRefs(root object) (map[string]object, error) {
 // shape, including legacy arrays, which cannot hold referenceable tools.
 func addReferencedTools(scan object) error {
 	tools := objectField(objectField(scan, "metadata"), "tools")
-	byRef := make(map[string]*entity)
-	var roots []*entity
-	for _, field := range []string{"components", "services"} {
-		for _, raw := range arrayField(tools, field) {
-			tool := &entity{value: raw.(map[string]any), field: field}
-			roots = append(roots, tool)
-			refs, err := collectRefs(tool.value)
-			if err != nil {
-				return err
-			}
-			for ref := range refs {
-				byRef[ref] = tool
-			}
-		}
+	roots, byRef, err := indexScanTools(tools)
+	if err != nil || len(byRef) == 0 {
+		return err
 	}
-	if len(byRef) == 0 {
-		return nil
-	}
-
-	var selected []*entity
-	seen := make(map[*entity]bool)
-	selectTool := func(ref string) (string, error) {
-		if tool := byRef[ref]; tool != nil && !seen[tool] {
-			selected = append(selected, tool)
-			seen[tool] = true
-		}
-		return ref, nil
-	}
-	for _, item := range entities(scan) {
-		if err := rewriteEntity(item.value, selectTool); err != nil {
-			return err
-		}
-	}
-	for _, raw := range arrayField(scan, "dependencies") {
-		if err := rewriteFields(raw.(map[string]any), []string{"ref", "dependsOn", "provides"}, selectTool); err != nil {
-			return err
-		}
-	}
-	for i := 0; i < len(selected); i++ {
-		tool := selected[i]
-		for _, item := range entities(object{tool.field: []any{tool.value}}) {
-			if err := rewriteEntity(item.value, selectTool); err != nil {
-				return err
-			}
-		}
+	seen, err := referencedScanTools(scan, byRef)
+	if err != nil {
+		return err
 	}
 	for _, tool := range roots {
 		if seen[tool] {
@@ -84,37 +50,90 @@ func addReferencedTools(scan object) error {
 	return nil
 }
 
+func indexScanTools(tools object) ([]*entity, map[string]*entity, error) {
+	byRef := make(map[string]*entity)
+	var roots []*entity
+	for _, field := range []string{"components", "services"} {
+		for _, raw := range arrayField(tools, field) {
+			tool := &entity{value: raw.(map[string]any), field: field}
+			roots = append(roots, tool)
+			refs, err := collectRefs(tool.value)
+			if err != nil {
+				return nil, nil, err
+			}
+			for ref := range refs {
+				byRef[ref] = tool
+			}
+		}
+	}
+	return roots, byRef, nil
+}
+
+func referencedScanTools(scan object, byRef map[string]*entity) (map[*entity]bool, error) {
+	var selected []*entity
+	seen := make(map[*entity]bool)
+	selectTool := func(ref string) (string, error) {
+		if tool := byRef[ref]; tool != nil && !seen[tool] {
+			selected = append(selected, tool)
+			seen[tool] = true
+		}
+		return ref, nil
+	}
+	if err := rewriteEntityLinks(entities(scan), selectTool); err != nil {
+		return nil, err
+	}
+	if err := rewriteObjectLinks(arrayField(scan, "dependencies"), dependencyRefFields, selectTool); err != nil {
+		return nil, err
+	}
+	for i := 0; i < len(selected); i++ {
+		tool := selected[i]
+		if err := rewriteEntityLinks(entities(object{tool.field: []any{tool.value}}), selectTool); err != nil {
+			return nil, err
+		}
+	}
+	return seen, nil
+}
+
+func rewriteEntityLinks(items []*entity, resolve refResolver) error {
+	for _, item := range items {
+		if err := rewriteEntity(item.value, resolve); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // reuseNestedRefs is called only after a deterministic replay candidate's
 // reference-neutral content matches. Definitions are paired at their original
 // positions, so references keep pointing to retained nested objects on replay.
 func reuseNestedRefs(incoming, stored object, rewrites map[string]string) {
-	var pair func(any, any)
-	pair = func(value, target any) {
-		switch value := value.(type) {
-		case map[string]any:
-			fields, _ := target.(map[string]any)
-			from, to := stringField(value, "bom-ref"), stringField(fields, "bom-ref")
-			if from != "" && to != "" {
-				rewrites[from] = to
-			}
-			for field, child := range value {
-				pair(child, fields[field])
-			}
-		case []any:
-			items, _ := target.([]any)
-			for i := 0; i < min(len(value), len(items)); i++ {
-				pair(value[i], items[i])
-			}
-		}
-	}
 	for field, value := range incoming {
-		pair(value, stored[field])
+		pairNestedRefs(value, stored[field], rewrites)
+	}
+}
+
+func pairNestedRefs(value, target any, rewrites map[string]string) {
+	switch value := value.(type) {
+	case map[string]any:
+		fields, _ := target.(map[string]any)
+		from, to := stringField(value, bomRefField), stringField(fields, bomRefField)
+		if from != "" && to != "" {
+			rewrites[from] = to
+		}
+		for field, child := range value {
+			pairNestedRefs(child, fields[field], rewrites)
+		}
+	case []any:
+		items, _ := target.([]any)
+		for i := 0; i < min(len(value), len(items)); i++ {
+			pairNestedRefs(value[i], items[i], rewrites)
+		}
 	}
 }
 
 func assignNestedRefs(entity object, occupied map[string]bool, rewrites map[string]string) error {
 	children := maps.Clone(entity)
-	delete(children, "bom-ref")
+	delete(children, bomRefField)
 	definitions, err := collectRefs(children)
 	if err != nil {
 		return err
@@ -125,76 +144,94 @@ func assignNestedRefs(entity object, occupied map[string]bool, rewrites map[stri
 			target = availableRef(ref, occupied)
 			rewrites[ref] = target
 		}
-		definitions[ref]["bom-ref"] = target
+		definitions[ref][bomRefField] = target
 	}
 	return nil
 }
 
 func rewriteEntity(entity object, resolve refResolver) error {
 	if err := walk(objectField(entity, "cryptoProperties"), func(value object) error {
-		if err := rewriteFields(value, []string{
-			"signatureAlgorithmRef", "subjectPublicKeyRef", "algorithmRef", "cryptoRefArray", "algorithms",
-		}, resolve); err != nil {
-			return err
-		}
-		transforms := objectField(value, "ikev2TransformTypes")
-		transformKinds := []string{"encr", "prf", "integ", "ke", "auth"}
-		if err := rewriteFields(transforms, transformKinds, resolve); err != nil {
-			return err
-		}
-		for _, kind := range transformKinds {
-			for _, raw := range arrayField(transforms, kind) {
-				if transform, ok := raw.(map[string]any); ok {
-					if err := rewriteFields(transform, []string{"algorithm"}, resolve); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		for _, raw := range arrayField(value, "relatedCryptographicAssets") {
-			if err := rewriteFields(raw.(map[string]any), []string{"ref"}, resolve); err != nil {
-				return err
-			}
-		}
-		return nil
+		return rewriteCryptoLinks(value, resolve)
 	}); err != nil {
 		return err
 	}
-
 	evidence := objectField(entity, "evidence")
-	if identity := objectField(evidence, "identity"); identity != nil {
-		if err := rewriteFields(identity, []string{"tools"}, resolve); err != nil {
-			return err
-		}
+	if err := rewriteIdentityToolLinks(evidence, resolve); err != nil {
+		return err
 	}
-	for _, raw := range arrayField(evidence, "identity") {
-		if err := rewriteFields(raw.(map[string]any), []string{"tools"}, resolve); err != nil {
-			return err
-		}
-	}
-
 	parameters := objectField(objectField(entity, "modelCard"), "modelParameters")
-	for _, raw := range arrayField(parameters, "datasets") {
-		if err := rewriteFields(raw.(map[string]any), []string{"ref"}, resolve); err != nil {
+	if err := rewriteObjectLinks(arrayField(parameters, "datasets"), []string{"ref"}, resolve); err != nil {
+		return err
+	}
+	for _, raw := range arrayField(evidence, "occurrences") {
+		if err := rewriteOccurrenceLinks(raw.(map[string]any), resolve); err != nil {
 			return err
 		}
 	}
+	return nil
+}
 
-	for _, raw := range arrayField(evidence, "occurrences") {
-		occurrence := raw.(map[string]any)
-		context, err := decode([]byte(stringField(occurrence, "additionalContext")))
-		if err != nil {
-			continue
+func rewriteCryptoLinks(value object, resolve refResolver) error {
+	if err := rewriteFields(value, []string{
+		"signatureAlgorithmRef", "subjectPublicKeyRef", "algorithmRef", "cryptoRefArray", "algorithms",
+	}, resolve); err != nil {
+		return err
+	}
+	if err := rewriteTransformLinks(objectField(value, "ikev2TransformTypes"), resolve); err != nil {
+		return err
+	}
+	return rewriteObjectLinks(arrayField(value, "relatedCryptographicAssets"), []string{"ref"}, resolve)
+}
+
+func rewriteTransformLinks(transforms object, resolve refResolver) error {
+	transformKinds := []string{"encr", "prf", "integ", "ke", "auth"}
+	if err := rewriteFields(transforms, transformKinds, resolve); err != nil {
+		return err
+	}
+	for _, kind := range transformKinds {
+		for _, raw := range arrayField(transforms, kind) {
+			transform, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if err := rewriteFields(transform, []string{"algorithm"}, resolve); err != nil {
+				return err
+			}
 		}
-		serviceRef, componentRef := stringField(context, "serviceRef"), stringField(context, "componentRef")
-		if serviceRef == "" && componentRef == "" {
-			continue
-		}
-		if err := rewriteFields(context, []string{"serviceRef", "componentRef"}, resolve); err != nil {
+	}
+	return nil
+}
+
+func rewriteIdentityToolLinks(evidence object, resolve refResolver) error {
+	fields := []string{"tools"}
+	if err := rewriteFields(objectField(evidence, "identity"), fields, resolve); err != nil {
+		return err
+	}
+	return rewriteObjectLinks(arrayField(evidence, "identity"), fields, resolve)
+}
+
+func rewriteOccurrenceLinks(occurrence object, resolve refResolver) error {
+	context, err := decode([]byte(stringField(occurrence, "additionalContext")))
+	if err != nil {
+		return nil
+	}
+	serviceRef, componentRef := stringField(context, "serviceRef"), stringField(context, "componentRef")
+	if serviceRef == "" && componentRef == "" {
+		return nil
+	}
+	if err := rewriteFields(context, []string{"serviceRef", "componentRef"}, resolve); err != nil {
+		return err
+	}
+	if serviceRef != stringField(context, "serviceRef") || componentRef != stringField(context, "componentRef") {
+		occurrence["additionalContext"] = jsonKey(context)
+	}
+	return nil
+}
+
+func rewriteObjectLinks(objects []any, names []string, resolve refResolver) error {
+	for _, value := range objects {
+		if err := rewriteFields(value.(map[string]any), names, resolve); err != nil {
 			return err
-		}
-		if serviceRef != stringField(context, "serviceRef") || componentRef != stringField(context, "componentRef") {
-			occurrence["additionalContext"] = jsonKey(context)
 		}
 	}
 	return nil
@@ -210,17 +247,50 @@ func rewriteFields(fields object, names []string, resolve refResolver) error {
 			}
 			fields[name] = ref
 		case []any:
-			for i, value := range field {
-				raw, ok := value.(string)
-				if !ok {
-					continue
-				}
-				ref, err := resolve(raw)
-				if err != nil {
-					return err
-				}
-				field[i] = ref
+			if err := rewriteArrayLinks(field, resolve); err != nil {
+				return err
 			}
+		}
+	}
+	return nil
+}
+
+func rewriteArrayLinks(values []any, resolve refResolver) error {
+	for i, value := range values {
+		raw, ok := value.(string)
+		if !ok {
+			continue
+		}
+		ref, err := resolve(raw)
+		if err != nil {
+			return err
+		}
+		values[i] = ref
+	}
+	return nil
+}
+
+func (refs refAssignments) resolver(linked map[string]bool) refResolver {
+	return func(ref string) (string, error) {
+		if !localRef(ref) {
+			return ref, nil
+		}
+		if mapped := refs.rewrites[ref]; mapped != "" {
+			linked[mapped] = true
+			return mapped, nil
+		}
+		return "", errors.New("scan BOM relationship refers to an unavailable object")
+	}
+}
+
+func validateLinks(base object, linked map[string]bool) error {
+	definitions, err := collectRefs(base)
+	if err != nil {
+		return err
+	}
+	for ref := range linked {
+		if definitions[ref] == nil {
+			return errors.New("scan BOM relationship refers to an object that was not retained during enrichment")
 		}
 	}
 	return nil
