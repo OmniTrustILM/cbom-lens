@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -65,6 +66,19 @@ func TestELFLibraryEvidence(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestELFARMThumbLibraryEvidence(t *testing.T) {
+	detections := scanFixture(t, elfARMThumbLibraryFixture(t))
+	require.Len(t, detections, 2)
+	library, file := detections[0], detections[1].Components[0]
+	require.Equal(t, "complete", artifactProperty(file, "status"))
+	require.Equal(t, "arm", artifactProperty(file, "architecture"))
+	require.Equal(t, "libcrypto.so.3", library.Components[0].Name)
+	require.Equal(t, "library-capability", artifactProperty(library.Components[0], "claim"))
+	require.Len(t, library.Observations, 3)
+	checkLibraryPosition(t, library.Observations[0], "elf-soname-and-defined-export", ".text", "EVP_EncryptInit_ex", 128)
+	checkLibraryPosition(t, library.Observations[1], "elf-soname-and-defined-export", ".text", "EVP_DigestInit_ex", 136)
 }
 
 func TestELFLibraryEvidenceInZIP(t *testing.T) {
@@ -202,6 +216,103 @@ func elfLibraryFixture(t *testing.T, edit func(*elf.Sym64)) []byte {
 	copy(image[nameOffset:], shstr)
 	copy(image[noteOffset:], "\x04\x00\x00\x00\x04\x00\x00\x00\x03\x00\x00\x00GNU\x00\x01\x23\x45\x67")
 	return image
+}
+
+func elfARMThumbLibraryFixture(t *testing.T) []byte {
+	t.Helper()
+	const (
+		programOffset = 52
+		base          = 0x400000
+		textOffset    = 128
+		textSize      = 16
+		dynOffset     = textOffset + textSize
+		dynSize       = 16
+		symOffset     = dynOffset + dynSize
+		strOffset     = symOffset + 3*elf.Sym32Size
+		dynstr        = "\x00libcrypto.so.3\x00EVP_EncryptInit_ex\x00EVP_DigestInit_ex\x00"
+		nameOffset    = strOffset + len(dynstr)
+		shstr         = "\x00.text\x00.dynamic\x00.dynsym\x00.dynstr\x00.shstrtab\x00"
+		shOffset      = (nameOffset + len(shstr) + 3) &^ 3
+	)
+	sections := []elf.Section32{
+		{},
+		{Name: uint32(strings.Index(shstr, ".text")), Type: uint32(elf.SHT_PROGBITS),
+			Flags: uint32(elf.SHF_ALLOC | elf.SHF_EXECINSTR), Addr: base + textOffset, Off: textOffset, Size: textSize},
+		{Name: uint32(strings.Index(shstr, ".dynamic")), Type: uint32(elf.SHT_DYNAMIC),
+			Flags: uint32(elf.SHF_ALLOC), Addr: base + dynOffset, Off: dynOffset, Size: dynSize, Link: 4, Entsize: 8},
+		{Name: uint32(strings.Index(shstr, ".dynsym")), Type: uint32(elf.SHT_DYNSYM),
+			Flags: uint32(elf.SHF_ALLOC), Off: symOffset, Size: 3 * elf.Sym32Size, Link: 4, Entsize: elf.Sym32Size},
+		{Name: uint32(strings.Index(shstr, ".dynstr")), Type: uint32(elf.SHT_STRTAB), Off: strOffset, Size: uint32(len(dynstr))},
+		{Name: uint32(strings.Index(shstr, ".shstrtab")), Type: uint32(elf.SHT_STRTAB), Off: uint32(nameOffset), Size: uint32(len(shstr))},
+	}
+	header := elf.Header32{
+		Type: uint16(elf.ET_DYN), Machine: uint16(elf.EM_ARM), Version: 1,
+		Phoff: programOffset, Shoff: uint32(shOffset), Ehsize: programOffset, Phentsize: 32, Phnum: 2,
+		Shentsize: 40, Shnum: uint16(len(sections)), Shstrndx: 5,
+	}
+	copy(header.Ident[:], "\x7fELF\x01\x01\x01")
+	programs := [2]elf.Prog32{
+		{Type: uint32(elf.PT_LOAD), Flags: uint32(elf.PF_R | elf.PF_X), Off: textOffset,
+			Vaddr: base + textOffset, Filesz: uint32(nameOffset - textOffset), Memsz: uint32(nameOffset - textOffset), Align: 4},
+		{Type: uint32(elf.PT_DYNAMIC), Flags: uint32(elf.PF_R), Off: dynOffset,
+			Vaddr: base + dynOffset, Filesz: dynSize, Memsz: dynSize, Align: 4},
+	}
+	dynamic := [2]elf.Dyn32{{Tag: int32(elf.DT_SONAME), Val: 1}, {Tag: int32(elf.DT_NULL)}}
+	symbols := [3]elf.Sym32{
+		{},
+		{Name: uint32(strings.Index(dynstr, "EVP_EncryptInit_ex")), Info: elf.ST_INFO(elf.STB_GLOBAL, elf.STT_FUNC), Shndx: 1, Value: (base + textOffset) | 1, Size: 8},
+		{Name: uint32(strings.Index(dynstr, "EVP_DigestInit_ex")), Info: elf.ST_INFO(elf.STB_GLOBAL, elf.STT_FUNC), Shndx: 1, Value: (base + textOffset + 8) | 1, Size: 8},
+	}
+	image := make([]byte, shOffset+len(sections)*40)
+	for _, block := range []struct {
+		offset int
+		value  any
+	}{{0, header}, {programOffset, programs}, {dynOffset, dynamic}, {symOffset, symbols}, {shOffset, sections}} {
+		_, err := binary.Encode(image[block.offset:], binary.LittleEndian, block.value)
+		require.NoError(t, err)
+	}
+	copy(image[strOffset:], dynstr)
+	copy(image[nameOffset:], shstr)
+	return image
+}
+
+func TestZIPPEMBundlePreservesValidCertificates(t *testing.T) {
+	certificate, err := os.ReadFile("../../bom/testdata/fixtures/ed25519-cert.pem")
+	require.NoError(t, err)
+	const invalid = pemBegin + "\nYWJj\n" + pemEnd + "\n"
+	const unterminated = pemBegin + "\nYWJj\n"
+	for _, input := range []struct {
+		name      string
+		broken    string
+		continues bool
+	}{
+		{name: "invalid certificate before a valid block", broken: invalid, continues: true},
+		{name: "unterminated block before a valid block", broken: unterminated, continues: true},
+		{name: "unterminated final block", broken: unterminated},
+	} {
+		t.Run(input.name, func(t *testing.T) {
+			member := append(bytes.Clone(certificate), input.broken...)
+			offsets := []int{0}
+			if input.continues {
+				offsets = append(offsets, len(member))
+				member = append(member, certificate...)
+			}
+			archive := zipFixture(t, zip.Store, [][]byte{member})
+			detections := scanFixture(t, archive)
+			require.Len(t, detections, len(offsets)+2)
+			for index, offset := range offsets {
+				require.Len(t, detections[index].Observations, 1)
+				observation := detections[index].Observations[0]
+				require.Equal(t, "x509-PEM", observation.Context.Detector)
+				require.Equal(t, new(offset), observation.Offset)
+			}
+			memberFile, bundleFile := detections[len(offsets)].Components[0], detections[len(offsets)+1].Components[0]
+			require.Equal(t, "partial", artifactProperty(memberFile, "status"))
+			require.Equal(t, "invalid-certificate", artifactProperty(memberFile, "reason"))
+			require.Equal(t, "partial", artifactProperty(bundleFile, "status"))
+			require.Equal(t, "incomplete-members", artifactProperty(bundleFile, "reason"))
+		})
+	}
 }
 
 func TestZIPInspectionLimitsAndIntegrity(t *testing.T) {

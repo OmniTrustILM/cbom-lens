@@ -61,7 +61,7 @@ func Scan(ctx context.Context, name string, input io.Reader) ([]model.Detection,
 	scanCtx, cancel := context.WithTimeout(ctx, inspectionTime)
 	defer cancel()
 
-	data, err := io.ReadAll(io.LimitReader(contextReader{scanCtx, input}, maxArtifactBytes+1))
+	data, err := readBounded(scanCtx, input, maxArtifactBytes+1)
 	if callerErr := ctx.Err(); callerErr != nil {
 		return nil, callerErr
 	}
@@ -193,14 +193,18 @@ func (f artifactFile) detection(hash string) model.Detection {
 	}
 }
 
-type contextReader struct {
-	ctx context.Context
-	io.Reader
+type readerFunc func([]byte) (int, error)
+
+func (r readerFunc) Read(data []byte) (int, error) {
+	return r(data)
 }
 
-func (r contextReader) Read(data []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.Reader.Read(data)
+func readBounded(ctx context.Context, input io.Reader, limit int64) ([]byte, error) {
+	read := readerFunc(func(data []byte) (int, error) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		return input.Read(data)
+	})
+	return io.ReadAll(io.LimitReader(read, limit))
 }

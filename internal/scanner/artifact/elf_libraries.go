@@ -148,7 +148,7 @@ func cryptoExport(family, symbol string) bool {
 
 func elfLinkedTable(executable *elf.File, data []byte, table *elf.Section) (entries, names []byte) {
 	if table.FileSize > maxELFMetadataBytes || table.Flags&elf.SHF_COMPRESSED != 0 ||
-		table.Flags&elf.SHF_ALLOC == 0 || int(table.Link) >= len(executable.Sections) {
+		table.Flags&elf.SHF_ALLOC == 0 || uint64(table.Link) >= uint64(len(executable.Sections)) {
 		return nil, nil
 	}
 	strings := executable.Sections[table.Link]
@@ -218,6 +218,10 @@ func elfDefinedExport(order binary.ByteOrder, entry []byte, sectionCount int) (i
 
 func executableSymbolPosition(executable *elf.File, section *elf.Section, data []byte, value, size uint64) (int, bool) {
 	const code = elf.SHF_ALLOC | elf.SHF_EXECINSTR
+	if executable.Machine == elf.EM_ARM {
+		// ARM Thumb function values encode the instruction-set state in bit zero.
+		value &^= 1
+	}
 	if section.Type != elf.SHT_PROGBITS || section.Flags&code != code || section.Flags&elf.SHF_COMPRESSED != 0 ||
 		value < section.Addr || size == 0 || elfRange(data, section.Offset, section.FileSize) == nil {
 		return 0, false

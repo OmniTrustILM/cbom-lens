@@ -16,6 +16,7 @@ import (
 
 const (
 	maxCertificateBytes = 32 << 10
+	invalidCertificate  = "invalid-certificate"
 	pemBegin            = "-----BEGIN CERTIFICATE-----"
 	pemEnd              = "-----END CERTIFICATE-----"
 )
@@ -28,7 +29,7 @@ func (inv *inventory) inspectCertificateMember(ctx context.Context, file *artifa
 				inv.addCertificate(ctx, *file, cert, "DER", "", 0)
 				return
 			}
-			file.incomplete(partial, "invalid-certificate")
+			file.incomplete(partial, invalidCertificate)
 		}
 		return
 	}
@@ -37,7 +38,7 @@ func (inv *inventory) inspectCertificateMember(ctx context.Context, file *artifa
 		before := len(inv.detections)
 		inv.inspectCertificates(ctx, file, data, 0, "")
 		if len(inv.detections) == before {
-			file.incomplete(partial, "invalid-certificate")
+			file.incomplete(partial, invalidCertificate)
 		}
 		return
 	}
@@ -67,7 +68,7 @@ func (inv *inventory) inspectCertificates(ctx context.Context, file *artifactFil
 			}
 			nextContextCheck = offset + 4096
 		}
-		candidate := certificateCandidate(data[offset:])
+		candidate := certificateCandidate(file, data[offset:])
 		if len(candidate) == 0 {
 			continue
 		}
@@ -80,10 +81,10 @@ func (inv *inventory) inspectCertificates(ctx context.Context, file *artifactFil
 	}
 }
 
-func certificateCandidate(data []byte) []byte {
+func certificateCandidate(file *artifactFile, data []byte) []byte {
 	switch data[0] {
 	case '-':
-		return data[:pemCandidate(data)]
+		return pemCandidate(file, data)
 	case 0x30:
 		return derCandidate(data)
 	default:
@@ -103,6 +104,9 @@ func (inv *inventory) inspectCertificateCandidate(ctx context.Context, file *art
 	bundle, _ := (pem.Scanner{}).Scan(ctx, candidate, "")
 	switch len(bundle.Certificates) {
 	case 0:
+		if file.format == "pem" {
+			file.incomplete(partial, invalidCertificate)
+		}
 		return false
 	case 1:
 		hit := bundle.Certificates[0]
@@ -113,16 +117,19 @@ func (inv *inventory) inspectCertificateCandidate(ctx context.Context, file *art
 	return true
 }
 
-func pemCandidate(data []byte) int {
+func pemCandidate(file *artifactFile, data []byte) []byte {
 	if !bytes.HasPrefix(data, []byte(pemBegin)) {
-		return 0
+		return nil
 	}
 	body := data[len(pemBegin):min(len(data), maxCertificateBytes)]
 	end := bytes.Index(body, []byte("-----"))
 	if end < 0 || !bytes.HasPrefix(body[end:], []byte(pemEnd)) {
-		return 0
+		if file.format == "pem" {
+			file.incomplete(partial, invalidCertificate)
+		}
+		return nil
 	}
-	return len(pemBegin) + end + len(pemEnd)
+	return data[:len(pemBegin)+end+len(pemEnd)]
 }
 
 func derCandidate(data []byte) []byte {

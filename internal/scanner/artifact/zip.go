@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"io"
 	"io/fs"
 	"strings"
 	"unicode"
@@ -220,5 +219,5 @@ func readZIPMember(ctx context.Context, member *zip.File) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = input.Close() }()
-	return io.ReadAll(io.LimitReader(contextReader{ctx, input}, int64(member.UncompressedSize64)+1))
+	return readBounded(ctx, input, int64(member.UncompressedSize64)+1)
 }
