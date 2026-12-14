@@ -163,6 +163,9 @@ func (s *Scan) scanSerial(ctx context.Context, seq iter.Seq2[model.Entry, error]
 	return func(yield func(scanResult, error) bool) {
 		for entry, err := range seq {
 			if ctx.Err() != nil {
+				if r, ok := entry.(model.Releaser); ok {
+					r.Release()
+				}
 				return
 			}
 			var result scanResult

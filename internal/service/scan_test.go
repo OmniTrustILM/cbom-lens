@@ -272,6 +272,25 @@ func TestScanner_Do_ReleasesEntries(t *testing.T) {
 	require.EqualValues(t, len(entries), released.Load())
 }
 
+func TestScanner_Do_ReleasesYieldedEntryOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var released atomic.Int32
+	entry := releasingEntry{data: []byte("not scanned"), size: 11, released: &released}
+	seq := func(yield func(model.Entry, error) bool) {
+		cancel()
+		yield(entry, nil)
+	}
+
+	detector := NewMockDetector(t)
+	scanner := scan.New(1, stats.NewLocal(t.Name()), []scan.Detector{detector})
+	for _, err := range scanner.Do(ctx, seq) {
+		t.Fatalf("cancelled scan yielded a result (scan error: %v)", err)
+	}
+	detector.AssertNumberOfCalls(t, "Detect", 0)
+	require.EqualValues(t, 1, released.Load())
+}
+
 func TestScanner_Do_Permissions(t *testing.T) {
 	tempdir := t.TempDir()
 	root, err := os.OpenRoot(tempdir)
