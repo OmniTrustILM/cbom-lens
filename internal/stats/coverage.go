@@ -103,6 +103,7 @@ const (
 	AnalysisPEM       CoverageAnalysis = "pem"
 	AnalysisLeaks     CoverageAnalysis = "leaks"
 	AnalysisTLSConfig CoverageAnalysis = "tls_config"
+	AnalysisJVMPolicy CoverageAnalysis = "jvm_policy"
 	AnalysisTLS       CoverageAnalysis = "tls"
 	AnalysisSSH       CoverageAnalysis = "ssh"
 )
@@ -304,7 +305,7 @@ func coverageAnalyses(input []AnalysisEvidence) ([]AnalysisEvidence, bool) {
 	truncated := false
 	for _, analysis := range input {
 		analysis.Name = coverageValue(analysis.Name, AnalysisUnknown,
-			AnalysisX509, AnalysisPEM, AnalysisLeaks, AnalysisTLSConfig, AnalysisTLS, AnalysisSSH)
+			AnalysisX509, AnalysisPEM, AnalysisLeaks, AnalysisTLSConfig, AnalysisJVMPolicy, AnalysisTLS, AnalysisSSH)
 		if seen[analysis.Name] {
 			truncated = true
 			continue

@@ -52,6 +52,7 @@ type Scan struct {
 	policy            *DetectorPolicy
 	readBytes         bool
 	entryDetector     func(context.Context, model.Entry) ([]model.Detection, error)
+	entryAnalysis     *entryAnalysis
 	observeEntry      func(EntryExecution)
 	sourceID          string
 	counter           *stats.Stats
@@ -169,22 +170,13 @@ func (s *Scan) scan(ctx context.Context, entry model.Entry) (scanResult, error) 
 	if err != nil {
 		s.counter.IncErrFiles()
 		s.recordTLSSkip(&result, DetectorSkipInputUnavailable)
+		if s.entryAnalysis != nil {
+			s.recordExecution(&result, s.entryAnalysis.name, true, false, nil, DetectorSkipInputUnavailable)
+		}
 		s.recordByteSkips(&result, DetectorSkipInputUnavailable)
 		return result, fmt.Errorf("scan Stat: %w", err)
 	}
-	var entryDetections []model.Detection
-	if s.entryDetector != nil {
-		var entryErr error
-		entryDetections, entryErr = s.entryDetector(ctx, entry)
-		var findings *int
-		if entryErr == nil || len(entryDetections) != 0 {
-			findings = new(len(entryDetections))
-		}
-		s.recordExecution(&result, model.DetectorTLSConfig, true, true, findings, "")
-		result.entry.Err = entryErr
-	} else {
-		s.recordTLSSkip(&result, DetectorSkipDisabled)
-	}
+	entryDetections := s.detectTLSConfig(ctx, entry, &result)
 	err = s.scanContents(ctx, entry, info, &result)
 	result.detections = append(result.detections, entryDetections...)
 	if s.sourceID != "" {
@@ -195,7 +187,25 @@ func (s *Scan) scan(ctx context.Context, entry model.Entry) (scanResult, error) 
 			}
 		}
 	}
+	if s.entryAnalysis != nil && ctx.Err() == nil {
+		s.runEntryAnalysis(ctx, entry, info, &result)
+	}
 	return result, err
+}
+
+func (s *Scan) detectTLSConfig(ctx context.Context, entry model.Entry, result *scanResult) []model.Detection {
+	if s.entryDetector == nil {
+		s.recordTLSSkip(result, DetectorSkipDisabled)
+		return nil
+	}
+	detections, err := s.entryDetector(ctx, entry)
+	var findings *int
+	if err == nil || len(detections) != 0 {
+		findings = new(len(detections))
+	}
+	s.recordExecution(result, model.DetectorTLSConfig, true, true, findings, "")
+	result.entry.Err = err
+	return detections
 }
 
 func (s *Scan) scanContents(ctx context.Context, entry model.Entry, info fs.FileInfo, result *scanResult) error {

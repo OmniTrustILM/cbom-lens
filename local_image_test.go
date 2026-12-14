@@ -197,6 +197,17 @@ func requireLocalImageCoverage(t *testing.T, output []byte, outcome stats.Covera
 
 func writeLocalImageFixture(t *testing.T, dir string, withFiles bool) oci.Manifest {
 	t.Helper()
+	if !withFiles {
+		return writeLocalImageFixtureLayers(t, dir)
+	}
+	return writeLocalImageFixtureLayers(t, dir, map[string][]byte{
+		localImageCertPath: certPEM, "etc/ssl/deleted.pem": certPEM,
+		"oversized.bin": make([]byte, model.MaxScanFileSize+1),
+	}, map[string][]byte{"etc/ssl/.wh.deleted.pem": nil})
+}
+
+func writeLocalImageFixtureLayers(t *testing.T, dir string, entries ...map[string][]byte) oci.Manifest {
+	t.Helper()
 	write := func(name string, data []byte) {
 		path := filepath.Join(dir, filepath.FromSlash(name))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -225,14 +236,10 @@ func writeLocalImageFixture(t *testing.T, dir string, withFiles bool) oci.Manife
 	}
 	var layers []oci.Descriptor
 	var diffIDs []digest.Digest
-	if withFiles {
-		base := layer(map[string][]byte{
-			localImageCertPath: certPEM, "etc/ssl/deleted.pem": certPEM,
-			"oversized.bin": make([]byte, model.MaxScanFileSize+1),
-		})
-		top := layer(map[string][]byte{"etc/ssl/.wh.deleted.pem": nil})
-		layers = []oci.Descriptor{base, top}
-		diffIDs = []digest.Digest{base.Digest, top.Digest}
+	for _, members := range entries {
+		descriptor := layer(members)
+		layers = append(layers, descriptor)
+		diffIDs = append(diffIDs, descriptor.Digest)
 	}
 	platform := oci.Platform{OS: "linux", Architecture: "amd64"}
 	config := blob(oci.MediaTypeImageConfig, encode(oci.Image{

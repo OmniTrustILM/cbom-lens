@@ -305,6 +305,7 @@ func (s Lens) sourceScanner(ctx context.Context, limit int, policy service.Detec
 		}
 		scanner.WithEntryObserver(func(event service.EntryExecution) { coverage().recordEntry(event) })
 	}
+	s.addJVMPolicyAnalysis(scanner, policy, sourceID)
 	return scanner.WithDetectorPolicy(policy), report
 }
 

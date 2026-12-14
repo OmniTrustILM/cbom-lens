@@ -21,6 +21,7 @@ import (
 	"github.com/OmniTrustILM/cbom-lens/internal/nmap"
 	"github.com/OmniTrustILM/cbom-lens/internal/portscan"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/gitleaks"
+	"github.com/OmniTrustILM/cbom-lens/internal/scanner/jvmpolicy"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/x509"
 	"github.com/OmniTrustILM/cbom-lens/internal/service"
 	"github.com/OmniTrustILM/cbom-lens/internal/stats"
@@ -44,6 +45,7 @@ type Lens struct {
 	converter   cdxprops.Converter
 	counter     *stats.Stats
 	coverage    *stats.Coverage
+	jvmPolicy   *jvmpolicy.Inventory
 	sourceID    string
 }
 
@@ -137,6 +139,7 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 	g, ctx := errgroup.WithContext(ctx)
 	s.sourceID = localSourceID(s.config.CBOM.SourceID)
 	s.coverage = new(stats.Coverage)
+	s.initJVMPolicy()
 
 	b, err := bom.NewBuilder(s.config.CBOM)
 	if err != nil {
@@ -211,6 +214,9 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	b = b.WithCounter(s.counter).WithCoverage(s.coverage).WithGeneratorVersion(version)
+	if s.jvmPolicy != nil {
+		b.WithJVMPolicy(s.jvmPolicy.Properties())
+	}
 	err = b.AsJSON(ctx, out)
 	if err != nil {
 		return fmt.Errorf("formatting BOM as JSON: %w", err)
