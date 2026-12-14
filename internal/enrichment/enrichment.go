@@ -180,7 +180,7 @@ func appendGenerator(base object, revision, version string) {
 
 // union preserves the first list verbatim and appends only unseen JSON values.
 func union(original, additions []any) []any {
-	seen := make(map[string]struct{}, len(original)+len(additions))
+	seen := make(map[string]struct{}, len(original))
 	for _, item := range original {
 		seen[jsonKey(item)] = struct{}{}
 	}
