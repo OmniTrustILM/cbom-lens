@@ -93,7 +93,7 @@ func DefaultConfig(ctx context.Context) Config {
 	return cfg
 }
 
-func containerConfig(ctx context.Context, typ string, sockPath string) (ContainerConfig, error) {
+func containerConfig(ctx context.Context, typ, sockPath string) (ContainerConfig, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	sockPath = os.ExpandEnv(sockPath)
