@@ -1,6 +1,7 @@
 package artifact
 
 import (
+	"bytes"
 	"context"
 	"debug/elf"
 	"encoding/binary"
@@ -178,6 +179,7 @@ func exportedCryptoSymbols(ctx context.Context, file *artifactFile, executable *
 		return nil
 	}
 	order := executable.ByteOrder
+	lastTerminator := bytes.LastIndexByte(names, 0)
 	symbols := make(map[string]bool)
 	positions := make(map[int]bool)
 	var observations []model.Observation
@@ -186,7 +188,7 @@ func exportedCryptoSymbols(ctx context.Context, file *artifactFile, executable *
 			return nil
 		}
 		entry := entries[offset : offset+entrySize]
-		name := elfSymbolName(file, names, uint64(order.Uint32(entry)))
+		name := elfSymbolName(file, names, uint64(order.Uint32(entry)), lastTerminator)
 		if !cryptoExport(family, name) || symbols[name] {
 			continue
 		}
@@ -207,9 +209,13 @@ func exportedCryptoSymbols(ctx context.Context, file *artifactFile, executable *
 	return observations
 }
 
-func elfSymbolName(file *artifactFile, names []byte, offset uint64) string {
+func elfSymbolName(file *artifactFile, names []byte, offset uint64, lastTerminator int) string {
 	if offset >= uint64(len(names)) {
 		file.incomplete(partial, "invalid-elf-symbol-name-offset")
+		return ""
+	}
+	if int(offset) > lastTerminator {
+		file.incomplete(partial, "unterminated-elf-symbol-name")
 		return ""
 	}
 	return string(elfString(names, offset, 64))

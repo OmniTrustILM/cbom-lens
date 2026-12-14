@@ -151,22 +151,42 @@ func TestELFUnreadableDynamicNamePreservesOtherEntries(t *testing.T) {
 	}
 }
 
-func TestELFInvalidSymbolNameOffsetPreservesOtherExports(t *testing.T) {
-	image := elfLibraryFixture(t, nil)
-	executable, err := elf.NewFile(bytes.NewReader(image))
-	require.NoError(t, err)
-	symbols, names := executable.Section(".dynsym"), executable.Section(".dynstr")
-	require.NotNil(t, symbols)
-	require.NotNil(t, names)
-	firstSymbol := symbols.Offset + elf.Sym64Size
-	binary.LittleEndian.PutUint32(image[firstSymbol:], uint32(names.Size))
+func TestELFSymbolNameValidationPreservesOtherExports(t *testing.T) {
+	for _, input := range []struct {
+		name   string
+		suffix string
+		status status
+		reason string
+	}{
+		{name: "out of range", status: partial, reason: "invalid-elf-symbol-name-offset"},
+		{name: "unterminated", suffix: "unterminated", status: partial, reason: "unterminated-elf-symbol-name"},
+		{name: "long unrelated name", suffix: strings.Repeat("x", 65) + "\x00", status: complete},
+	} {
+		t.Run(input.name, func(t *testing.T) {
+			image := elfLibraryFixture(t, nil)
+			executable, err := elf.NewFile(bytes.NewReader(image))
+			require.NoError(t, err)
+			symbols, names := executable.Section(".dynsym"), executable.Section(".dynstr")
+			require.NotNil(t, symbols)
+			require.NotNil(t, names)
+			firstSymbol := symbols.Offset + elf.Sym64Size
+			binary.LittleEndian.PutUint32(image[firstSymbol:], uint32(names.FileSize))
+			if input.suffix != "" {
+				original := image[names.Offset : names.Offset+names.FileSize]
+				names.Offset = uint64(len(image))
+				image = append(image, original...)
+				image = append(image, input.suffix...)
+				names.FileSize += uint64(len(input.suffix))
+			}
 
-	file := artifactFile{status: complete}
-	observations := exportedCryptoSymbols(t.Context(), &file, executable, image, "libcrypto")
-	require.Len(t, observations, 1)
-	checkLibraryPosition(t, observations[0], "elf-soname-and-defined-export", ".text", "EVP_DigestInit_ex", 136)
-	require.Equal(t, partial, file.status)
-	require.Equal(t, "invalid-elf-symbol-name-offset", file.reason)
+			file := artifactFile{status: complete}
+			observations := exportedCryptoSymbols(t.Context(), &file, executable, image, "libcrypto")
+			require.Len(t, observations, 1)
+			checkLibraryPosition(t, observations[0], "elf-soname-and-defined-export", ".text", "EVP_DigestInit_ex", 136)
+			require.Equal(t, input.status, file.status)
+			require.Equal(t, input.reason, file.reason)
+		})
+	}
 }
 
 func checkELFLibraryClaim(t *testing.T, detection model.Detection, claim string) {
