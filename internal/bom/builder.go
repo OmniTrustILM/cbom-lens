@@ -34,6 +34,7 @@ type Builder struct {
 	sourceMetadata    map[cdx.Property]struct{}
 	jvmPolicy         jvmPolicyProperties
 	applianceTLS      []cdx.Property
+	observationWindow string
 	services          map[string]cdx.Service
 	dependencies      map[string]*[]string
 	// rels are crypto relationships a converter stated outright, keyed by the
@@ -116,6 +117,12 @@ func (b *Builder) WithCounter(counter *stats.Stats) *Builder {
 // WithCoverage attaches a scan's per-source coverage collector.
 func (b *Builder) WithCoverage(coverage *stats.Coverage) *Builder {
 	b.coverage = coverage
+	return b
+}
+
+// WithObservationWindow adds the structured summary for a sealed observation window.
+func (b *Builder) WithObservationWindow(summary string) *Builder {
+	b.observationWindow = summary
 	return b
 }
 
@@ -536,6 +543,11 @@ func (b *Builder) model(ctx context.Context) cbom.BOMModel {
 	var statsProps []cdx.Property
 	if b.counter != nil {
 		statsProps = bomStatistics(b.counter)
+	}
+	if b.observationWindow != "" {
+		statsProps = append(statsProps, cdx.Property{
+			Name: "cbom-lens:observation:window:v1", Value: b.observationWindow,
+		})
 	}
 	if b.coverage != nil {
 		report := b.coverage.Report()
