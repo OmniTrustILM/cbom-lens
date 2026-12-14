@@ -31,7 +31,7 @@ func (b *filesystemBudget) wrapRoot(ctx context.Context, root fs.FS) fs.FS {
 	if ctx.Err() != nil || !b.reserve(1) {
 		return nil
 	}
-	return boundedDirFS{FS: root, ctx: ctx, budget: b}
+	return boundedDirFS{FS: root, done: ctx.Done(), budget: b}
 }
 
 func (b *filesystemBudget) reserve(entries int) bool {
@@ -48,7 +48,7 @@ func (b *filesystemBudget) reserve(entries int) bool {
 // while charging buffered siblings against one budget across the whole scan.
 type boundedDirFS struct {
 	fs.FS
-	ctx    context.Context
+	done   <-chan struct{}
 	budget *filesystemBudget
 }
 
@@ -69,8 +69,10 @@ func (f boundedDirFS) ReadDir(name string) ([]fs.DirEntry, error) {
 
 	var entries []fs.DirEntry
 	for {
-		if f.ctx.Err() != nil {
+		select {
+		case <-f.done:
 			return nil, fs.SkipAll
+		default:
 		}
 		// Request one extra entry near exhaustion to distinguish a directory
 		// that ends exactly at the limit from one that exceeds it.
