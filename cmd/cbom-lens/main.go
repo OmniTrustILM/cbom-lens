@@ -79,6 +79,7 @@ func main() {
 
 	rootCmd.AddCommand(runCmd)
 	rootCmd.AddCommand(newScanImageCommand("cbom_lens"))
+	rootCmd.AddCommand(newScanArtifactCommand())
 	rootCmd.AddCommand(newEnrichCommand())
 	rootCmd.AddCommand(scanCmd)
 	rootCmd.AddCommand(versionCmd)

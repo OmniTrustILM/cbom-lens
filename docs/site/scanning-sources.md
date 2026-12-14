@@ -6,7 +6,7 @@ sidebar_position: 3
 
 ## Configure a scan
 
-Use the same command for the source examples on this page. Save the selected YAML sections as `scan.yaml`, then run the command below.
+For sources configured through YAML, save the selected sections as `scan.yaml`, then run the command below.
 
 ```sh
 cbom-lens run --config scan.yaml
@@ -159,6 +159,31 @@ containers:
 ```
 
 For Podman, set `host` to its Docker-compatible socket for your installation. Use image references that the engine recognizes. Omit `images` or use `images: []` to scan the images the daemon lists. The scan reads the image filesystem and can find the same types of artifacts as a filesystem scan. With multiple engines, resolved image identities are listed as components and there is no inferred subject.
+
+## Executables and firmware bundles
+
+1. Choose one local ELF executable, ELF shared object, or ZIP firmware bundle.
+2. Run the `scan-artifact` subcommand of `cbom-lens` with the path to the file as its argument. Use `--cbom-version` with the value `1.6` if your downstream tool requires CycloneDX 1.6. The default is CycloneDX 1.7.
+3. Save standard output to a JSON file for use as a standalone CycloneDX CBOM.
+4. Check the file component's scan status before interpreting its findings. For a ZIP bundle with a partial result, check the status of each member.
+
+- **ELF executables and shared objects** support conventional ELF32 and ELF64, either byte order, for types `ET_EXEC` and `ET_DYN`. Lens looks for PEM and DER X.509 certificates in uncompressed, allocated `SHT_PROGBITS` sections or in file-backed `PT_LOAD` segments when the section table is absent.
+- **ZIP firmware bundles** support conventional single-disk ZIP, with stored or deflated ELF members, PEM certificate members, and members containing exactly one DER certificate. The scanner inspects one archive level. Nested ZIPs, ZIP64, and other firmware layouts are outside this scope.
+
+File components carry `cbom-lens:artifact:status` and, when available, a `cbom-lens:artifact:reason` code. `complete` means the supported inspection finished. `partial` covers conditions such as truncation, a reached limit, or members that could not be fully inspected. Individual ZIP members can report `encrypted` or `unsupported`. A bundle with any such member reports `partial` and keeps findings from members it could read. An ELF with a dynamic segment and no readable dynamic section reports `partial` and can still include certificate findings. Unknown input formats report `unsupported`.
+
+The evidence identifies the outer artifact by SHA-256 when the input fits the budget. ZIP occurrences also record the member path and its zero-based index in the central directory so duplicate member names stay distinguishable. An occurrence's `offset` counts bytes from the start of the ELF file or from the start of the unpacked ZIP member. When available, ELF evidence includes the section name, GNU build ID, and the target architecture, class, and byte order from the ELF header.
+
+A parsed certificate supports a `stored-artifact` claim. A recognized `libcrypto` or `libssl` ABI name from `DT_NEEDED` supports a `library-reference` claim. A shared object's recognized `DT_SONAME` plus two distinct eligible exported function definitions in executable sections supports a `library-capability` claim for that ABI. With insufficient corroboration, the SONAME appears as an `unresolved-hint` in the file occurrence's `additionalContext.artifact.soname`. Free-text algorithm names produce no finding. Runtime use, implementation brand, and exact library version remain undetermined.
+
+The scanner reads the input without executing, mounting, modifying, or extracting it to disk. Reports and logs omit raw payloads and private key material. Inspection checks a five-second deadline while reading and parsing and caps input at 16 MiB. ZIP limits include 256 directory entries, 256 KiB of central directory data, 4 MiB expanded per member, 16 MiB of total expansion, and 32 MiB of cumulative compressed member reads. Inspection tries up to 128 certificate candidates of at most 32 KiB each and records up to 128 library references across the input.
+
+### Interpret the example results
+
+- **ELF executable.** Scan a Linux ARM64 ELF containing two copies of the same certificate. The CBOM shows one certificate component with two distinct occurrence offsets and `arm64` as the target architecture.
+- **ZIP firmware bundle.** Put that ELF in the bundle at `boot/crypto.elf` and a standalone DER copy of the same certificate at `trust/anchor.der`. The CBOM keeps the two ELF occurrences under `boot/crypto.elf` and adds a third occurrence at offset zero in `trust/anchor.der`.
+
+To reproduce both results from the repository, run the Go test named `TestScanArtifactEvidence` in the `cmd/cbom-lens` package. It generates the synthetic inputs and checks the expected evidence in CycloneDX 1.6 and 1.7.
 
 ## TCP endpoints
 

@@ -4,4 +4,4 @@ package main
 
 import "os"
 
-const tlsRecordsOpenFlags = os.O_RDONLY
+const regularScanOpenFlags = os.O_RDONLY
