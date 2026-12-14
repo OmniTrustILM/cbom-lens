@@ -41,6 +41,7 @@ type windowMetadata struct {
 	Truncated         bool         `json:"truncated"`
 	CoverageTruncated bool         `json:"coverageTruncated"`
 	Incomplete        bool         `json:"incomplete"`
+	Attribution       Attribution  `json:"attribution,omitzero"`
 }
 
 // ExportNext publishes the oldest sealed window and acknowledges it only
@@ -142,6 +143,7 @@ func (set *WindowSet) render(ctx context.Context, snapshot *sealedWindow, config
 		Loss: snapshot.loss, BacklogLoss: snapshot.losses.backlog,
 		DiscardedWindows:  snapshot.losses.discarded,
 		CoverageTruncated: snapshot.coverage.Truncated,
+		Attribution:       set.config.Attribution,
 	}
 	for {
 		if err := ctx.Err(); err != nil {

@@ -190,48 +190,66 @@ func TestPassiveCancellationPublishesFinalPartialWindow(t *testing.T) {
 	}
 }
 
-func TestPassiveCountsDeliveriesAcceptedBeforeTheirWindow(t *testing.T) {
-	next := testStart.Add(time.Minute)
-	now := next.Add(-500 * time.Millisecond)
-	config := testWindow(&now)
-	config.MaxFutureSkew = time.Second
-	set, err := observationwindow.New(config)
-	require.NoError(t, err)
-	var loss inputLoss
-	health := newFeedHealth(config, set, &loss)
-	health.refresh(false)
+func TestPassiveCountsDeliveriesBeforeTheirWindow(t *testing.T) {
+	for _, scenario := range []struct {
+		name, secondID, secondOutcome string
+		outcome                       stats.CoverageOutcome
+		discarded                     uint64
+	}{
+		{name: "replay", secondID: "future", secondOutcome: "unknown", outcome: stats.OutcomeComplete},
+		{name: "group limit", secondID: "distinct", secondOutcome: "failed", outcome: stats.OutcomePartial, discarded: 1},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			next := testStart.Add(time.Minute)
+			now := next.Add(-500 * time.Millisecond)
+			config := testWindow(&now)
+			config.MaxFutureSkew = time.Second
+			config.MaxGroups = 1
+			set, err := observationwindow.New(config)
+			require.NoError(t, err)
+			var loss inputLoss
+			health := newFeedHealth(config, set, &loss)
+			health.refresh(false)
 
-	observedAt := next.Add(250 * time.Millisecond)
-	raw := strings.Replace(handshake("future", "unknown"), testStart.Format(time.RFC3339), observedAt.Format(time.RFC3339Nano), 1)
-	record, ok := decodeFrame([]byte(raw), testScope)
-	require.True(t, ok)
-	health.add(*record.event)
-	health.add(*record.event)
+			observedAt := next.Add(250 * time.Millisecond)
+			for _, delivery := range []struct{ id, outcome string }{
+				{"future", "unknown"}, {scenario.secondID, scenario.secondOutcome}, {"too-far", "unknown"},
+			} {
+				at := observedAt
+				if delivery.id == "too-far" {
+					at = observedAt.Add(time.Second)
+				}
+				raw := strings.Replace(handshake(delivery.id, delivery.outcome), testStart.Format(time.RFC3339), at.Format(time.RFC3339Nano), 1)
+				record, ok := decodeFrame([]byte(raw), testScope)
+				require.True(t, ok)
+				health.add(*record.event)
+			}
+			require.NotContains(t, health.active, next)
 
-	tooFar := *record.event
-	tooFar.ObservedAt = observedAt.Add(time.Second)
-	health.add(tooFar)
-	require.NotContains(t, health.active, next)
+			now = next
+			health.refresh(false)
+			now = next.Add(time.Minute)
+			health.refresh(false)
+			health.apply(&feedStatus{WindowStart: next, Discarded: new(uint64), Observations: new(uint64(2)), Gaps: []feedGap{}})
 
-	now = next
-	health.refresh(false)
-	now = next.Add(time.Minute)
-	health.refresh(false)
-	health.apply(&feedStatus{WindowStart: next, Discarded: new(uint64), Observations: new(uint64(2)), Gaps: []feedGap{}})
-
-	set.Close()
-	var records []stats.CoverageRecord
-	for range 2 {
-		exported, err := set.ExportNext(t.Context(), model.CBOM{Version: "1.7"}, func(document []byte) error {
-			records = append(records, snapshotCoverage(t, document))
-			return nil
+			set.Close()
+			var records []stats.CoverageRecord
+			for range 2 {
+				exported, err := set.ExportNext(t.Context(), model.CBOM{Version: "1.7"}, func(document []byte) error {
+					records = append(records, snapshotCoverage(t, document))
+					return nil
+				})
+				require.NoError(t, err)
+				require.True(t, exported)
+			}
+			require.Equal(t, scenario.outcome, records[1].Outcome)
+			require.NotContains(t, records[1].Reasons, stats.ReasonReadError)
+			require.NotNil(t, records[1].Observation.Discarded)
+			require.Equal(t, scenario.discarded, *records[1].Observation.Discarded)
+			require.NotNil(t, records[1].Counts.Inspected)
+			require.EqualValues(t, 2, *records[1].Counts.Inspected)
 		})
-		require.NoError(t, err)
-		require.True(t, exported)
 	}
-	require.Equal(t, stats.OutcomeComplete, records[1].Outcome)
-	require.NotNil(t, records[1].Counts.Inspected)
-	require.EqualValues(t, 2, *records[1].Counts.Inspected)
 }
 
 func TestPassiveHealthIdleLossAndRestarts(t *testing.T) {

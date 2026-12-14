@@ -59,8 +59,7 @@ func (h *feedHealth) refresh(interrupted bool) {
 }
 
 func (h *feedHealth) add(event observationwindow.Event) {
-	// WindowSet preserves rejection counts for its own limits.
-	err := h.set.Add(event)
+	attributed, _ := h.set.AddAttributed(event)
 	duration := h.config.Duration
 	start := event.ObservedAt.UTC().Truncate(duration)
 	if window := h.active[start]; window != nil {
@@ -68,7 +67,7 @@ func (h *feedHealth) add(event observationwindow.Event) {
 		if window.report != nil {
 			h.record(start, window)
 		}
-	} else if err == nil && start.Equal(h.last.Truncate(duration).Add(duration)) {
+	} else if attributed && start.Equal(h.last.Truncate(duration).Add(duration)) {
 		// Future timestamps can only reach the next window. Set its coverage after it starts.
 		h.ahead++
 	}

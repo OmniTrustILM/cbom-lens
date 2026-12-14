@@ -33,6 +33,9 @@ func run(ctx context.Context, input io.ReadCloser, cfg Config, ticks <-chan time
 	if cfg.Window.Clock == nil {
 		cfg.Window.Clock = time.Now
 	}
+	cfg.Window.Attribution = observationwindow.Attribution{
+		Source: cfg.Scope.Source, Scope: cfg.Scope.Scope, Listener: cfg.Scope.Listener, Side: cfg.Scope.Side,
+	}
 	set, err := observationwindow.New(cfg.Window)
 	if err != nil {
 		return err

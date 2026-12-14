@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -40,22 +41,46 @@ func TestObserveTLSRejectsActiveSettingsBeforeReading(t *testing.T) {
 func TestObserveTLSSyntheticPipeWritesStandaloneSnapshot(t *testing.T) {
 	t.Setenv("CBOMLENSCONFIG", "")
 	require.NoError(t, os.Unsetenv("CBOMLENSCONFIG"))
-	output := t.TempDir()
-	reader, writer, err := os.Pipe()
+	validator, err := bom.NewValidator(cdx.SpecVersion1_6, cdx.SpecVersion1_7)
 	require.NoError(t, err)
-	defer func() { _ = reader.Close() }()
-	require.NoError(t, writer.Close())
-	cmd := testPassiveCommand(append(passiveArgs(output), "--output-version", "1.6"))
-	cmd.SetIn(reader)
-	require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "passive TLS feed interrupted")
-	files, err := os.ReadDir(output)
-	require.NoError(t, err)
-	require.Len(t, files, 1)
-	require.Equal(t, ".json", filepath.Ext(files[0].Name()))
-	document, err := os.ReadFile(filepath.Join(output, files[0].Name()))
-	require.NoError(t, err)
-	validator, err := bom.NewValidator(cdx.SpecVersion1_6)
-	require.NoError(t, err)
-	require.NoError(t, validator.ValidateBytes(document))
-	require.Contains(t, string(document), "partial")
+	for _, version := range []string{"1.6", "1.7"} {
+		t.Run(version, func(t *testing.T) {
+			output := t.TempDir()
+			reader, writer, err := os.Pipe()
+			require.NoError(t, err)
+			defer func() { _ = reader.Close() }()
+			require.NoError(t, writer.Close())
+			cmd := testPassiveCommand(append(passiveArgs(output), "--output-version", version))
+			cmd.SetIn(reader)
+			require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "passive TLS feed interrupted")
+			files, err := os.ReadDir(output)
+			require.NoError(t, err)
+			require.Len(t, files, 1)
+			require.Equal(t, ".json", filepath.Ext(files[0].Name()))
+			document, err := os.ReadFile(filepath.Join(output, files[0].Name()))
+			require.NoError(t, err)
+			require.NoError(t, validator.ValidateBytes(document))
+			require.Contains(t, string(document), "partial")
+
+			var snapshot cdx.BOM
+			require.NoError(t, json.Unmarshal(document, &snapshot))
+			if snapshot.Components != nil {
+				require.Empty(t, *snapshot.Components)
+			}
+			require.NotNil(t, snapshot.Metadata)
+			require.NotNil(t, snapshot.Metadata.Properties)
+			var window struct {
+				Attribution map[string]string `json:"attribution"`
+			}
+			for _, property := range *snapshot.Metadata.Properties {
+				if property.Name == "cbom-lens:observation:window:v1" {
+					require.NoError(t, json.Unmarshal([]byte(property.Value), &window))
+				}
+			}
+			require.Equal(t, map[string]string{
+				"source": "synthetic", "scope": "authorized-lab",
+				"listener": "192.0.2.10:443", "side": "client-facing",
+			}, window.Attribution)
+		})
+	}
 }
