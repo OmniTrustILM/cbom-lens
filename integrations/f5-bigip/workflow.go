@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
@@ -163,6 +164,15 @@ func runLens(ctx context.Context, staging string, opt options) ([]byte, error) {
 	settings := fmt.Sprintf("service:\n  mode: manual\nexternal_observations:\n  paths: [%s]\ncbom:\n  version: %q\n", snapshotName, opt.version)
 	var output cbomOutput
 	cmd := exec.CommandContext(ctx, lens, "run", "--config", "-")
+	// Lens workers inherit the process group created for this invocation.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Cancel = func() error {
+		err := unix.Kill(-cmd.Process.Pid, unix.SIGKILL)
+		if errors.Is(err, unix.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
 	cmd.Dir = staging
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
 	for _, name := range []string{"HOME", "XDG_CONFIG_HOME"} {
