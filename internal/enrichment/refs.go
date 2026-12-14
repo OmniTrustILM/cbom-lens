@@ -25,6 +25,93 @@ func collectRefs(root object) (map[string]object, error) {
 	return definitions, err
 }
 
+// addReferencedTools makes referenced scan tools available to the ordinary
+// component/service merge. The input BOM's metadata.tools keeps its original
+// shape, including legacy arrays, which cannot hold referenceable tools.
+func addReferencedTools(scan object) error {
+	tools := objectField(objectField(scan, "metadata"), "tools")
+	byRef := make(map[string]*entity)
+	var roots []*entity
+	for _, field := range []string{"components", "services"} {
+		for _, raw := range arrayField(tools, field) {
+			tool := &entity{value: raw.(map[string]any), field: field}
+			roots = append(roots, tool)
+			refs, err := collectRefs(tool.value)
+			if err != nil {
+				return err
+			}
+			for ref := range refs {
+				byRef[ref] = tool
+			}
+		}
+	}
+	if len(byRef) == 0 {
+		return nil
+	}
+
+	var selected []*entity
+	seen := make(map[*entity]bool)
+	selectTool := func(ref string) (string, error) {
+		if tool := byRef[ref]; tool != nil && !seen[tool] {
+			selected = append(selected, tool)
+			seen[tool] = true
+		}
+		return ref, nil
+	}
+	for _, item := range entities(scan) {
+		if err := rewriteEntity(item.value, selectTool); err != nil {
+			return err
+		}
+	}
+	for _, raw := range arrayField(scan, "dependencies") {
+		if err := rewriteFields(raw.(map[string]any), []string{"ref", "dependsOn", "provides"}, selectTool); err != nil {
+			return err
+		}
+	}
+	for i := 0; i < len(selected); i++ {
+		tool := selected[i]
+		for _, item := range entities(object{tool.field: []any{tool.value}}) {
+			if err := rewriteEntity(item.value, selectTool); err != nil {
+				return err
+			}
+		}
+	}
+	for _, tool := range roots {
+		if seen[tool] {
+			scan[tool.field] = append(arrayField(scan, tool.field), tool.value)
+		}
+	}
+	return nil
+}
+
+// reuseNestedRefs is called only after a deterministic replay candidate's
+// reference-neutral content matches. Definitions are paired at their original
+// positions, so references keep pointing to retained nested objects on replay.
+func reuseNestedRefs(incoming, stored object, rewrites map[string]string) {
+	var pair func(any, any)
+	pair = func(value, target any) {
+		switch value := value.(type) {
+		case map[string]any:
+			fields, _ := target.(map[string]any)
+			from, to := stringField(value, "bom-ref"), stringField(fields, "bom-ref")
+			if from != "" && to != "" {
+				rewrites[from] = to
+			}
+			for field, child := range value {
+				pair(child, fields[field])
+			}
+		case []any:
+			items, _ := target.([]any)
+			for i := 0; i < min(len(value), len(items)); i++ {
+				pair(value[i], items[i])
+			}
+		}
+	}
+	for field, value := range incoming {
+		pair(value, stored[field])
+	}
+}
+
 func assignNestedRefs(entity object, occupied map[string]bool, rewrites map[string]string) error {
 	children := maps.Clone(entity)
 	delete(children, "bom-ref")
@@ -33,9 +120,12 @@ func assignNestedRefs(entity object, occupied map[string]bool, rewrites map[stri
 		return err
 	}
 	for _, ref := range slices.Sorted(maps.Keys(definitions)) {
-		target := availableRef(ref, occupied)
+		target := rewrites[ref]
+		if target == "" {
+			target = availableRef(ref, occupied)
+			rewrites[ref] = target
+		}
 		definitions[ref]["bom-ref"] = target
-		rewrites[ref] = target
 	}
 	return nil
 }
@@ -71,19 +161,41 @@ func rewriteEntity(entity object, resolve refResolver) error {
 		return err
 	}
 
-	for _, raw := range arrayField(objectField(entity, "evidence"), "occurrences") {
+	evidence := objectField(entity, "evidence")
+	if identity := objectField(evidence, "identity"); identity != nil {
+		if err := rewriteFields(identity, []string{"tools"}, resolve); err != nil {
+			return err
+		}
+	}
+	for _, raw := range arrayField(evidence, "identity") {
+		if err := rewriteFields(raw.(map[string]any), []string{"tools"}, resolve); err != nil {
+			return err
+		}
+	}
+
+	parameters := objectField(objectField(entity, "modelCard"), "modelParameters")
+	for _, raw := range arrayField(parameters, "datasets") {
+		if err := rewriteFields(raw.(map[string]any), []string{"ref"}, resolve); err != nil {
+			return err
+		}
+	}
+
+	for _, raw := range arrayField(evidence, "occurrences") {
 		occurrence := raw.(map[string]any)
 		context, err := decode([]byte(stringField(occurrence, "additionalContext")))
 		if err != nil {
 			continue
 		}
-		if stringField(context, "serviceRef") == "" && stringField(context, "componentRef") == "" {
+		serviceRef, componentRef := stringField(context, "serviceRef"), stringField(context, "componentRef")
+		if serviceRef == "" && componentRef == "" {
 			continue
 		}
 		if err := rewriteFields(context, []string{"serviceRef", "componentRef"}, resolve); err != nil {
 			return err
 		}
-		occurrence["additionalContext"] = jsonKey(context)
+		if serviceRef != stringField(context, "serviceRef") || componentRef != stringField(context, "componentRef") {
+			occurrence["additionalContext"] = jsonKey(context)
+		}
 	}
 	return nil
 }

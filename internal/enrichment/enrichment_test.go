@@ -148,6 +148,8 @@ func TestRejectEnrichmentInputs(t *testing.T) {
 		{"signed", []byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","signature":{"algorithm":"HS256","value":"AAA"}}`), []byte(jsonKey(document("1.6"))), "", "contains a signature"},
 		{"duplicate scan refs", []byte(jsonKey(document("1.6"))), []byte(jsonKey(document("1.6", certificate("dupe", ""), certificate("dupe", strings.Repeat("f", 64))))), "", "duplicate bom-ref"},
 		{"unresolved scan reference", []byte(jsonKey(document("1.6", certificate("only-in-input", "")))), []byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","dependencies":[{"ref":"only-in-input"}]}`), "", "unavailable object"},
+		{"unresolved identity tool", []byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"tools":{"components":[{"bom-ref":"input-only","type":"application","name":"input tool"}]}}}`), []byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"library","name":"finding","evidence":{"identity":{"field":"name","tools":["input-only"]}}}]}`), "", "unavailable object"},
+		{"unresolved model dataset", []byte(`{"bomFormat":"CycloneDX","specVersion":"1.7","components":[{"bom-ref":"input-only","type":"data","name":"dataset"}]}`), []byte(`{"bomFormat":"CycloneDX","specVersion":"1.7","components":[{"type":"machine-learning-model","name":"model","modelCard":{"modelParameters":{"datasets":[{"ref":"input-only"}]}}}]}`), "", "unavailable object"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -219,6 +221,149 @@ func TestReplayAfterProtocolRelationshipCollision(t *testing.T) {
 			scanJSON := []byte(jsonKey(scan))
 			out := mergeForTest(t, []byte(jsonKey(base)), scanJSON)
 			require.Len(t, arrayField(out, "components"), 3)
+			replay := mergeForTest(t, []byte(jsonKey(out)), scanJSON)
+			require.Equal(t, out["components"], replay["components"])
+		})
+	}
+}
+
+func TestDistinctRelatedMaterialValuesDoNotCoalesce(t *testing.T) {
+	for _, spec := range []string{"1.6", "1.7"} {
+		t.Run(spec, func(t *testing.T) {
+			const sharedRef = "crypto/key/symmetric@63d4cedf-5a31-57e9-b27b-fbb6942404b0"
+			material := func(payload string) object {
+				return object{
+					"bom-ref": sharedRef, "type": "cryptographic-asset", "name": "symmetric key",
+					"cryptoProperties": object{
+						"assetType":                       "related-crypto-material",
+						"relatedCryptoMaterialProperties": object{"type": "secret-key", "size": 128, "value": payload},
+					},
+				}
+			}
+			base := document(spec, material("AAAAAAAAAAAAAAAAAAAAAA=="))
+			scan := document(spec, material("AQEBAQEBAQEBAQEBAQEBAQ=="))
+			scan["dependencies"] = []any{object{"ref": sharedRef, "dependsOn": []any{}}}
+
+			scanJSON := []byte(jsonKey(scan))
+			out := mergeForTest(t, []byte(jsonKey(base)), scanJSON)
+			components := arrayField(out, "components")
+			require.Len(t, components, 2)
+			require.True(t, jsonKey(arrayField(base, "components")[0]) == jsonKey(components[0]), "existing material changed")
+			added := components[1].(map[string]any)
+			addedRef := stringField(added, "bom-ref")
+			addedMaterial := objectField(objectField(added, "cryptoProperties"), "relatedCryptoMaterialProperties")
+			require.True(t, addedMaterial["value"] == "AQEBAQEBAQEBAQEBAQEBAQ==", "added material must be the incoming key")
+			require.NotEmpty(t, addedRef)
+			require.NotEqual(t, sharedRef, addedRef)
+			require.Equal(t, []any{object{"ref": addedRef, "dependsOn": []any{}}}, arrayField(out, "dependencies"))
+
+			replay := mergeForTest(t, []byte(jsonKey(out)), scanJSON)
+			require.True(t, jsonKey(components) == jsonKey(replay["components"]), "replay changed material assets")
+		})
+	}
+}
+
+func TestRemapsEvidenceToolsAndModelDatasets(t *testing.T) {
+	for _, spec := range []string{"1.6", "1.7"} {
+		t.Run(spec, func(t *testing.T) {
+			base := document(spec,
+				object{"bom-ref": "tool-component", "type": "application", "name": "original tool ref owner"},
+				object{"bom-ref": "dataset", "type": "data", "name": "original dataset"},
+				object{"bom-ref": "inline", "type": "data", "name": "original inline ref owner"},
+			)
+			originalTool := object{"type": "application", "name": "original generator"}
+			legacyTool := object{"vendor": "vendor", "name": "original generator", "version": "2"}
+			baseMetadata := object{"timestamp": "2026-01-02T03:04:05Z", "tools": object{"components": []any{originalTool}}}
+			if spec == "1.6" {
+				baseMetadata["tools"] = []any{legacyTool}
+			}
+			base["metadata"] = baseMetadata
+			baseService := object{"bom-ref": "tool-service", "name": "original service ref owner"}
+			base["services"] = []any{baseService}
+
+			findings := object{
+				"bom-ref": "finding", "type": "library", "name": "scan finding",
+				"evidence": object{"identity": object{"field": "name", "tools": []any{"tool-component"}, "concludedValue": "tool-component"}},
+			}
+			model := object{
+				"bom-ref": "model", "type": "machine-learning-model", "name": "scan model",
+				"evidence": object{"identity": []any{object{"field": "name", "tools": []any{"tool-service", "tool-component"}}}},
+				"modelCard": object{"modelParameters": object{"datasets": []any{
+					object{"ref": "dataset"}, object{"bom-ref": "inline", "type": "dataset", "name": "scan inline dataset"},
+					object{"ref": "inline"},
+				}}},
+			}
+			scan := document(spec, findings, model, object{"bom-ref": "dataset", "type": "data", "name": "scan dataset"})
+			scan["metadata"] = object{"tools": object{
+				"components": []any{
+					object{"bom-ref": "tool-component", "type": "application", "name": "scan analysis tool"},
+					object{"bom-ref": "unused", "type": "application", "name": "uncited scan tool"},
+				},
+				"services": []any{object{"bom-ref": "tool-service", "name": "scan analysis service"}},
+			}}
+			scanJSON := []byte(jsonKey(scan))
+			out := mergeForTest(t, []byte(jsonKey(base)), scanJSON)
+
+			components := arrayField(out, "components")
+			require.Len(t, components, 7)
+			require.Len(t, arrayField(out, "services"), 2)
+			require.Equal(t, baseService, arrayField(out, "services")[0])
+			require.Equal(t, baseMetadata["timestamp"], objectField(out, "metadata")["timestamp"])
+			if spec == "1.6" {
+				require.Equal(t, legacyTool, arrayField(objectField(out, "metadata"), "tools")[0])
+			} else {
+				require.Equal(t, originalTool, arrayField(objectField(objectField(out, "metadata"), "tools"), "components")[0])
+			}
+			findingsEvidence := objectField(components[3].(map[string]any), "evidence")
+			identity := objectField(findingsEvidence, "identity")
+			componentRef := arrayField(identity, "tools")[0].(string)
+			require.NotEqual(t, "tool-component", componentRef)
+			require.Equal(t, "scan analysis tool", byComponentRef(t, out, componentRef)["name"])
+			require.Equal(t, "tool-component", identity["concludedValue"])
+
+			enrichedModel := components[4].(map[string]any)
+			service := arrayField(out, "services")[1].(map[string]any)
+			require.Equal(t, "scan analysis service", service["name"])
+			require.NotEqual(t, "tool-service", service["bom-ref"])
+			modelEvidence := arrayField(objectField(enrichedModel, "evidence"), "identity")[0].(map[string]any)
+			require.Equal(t, []any{service["bom-ref"], componentRef}, arrayField(modelEvidence, "tools"))
+			datasets := arrayField(objectField(objectField(enrichedModel, "modelCard"), "modelParameters"), "datasets")
+			datasetRef := stringField(datasets[0].(map[string]any), "ref")
+			require.NotEqual(t, "dataset", datasetRef)
+			require.Equal(t, "scan dataset", byComponentRef(t, out, datasetRef)["name"])
+			inlineRef := stringField(datasets[1].(map[string]any), "bom-ref")
+			require.NotEqual(t, "inline", inlineRef)
+			require.Equal(t, inlineRef, stringField(datasets[2].(map[string]any), "ref"))
+
+			replay := mergeForTest(t, []byte(jsonKey(out)), scanJSON)
+			require.Equal(t, out["components"], replay["components"])
+			require.Equal(t, out["services"], replay["services"])
+			require.Equal(t, 3, toolCount(objectField(replay, "metadata")))
+		})
+	}
+}
+
+func TestReplayWithCollidingLicenseRef(t *testing.T) {
+	for _, spec := range []string{"1.6", "1.7"} {
+		t.Run(spec, func(t *testing.T) {
+			base := document(spec, object{
+				"bom-ref": "existing", "name": "existing package", "type": "library",
+				"licenses": []any{object{"license": object{"id": "MIT", "bom-ref": "license"}}},
+			})
+			scan := document(spec, object{
+				"bom-ref": "incoming", "name": "incoming package", "type": "library",
+				"licenses": []any{object{"license": object{"id": "Apache-2.0", "bom-ref": "license"}}},
+			})
+			scanJSON := []byte(jsonKey(scan))
+			out := mergeForTest(t, []byte(jsonKey(base)), scanJSON)
+			components := arrayField(out, "components")
+			require.Len(t, components, 2)
+			original := objectField(arrayField(components[0].(map[string]any), "licenses")[0].(map[string]any), "license")
+			require.Equal(t, object{"id": "MIT", "bom-ref": "license"}, original)
+			added := objectField(arrayField(components[1].(map[string]any), "licenses")[0].(map[string]any), "license")
+			require.Equal(t, "Apache-2.0", added["id"])
+			require.NotEmpty(t, added["bom-ref"])
+			require.NotEqual(t, "license", added["bom-ref"])
 			replay := mergeForTest(t, []byte(jsonKey(out)), scanJSON)
 			require.Equal(t, out["components"], replay["components"])
 		})

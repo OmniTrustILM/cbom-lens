@@ -16,6 +16,7 @@ type entity struct {
 	parent *entity
 	field  string
 	target object
+	replay bool
 }
 
 func entities(root object) []*entity {
@@ -56,6 +57,9 @@ func mergeFindings(base, scan object) error {
 	if subject := objectField(objectField(scan, "metadata"), "component"); stringField(subject, "bom-ref") == "" &&
 		len(arrayField(subject, "components")) == 0 {
 		delete(objectField(scan, "metadata"), "component")
+	}
+	if err := addReferencedTools(scan); err != nil {
+		return err
 	}
 	incoming := entities(scan)
 	baseIdentities := indexIdentities(existing)
@@ -104,6 +108,7 @@ func mergeFindings(base, scan object) error {
 			ref := enrichedRef(rawRef, digest, salt)
 			if stored := existingEntities[ref]; stored != nil && !claimed[ref] && comparableEntity(stored, true) == shape {
 				item.target = stored
+				item.replay = true
 				claimed[ref] = true
 			} else if occupied[ref] {
 				continue
@@ -132,6 +137,9 @@ func mergeFindings(base, scan object) error {
 		// Nested entities have their own reference pass.
 		delete(item.value, "components")
 		delete(item.value, "services")
+		if item.replay {
+			reuseNestedRefs(item.value, item.target, rewrites)
+		}
 		if err := assignNestedRefs(item.value, occupied, rewrites); err != nil {
 			return err
 		}
@@ -245,7 +253,7 @@ func scanAssetShape(value object, assetType string) string {
 		return jsonKey([]any{value["type"], value["name"], value["properties"], protocol["type"], protocol["version"]})
 	case "related-crypto-material":
 		material := objectField(objectField(value, "cryptoProperties"), "relatedCryptoMaterialProperties")
-		return jsonKey([]any{value["type"], value["name"], material["type"], material["id"], material["size"], material["fingerprint"]})
+		return jsonKey([]any{value["type"], value["name"], material["type"], material["id"], material["size"], material["fingerprint"], material["value"]})
 	default:
 		return comparableEntity(value, false)
 	}
@@ -287,11 +295,10 @@ func comparableEntity(value object, includeEvidence bool) string {
 		panic(err)
 	}
 	_ = rewriteEntity(copy, func(string) (string, error) { return "#", nil })
-	if evidence := objectField(copy, "evidence"); evidence != nil {
-		for _, raw := range arrayField(evidence, "occurrences") {
-			delete(raw.(map[string]any), "bom-ref")
-		}
-	}
+	_ = walk(copy, func(value object) error {
+		delete(value, "bom-ref")
+		return nil
+	})
 	return jsonKey(copy)
 }
 
