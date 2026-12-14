@@ -173,7 +173,7 @@ func inspectCBOM(r io.Reader, version string) (string, bool, error) {
 	if err := decoder.Decode(&document); err != nil || document.Format != "CycloneDX" || document.Version != version {
 		return "", false, errors.New("CBOM Lens did not produce the requested CycloneDX document")
 	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
+	if decoder.Decode(new(any)) != io.EOF {
 		return "", false, errors.New("CBOM Lens produced unexpected data after the CycloneDX document")
 	}
 	for _, property := range document.Metadata.Properties {
