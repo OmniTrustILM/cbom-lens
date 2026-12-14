@@ -2,8 +2,8 @@
 
 ## Scan scope
 
-This reference covers the native scanner in newer builds with bundled OpenSSL.
-Release 1.1.1 uses Nmap for local scans.
+The native TCP scanner is available in newer builds with bundled OpenSSL.
+Release 1.1.1 uses Nmap for local TCP scans.
 
 CBOM-Lens checks TCP listeners on enabled loopback addresses, `127.0.0.1`
 and `::1`, by default. Use [`ports.targets`](site/scanning-sources.md#select-remote-endpoints)
@@ -13,8 +13,8 @@ inclusive numeric ranges, such as `22,443,8000-8100`. An omitted range endpoint
 defaults to 1 or 65535. For example, `-1024` starts at port 1, and `1024-` ends
 at port 65535. Use `-` or omit `ports.ports` to scan the full range. The scanner
 connects by IP address.
-Named virtual-host enumeration via SNI, UDP, and IPsec/IKEv2 are outside the
-port scanner’s current scope.
+The TCP source includes direct TLS and SSH probes. Named virtual-host
+enumeration via SNI is outside its scope. IKEv2 has a separate opt-in UDP source.
 
 ## Evidence in the CBOM
 
@@ -38,6 +38,24 @@ components by version and merges the observed suites and certificate references
 across ports. CycloneDX 1.7 records TLS capabilities by endpoint, including
 verified groups and signature schemes when available. Both versions include
 SSH host-key algorithm components and any certificate evidence collected by the probes.
+
+## IKEv2 proposal evidence
+
+The standalone IKEv2 probe works with an empty `PATH`. Lens sends one
+`IKE_SA_INIT` request per configured endpoint and waits up to three seconds.
+The offers include AES-GCM-16 and AES-CBC with 128- and 256-bit keys,
+PRF-HMAC-SHA2-256, MODP-2048, and HMAC-SHA2-256-128 integrity for CBC.
+[IKEv2 configuration fields](site/configuration.md#ikev2-gateways) ·
+[IKEv2 scan example](site/scanning-sources.md#ikev2-gateways) ·
+[IKE_SA_INIT exchange](https://www.rfc-editor.org/rfc/rfc7296.html#section-1.2).
+
+Both CycloneDX versions report the responder's selected proposal number and
+transforms, including the encryption key length. GCM has no separate integrity
+transform. An explicit `NO_PROPOSAL_CHOSEN` response records rejection of the
+offers. Silence, timeouts, malformed replies, and challenges that require a
+follow-up are inconclusive. The probe ends after the initial unauthenticated
+exchange, before IKE authentication or negotiation of IPsec tunnels and
+ESP or AH Child SAs.
 
 ## Differences from Nmap
 

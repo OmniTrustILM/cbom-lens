@@ -31,7 +31,7 @@ CBOM Lens uses the first path selected in this order.
 
 If no path is selected and neither default file exists, Lens creates a configuration at the user location and runs with it. The generated configuration enables the filesystem source with `paths: []`, sets `service.dir: .`, enables verbose logging and the `ilm` extension, and probes the environment for available container sockets and port scanning. Use an explicit configuration to select your scan scope and destination.
 
-Lens validates YAML using its embedded CUE schema, decodes the fields, and expands `$NAME` and `${NAME}` in string values and string lists. The public fields `cbom.subject`, `cbom.source_id` and `ports.network_id` use literal values. An unset variable expands to an empty string. URL fields must start with a literal `http://` or `https://` to satisfy validation, so use a form such as `https://${REPOSITORY_HOST}`. [Configuration schema](https://github.com/OmniTrustILM/cbom-lens/blob/main/internal/model/config.cue).
+Lens validates YAML using its embedded CUE schema, decodes the fields, and expands `$NAME` and `${NAME}` in string values and string lists. The public fields `cbom.subject`, `cbom.source_id`, `ports.network_id`, and `ikev2.network_id` use literal values. An unset variable expands to an empty string. URL fields must start with a literal `http://` or `https://` to satisfy validation, so use a form such as `https://${REPOSITORY_HOST}`. [Configuration schema](https://github.com/OmniTrustILM/cbom-lens/blob/main/internal/model/config.cue).
 
 ## Top-level fields
 
@@ -40,6 +40,7 @@ Lens validates YAML using its embedded CUE schema, decodes the fields, and expan
 | `version` | Configuration version, fixed at the integer `0`. Defaults to `0` when omitted. |
 | `service` | Optional service settings. Omit to use manual mode with default destinations and logging. |
 | `filesystem`, `containers`, `ports`, `registry` | Optional source objects. Each source's `enabled` flag defaults to `false`. |
+| `ikev2` | Current source builds. Optional [IKEv2 proposal discovery](#ikev2-gateways) for explicitly configured UDP gateways. |
 | `tls_records` | Current source builds. Optional [offline TLS source](#tls-connection-records) for Zeek JSON logs, packet captures, or CBOM Lens JSONL exports. |
 | `appliance_tls` | Current source builds. Optional [offline appliance TLS export](#appliance-tls-exports). |
 | `cbom` | Optional output-format object. |
@@ -118,6 +119,17 @@ If the engine uses client TLS settings from `DOCKER_CERT_PATH` or `DOCKER_TLS_VE
 | `network_id` | Optional public identifier for the network that contains the remote targets. Use 1–128 ASCII letters, digits, dots, underscores, or hyphens, beginning with a letter or digit. The identifier is literal and appears in report metadata for an enabled remote scan. Loopback uses the local source namespace. |
 
 See [TCP endpoints](scanning-sources.md#tcp-endpoints) for backend selection, compatibility, and target examples.
+
+## IKEv2 gateways
+
+In current source builds, include `ikev2` to probe explicitly configured UDP gateways. The section itself enables IKEv2 discovery. Omit it to keep discovery off. Select TCP scanning with `ports.enabled` if you want both sources in the same CBOM.
+
+| Field | Type and default |
+| --- | --- |
+| `targets` | Required nonempty list of individual numeric unicast IP addresses with optional UDP ports. A bare address uses port `500`. For an explicit port, use `IPv4:port` or `[IPv6]:port` and a port in the range `1`–`65535`. Lens probes each distinct endpoint once. |
+| `network_id` | Optional literal public identifier for the remote address space. Use 1–128 ASCII letters, digits, dots, underscores, or hyphens, beginning with a letter or digit. Loopback evidence uses the local source namespace. |
+
+Use individual IPs without IPv6 zone identifiers. Lens uses the non-ESP marker for UDP port `4500`. [IKEv2 scan example](scanning-sources.md#ikev2-gateways).
 
 ## Appliance TLS exports
 
