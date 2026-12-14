@@ -31,6 +31,10 @@ type retainedDetection struct {
 }
 
 func prepareDetection(detection model.Detection, limit int) (digest, []byte, error) {
+	normalizeOfflineRecord(&detection, limit)
+	if !fitsEventBudget(detection, limit) {
+		return digest{}, nil, errEventSize
+	}
 	if err := validateDetectionReferences(detection); err != nil {
 		return digest{}, nil, err
 	}
@@ -50,7 +54,6 @@ func prepareDetection(detection model.Detection, limit int) (digest, []byte, err
 		details.ObservedAt, details.ObservedUntil = time.Time{}, time.Time{}
 		details.Count, details.CountUncertain = 0, false
 	}
-	normalizeOfflineRecord(&retained.Detection)
 	payload, err := json.Marshal(retained)
 	if err != nil {
 		return digest{}, nil, errors.New("cannot encode observation facts")

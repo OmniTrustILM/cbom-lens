@@ -94,6 +94,7 @@ type sealedWindow struct {
 // memory. Its methods may be called concurrently. Use New to start a run.
 type WindowSet struct {
 	mu         sync.Mutex
+	intake     sync.Mutex
 	publishing sync.Mutex
 	config     Config
 	startedAt  time.Time
@@ -126,14 +127,34 @@ func New(config Config) (*WindowSet, error) {
 	}, nil
 }
 
-// Add records one delivery. It returns an error when the delivery is rejected;
-// exact replays with stable IDs succeed without adding to observation counts.
+// Add records one delivery. Exact replays with stable IDs succeed without
+// adding to observation counts. A window that closes during preparation
+// rejects the delivery as late in the current receipt window.
 func (set *WindowSet) Add(event Event) error {
-	set.mu.Lock()
-	defer set.mu.Unlock()
+	// Limit temporary preparation to one delivery while other operations
+	// continue to use the window state independently.
+	set.intake.Lock()
+	defer set.intake.Unlock()
 
-	set.advance()
 	at := event.ObservedAt.UTC()
+	set.mu.Lock()
+	rejection := set.checkDeliveryTime(at)
+	set.mu.Unlock()
+	if rejection != nil {
+		return rejection
+	}
+
+	key, payload, err := prepareDetection(event.Detection, set.config.MaxEventBytes-len(event.ID))
+	var id digest
+	stable := event.ID != ""
+	if stable && err == nil {
+		id = sha256.Sum256([]byte(event.ID))
+	}
+	return set.commitDelivery(at, stable, id, key, payload, err)
+}
+
+func (set *WindowSet) checkDeliveryTime(at time.Time) error {
+	set.advance()
 	switch {
 	case at.IsZero() || at.Year() < 1 || at.Year() > 9999 || at.After(set.now.Add(set.config.MaxFutureSkew)):
 		set.receiptWindow().loss.InvalidTime++
@@ -141,27 +162,33 @@ func (set *WindowSet) Add(event Event) error {
 	case at.Before(set.next):
 		set.receiptWindow().loss.Late++
 		return errors.New("observation window has already closed or precedes the first interval")
+	default:
+		return nil
 	}
+}
 
-	current := set.windowAt(at.Truncate(set.config.Duration))
-	if len(event.ID) > set.config.MaxEventBytes {
-		current.loss.EventSize++
-		return errEventSize
+func (set *WindowSet) commitDelivery(at time.Time, stable bool, id, key digest, payload []byte, preparationErr error) error {
+	set.mu.Lock()
+	defer set.mu.Unlock()
+
+	if err := set.checkDeliveryTime(at); err != nil {
+		return err
 	}
-	key, payload, err := prepareDetection(event.Detection, set.config.MaxEventBytes-len(event.ID))
-	if err != nil {
-		if errors.Is(err, errEventSize) {
+	current := set.windowAt(at.Truncate(set.config.Duration))
+	if preparationErr != nil {
+		if errors.Is(preparationErr, errEventSize) {
 			current.loss.EventSize++
 		} else {
 			current.loss.InvalidData++
 		}
-		return err
+		return preparationErr
 	}
 
 	identity := eventIdentity{group: key, at: at}
-	id, replay, err := set.checkStableID(current, event.ID, identity)
-	if replay || err != nil {
-		return err
+	if stable {
+		if replay, err := set.checkStableID(current, id, identity); replay || err != nil {
+			return err
+		}
 	}
 
 	entry := current.groups[key]
@@ -173,19 +200,15 @@ func (set *WindowSet) Add(event Event) error {
 		entry = &group{payload: payload, first: at, last: at}
 		current.groups[key] = entry
 	}
-	if event.ID != "" {
+	if stable {
 		current.ids[id] = identity
 	}
-	entry.add(at, event.ID == "")
+	entry.add(at, !stable)
 	current.accepted++
 	return nil
 }
 
-func (set *WindowSet) checkStableID(current *window, id string, identity eventIdentity) (digest, bool, error) {
-	if id == "" {
-		return digest{}, false, nil
-	}
-	hash := sha256.Sum256([]byte(id))
+func (set *WindowSet) checkStableID(current *window, hash digest, identity eventIdentity) (bool, error) {
 	for _, other := range set.open {
 		previous, found := other.ids[hash]
 		if !found {
@@ -193,16 +216,16 @@ func (set *WindowSet) checkStableID(current *window, id string, identity eventId
 		}
 		if previous != identity {
 			current.loss.IDConflict++
-			return digest{}, false, errors.New("observation ID conflicts with an earlier delivery")
+			return false, errors.New("observation ID conflicts with an earlier delivery")
 		}
 		current.replay++
-		return hash, true, nil
+		return true, nil
 	}
 	if len(current.ids) == set.config.MaxEventIDs {
 		current.loss.IDLimit++
-		return digest{}, false, errors.New("observation window ID limit reached")
+		return false, errors.New("observation window ID limit reached")
 	}
-	return hash, false, nil
+	return false, nil
 }
 
 // SetCoverage records the collector's final coverage for the given window
