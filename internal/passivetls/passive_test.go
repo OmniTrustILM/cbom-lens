@@ -252,6 +252,58 @@ func TestPassiveCountsDeliveriesBeforeTheirWindow(t *testing.T) {
 	}
 }
 
+func TestPassiveKeepsSkippedWindowDuringGrace(t *testing.T) {
+	for _, scenario := range []struct {
+		name       string
+		deliveries uint64
+	}{{"idle", 0}, {"ahead delivery", 1}} {
+		t.Run(scenario.name, func(t *testing.T) {
+			next := testStart.Add(time.Second)
+			now := next.Add(-100 * time.Millisecond)
+			config := testWindow(&now)
+			config.Duration, config.LateGrace, config.MaxFutureSkew = time.Second, time.Second, time.Second
+			set, err := observationwindow.New(config)
+			require.NoError(t, err)
+			var loss inputLoss
+			health := newFeedHealth(config, set, &loss)
+			health.refresh(false)
+
+			if scenario.deliveries != 0 {
+				at := next.Add(100 * time.Millisecond)
+				raw := strings.Replace(handshake("ahead", "unknown"), testStart.Format(time.RFC3339), at.Format(time.RFC3339Nano), 1)
+				record, ok := decodeFrame([]byte(raw), testScope)
+				require.True(t, ok)
+				health.add(*record.event)
+			}
+			require.NotContains(t, health.active, next)
+
+			now = next.Add(1100 * time.Millisecond)
+			health.refresh(false)
+			require.Len(t, health.active, 2)
+			require.NotContains(t, health.active, testStart)
+			health.apply(&feedStatus{WindowStart: next, Discarded: new(uint64), Observations: &scenario.deliveries, Gaps: []feedGap{}})
+			require.Zero(t, loss.malformed.Load())
+
+			set.Close()
+			var records []stats.CoverageRecord
+			for range 2 {
+				exported, err := set.ExportNext(t.Context(), model.CBOM{Version: "1.7"}, func(document []byte) error {
+					records = append(records, snapshotCoverage(t, document))
+					return nil
+				})
+				require.NoError(t, err)
+				require.True(t, exported)
+			}
+			coverage := records[1]
+			require.Equal(t, stats.OutcomeComplete, coverage.Outcome)
+			require.NotNil(t, coverage.Observation.Available.Start)
+			require.Equal(t, next, *coverage.Observation.Available.Start)
+			require.NotNil(t, coverage.Counts.Inspected)
+			require.Equal(t, scenario.deliveries, *coverage.Counts.Inspected)
+		})
+	}
+}
+
 func TestPassiveHealthIdleLossAndRestarts(t *testing.T) {
 	now := testStart
 	config := testWindow(&now)

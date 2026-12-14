@@ -29,25 +29,28 @@ func newFeedHealth(config observationwindow.Config, set *observationwindow.Windo
 }
 
 func (h *feedHealth) refresh(interrupted bool) {
-	previousStart := h.last.Truncate(h.config.Duration)
+	duration := h.config.Duration
+	aheadStart := h.last.Truncate(duration).Add(duration)
 	if now := h.config.Clock().UTC(); now.After(h.last) {
 		h.last = now
 	}
-	start := h.last.Truncate(h.config.Duration)
+	start := h.last.Truncate(duration)
+	earliest := h.last.Add(-h.config.LateGrace).Truncate(duration)
 	for previous := range h.active {
-		if !previous.Add(h.config.Duration + h.config.LateGrace).After(h.last) {
+		if previous.Before(earliest) {
 			delete(h.active, previous)
 		}
 	}
-	window := h.active[start]
-	first := window == nil
-	if first {
-		window = new(windowHealth)
-		if start.Equal(previousStart.Add(h.config.Duration)) {
-			window.delivered = h.ahead
+	// A scheduling gap may skip a window that can still receive a coverage report.
+	previous := start.Add(-duration)
+	if !previous.Before(earliest) && !previous.Before(h.start.Truncate(duration)) {
+		if window, first := h.trackWindow(previous, aheadStart); first {
+			h.record(previous, window)
 		}
+	}
+	window, first := h.trackWindow(start, aheadStart)
+	if !start.Before(aheadStart) {
 		h.ahead = 0
-		h.active[start] = window
 	}
 	malformed, overflow := h.loss.malformed.Swap(0), h.loss.overflow.Swap(0)
 	if first || interrupted || malformed != 0 || overflow != 0 {
@@ -56,6 +59,18 @@ func (h *feedHealth) refresh(interrupted bool) {
 		window.interrupted = interrupted
 		h.record(start, window)
 	}
+}
+
+func (h *feedHealth) trackWindow(start, aheadStart time.Time) (*windowHealth, bool) {
+	if window := h.active[start]; window != nil {
+		return window, false
+	}
+	window := new(windowHealth)
+	if start.Equal(aheadStart) {
+		window.delivered = h.ahead
+	}
+	h.active[start] = window
+	return window, true
 }
 
 func (h *feedHealth) add(event observationwindow.Event) {
