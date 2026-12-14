@@ -11,6 +11,7 @@ service: #Service
 filesystem?: #Filesystem
 containers?: #Containers
 ports?: #Ports
+ikev2?: #IKEv2
 registry?: #Registry
 tls_records?: #TLSRecords
 appliance_tls?: {path: string & !=""}
@@ -23,6 +24,7 @@ version: 0
 filesystem?: #Filesystem
 containers?: #Containers
 ports?: #Ports
+ikev2?: #IKEv2
 registry?: #Registry
 tls_records?: #TLSRecords
 appliance_tls?: {path: string & !=""}
@@ -40,6 +42,11 @@ cbom?: #CBOM
     name: string
     version?: string
   }
+}
+
+#IKEv2: {
+  targets: [string, ...string]
+  network_id?: string
 }
 
 #TLSRecords: {

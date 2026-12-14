@@ -42,6 +42,7 @@ type Lens struct {
 	nmaps       []nmap.Scanner
 	ips         []netip.Addr
 	targets     []netip.Prefix
+	ikeTargets  []netip.AddrPort
 	converter   cdxprops.Converter
 	counter     *stats.Stats
 	coverage    *stats.Coverage
@@ -67,6 +68,10 @@ func newLens(ctx context.Context, counter *stats.Stats, config model.Scan, newLe
 		return Lens{}, err
 	}
 	if err := config.ApplianceTLS.Validate(); err != nil {
+		return Lens{}, err
+	}
+	ikeTargets, err := config.IKEv2.Endpoints()
+	if err != nil {
 		return Lens{}, err
 	}
 	targets, err := config.Ports.TargetPrefixes()
@@ -126,6 +131,7 @@ func newLens(ctx context.Context, counter *stats.Stats, config model.Scan, newLe
 		nmaps:       scanners,
 		ips:         ips,
 		targets:     targets,
+		ikeTargets:  ikeTargets,
 		converter:   converter,
 		counter:     counter,
 	}, nil
@@ -189,6 +195,14 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 			coverage, err := s.scanTLSRecords(ctx, detections)
 			finish(coverage)
 			return err
+		})
+	}
+
+	if len(s.ikeTargets) != 0 {
+		finish := s.coverage.Reserve(stats.SourceIKEv2, stats.ScopeNetworkTarget)
+		g.Go(func() error {
+			finish(s.scanIKEv2(ctx, detections))
+			return nil
 		})
 	}
 

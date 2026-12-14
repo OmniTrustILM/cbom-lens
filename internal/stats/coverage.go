@@ -20,6 +20,7 @@ const (
 	SourceContainerEngine CoverageSourceKind = "container_engine"
 	SourceContainerImage  CoverageSourceKind = "container_image"
 	SourceNetwork         CoverageSourceKind = "network"
+	SourceIKEv2           CoverageSourceKind = "ikev2"
 	SourceRegistry        CoverageSourceKind = "registry"
 	SourceObservation     CoverageSourceKind = "observation"
 )
@@ -264,8 +265,8 @@ func (c *Coverage) Report() CoverageReport {
 // Each unit is local to the selected scope. Filesystem entries are regular files
 // and eligible archive members. An engine counts selected images and an
 // image counts entries in its merged filesystem and eligible archive members.
-// Network sources count TCP address-port pairs, registry subtrees count values,
-// and observation sources count input records.
+// Network and IKEv2 sources count TCP and UDP address-port pairs respectively.
+// Registry subtrees count values and observation sources count input records.
 var coverageSources = map[CoverageSourceKind]struct {
 	unit   string
 	scopes []CoverageScope
@@ -274,6 +275,7 @@ var coverageSources = map[CoverageSourceKind]struct {
 	SourceContainerEngine: {"images", []CoverageScope{ScopeExplicitImages, ScopeDiscoveredImages}},
 	SourceContainerImage:  {"image_entries", []CoverageScope{ScopeImage}},
 	SourceNetwork:         {"tcp_endpoints", []CoverageScope{ScopeNetworkTarget, ScopeLocalInterface, ScopeLoopback}},
+	SourceIKEv2:           {"udp_endpoints", []CoverageScope{ScopeNetworkTarget}},
 	SourceRegistry:        {"registry_values", []CoverageScope{ScopeRegistrySubtree}},
 	SourceObservation:     {"observation_records", []CoverageScope{ScopeObservationWindow}},
 }

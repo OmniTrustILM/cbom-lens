@@ -12,11 +12,11 @@ For sources configured through YAML, save the selected sections as `scan.yaml`, 
 cbom-lens run --config scan.yaml
 ```
 
-1. **Choose the input.** Add one or more source sections at the top level. Set `enabled: true` for `filesystem`, `containers`, `ports`, and `registry` when you use them. For saved TLS connection records or an appliance export, include `tls_records.path` or `appliance_tls.path`. The enabled sources contribute to one CBOM. [Configuration reference](configuration.md#top-level-fields).
-2. **Choose the analysis.** Set [content detectors](#content-detectors) for eligible files, image files, or Windows Registry values. `ports` configures live protocol discovery. `tls_records` and `appliance_tls` use readers for their own input formats. [OpenSSL configuration analysis](configuration.md#tls-configuration-files) is a separate option on the filesystem source.
+1. **Choose the input.** Add one or more source sections at the top level. Set `enabled: true` for `filesystem`, `containers`, `ports`, and `registry` when you use them. For IKEv2 gateways, list individual addresses in `ikev2.targets`. For saved TLS connection records or an appliance export, include `tls_records.path` or `appliance_tls.path`. The enabled sources contribute to one CBOM. [Configuration reference](configuration.md#top-level-fields).
+2. **Choose the analysis.** Set [content detectors](#content-detectors) for eligible files, image files, or Windows Registry values. `ports` configures live TCP discovery and `ikev2` selects live UDP proposal discovery. `tls_records` and `appliance_tls` use readers for their own input formats. [OpenSSL configuration analysis](configuration.md#tls-configuration-files) is a separate option on the filesystem source.
 3. **Choose when and where to write.** `service.mode` controls when Lens runs, output settings select the destination, and `cbom.version` selects the output version. Manual mode writes to stdout when neither a local output directory nor a repository is configured. [Scanning modes](scanning-modes.md) · [Output destinations](configuration.md#output-destinations) · [CBOM format](cbom-format.md#choose-a-cyclonedx-version).
 
-For a fully offline run, use manual mode with local inputs such as a directory, saved image, TLS records, or appliance export. Write to stdout or a local directory. Live TCP scans need access to the targets. Registry image scans and remote container engines need access to their endpoints, and repository upload needs access to its destination.
+For a fully offline run, use manual mode with local inputs such as a directory, saved image, TLS records, or appliance export. Write to stdout or a local directory. Live TCP and IKEv2 scans need network access to their configured targets. Registry image scans and remote container engines need access to their endpoints, and repository upload needs access to its destination.
 
 ## Content detectors
 
@@ -226,6 +226,29 @@ For link-local listeners, Lens also records the local source namespace when know
 ### Migrate a configuration with ports.binary
 
 To use the native scanner in a bundled build, remove `ports.binary` or set it to an empty string. Use numeric ports and ranges such as `"22,443,8000-8100"`. Keep an installed Nmap executable configured in `ports.binary` if you rely on Nmap-specific port syntax or evidence. The two backends can differ in their protocol coverage. [Port scanner coverage](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/port-scanner-coverage.md#differences-from-nmap).
+
+## IKEv2 gateways
+
+Select individual gateways you are authorized to probe. In this example, the IPv4 gateway uses UDP port 500 and the IPv6 gateway uses UDP port 4500. Replace the documentation addresses with your gateways and save the configuration as `ikev2.yaml`. [IKEv2 configuration fields](configuration.md#ikev2-gateways).
+
+```yaml
+version: 0
+service:
+  mode: manual
+ikev2:
+  targets:
+    - "192.0.2.10"
+    - "[2001:db8::10]:4500"
+  network_id: example-network
+cbom:
+  version: "1.7"
+```
+
+```sh
+cbom-lens run --config ./ikev2.yaml > ikev2.cbom.json
+```
+
+Lens needs UDP access to the listed gateways and runs the probe from the standalone binary. Use the same `network_id` across scans of one address space and distinct identifiers for address spaces that reuse IP addresses. The initial exchange reports a selected proposal or an explicit rejection. Silence is inconclusive. [IKEv2 evidence in the CBOM](cbom-format.md#ikev2-proposal-evidence).
 
 ## Offline appliance TLS configuration
 
