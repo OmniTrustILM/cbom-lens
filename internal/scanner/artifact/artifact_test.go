@@ -125,6 +125,50 @@ func TestELFDynamicNameOutsideLinkedTable(t *testing.T) {
 	}
 }
 
+func TestELFUnreadableDynamicNamePreservesOtherEntries(t *testing.T) {
+	const readable = "\x00libssl.so.3\x00libcrypto.so.3\x00"
+	for _, input := range []struct {
+		name   string
+		tag    elf.DynTag
+		broken string
+	}{
+		{name: "unterminated needed name", tag: elf.DT_NEEDED, broken: "unterminated"},
+		{name: "SONAME past read limit", tag: elf.DT_SONAME, broken: strings.Repeat("x", 65) + "\x00"},
+	} {
+		t.Run(input.name, func(t *testing.T) {
+			names := []byte(readable + input.broken)
+			file := artifactFile{status: complete}
+			evidence := elfDynamicEvidence{}
+			sonameOffset := uint64(strings.Index(readable, "libcrypto.so.3"))
+			require.True(t, evidence.recordName(&file, elf.DT_SONAME, names, sonameOffset, 16, 1))
+			require.True(t, evidence.recordName(&file, input.tag, names, uint64(len(readable)), 32, 1))
+			require.True(t, evidence.recordName(&file, elf.DT_NEEDED, names, 1, 48, 1))
+			require.Equal(t, elfLibraryPosition{"libcrypto.so.3", 16}, evidence.soname)
+			require.Equal(t, []elfLibraryPosition{{"libssl.so.3", 48}}, evidence.references)
+			require.Equal(t, partial, file.status)
+			require.Equal(t, "unreadable-elf-dynamic-name", file.reason)
+		})
+	}
+}
+
+func TestELFInvalidSymbolNameOffsetPreservesOtherExports(t *testing.T) {
+	image := elfLibraryFixture(t, nil)
+	executable, err := elf.NewFile(bytes.NewReader(image))
+	require.NoError(t, err)
+	symbols, names := executable.Section(".dynsym"), executable.Section(".dynstr")
+	require.NotNil(t, symbols)
+	require.NotNil(t, names)
+	firstSymbol := symbols.Offset + elf.Sym64Size
+	binary.LittleEndian.PutUint32(image[firstSymbol:], uint32(names.Size))
+
+	file := artifactFile{status: complete}
+	observations := exportedCryptoSymbols(t.Context(), &file, executable, image, "libcrypto")
+	require.Len(t, observations, 1)
+	checkLibraryPosition(t, observations[0], "elf-soname-and-defined-export", ".text", "EVP_DigestInit_ex", 136)
+	require.Equal(t, partial, file.status)
+	require.Equal(t, "invalid-elf-symbol-name-offset", file.reason)
+}
+
 func checkELFLibraryClaim(t *testing.T, detection model.Detection, claim string) {
 	t.Helper()
 	component := detection.Components[0]

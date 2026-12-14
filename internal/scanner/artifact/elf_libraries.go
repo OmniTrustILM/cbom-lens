@@ -101,7 +101,12 @@ func (e *elfDynamicEvidence) recordName(file *artifactFile, tag elf.DynTag, name
 		file.incomplete(partial, "invalid-elf-dynamic-name-offset")
 		return true
 	}
-	name := string(elfString(names, nameOffset, 64))
+	nameBytes := elfString(names, nameOffset, 64)
+	if nameBytes == nil {
+		file.incomplete(partial, "unreadable-elf-dynamic-name")
+		return true
+	}
+	name := string(nameBytes)
 	if tag == elf.DT_SONAME {
 		if e.hasSONAME && e.soname.name != name {
 			file.incomplete(partial, "ambiguous-elf-soname")
@@ -181,7 +186,7 @@ func exportedCryptoSymbols(ctx context.Context, file *artifactFile, executable *
 			return nil
 		}
 		entry := entries[offset : offset+entrySize]
-		name := string(elfString(names, uint64(order.Uint32(entry)), 64))
+		name := elfSymbolName(file, names, uint64(order.Uint32(entry)))
 		if !cryptoExport(family, name) || symbols[name] {
 			continue
 		}
@@ -200,6 +205,14 @@ func exportedCryptoSymbols(ctx context.Context, file *artifactFile, executable *
 		observations = append(observations, observation)
 	}
 	return observations
+}
+
+func elfSymbolName(file *artifactFile, names []byte, offset uint64) string {
+	if offset >= uint64(len(names)) {
+		file.incomplete(partial, "invalid-elf-symbol-name-offset")
+		return ""
+	}
+	return string(elfString(names, offset, 64))
 }
 
 func elfDefinedExport(order binary.ByteOrder, entry []byte, sectionCount int) (index uint16, value, size uint64, defined bool) {
