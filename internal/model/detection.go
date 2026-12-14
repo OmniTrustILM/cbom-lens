@@ -177,6 +177,9 @@ type ObservationContext struct {
 	ObservedAt    time.Time                 `json:"observedAt,omitzero"`
 	ObservedUntil time.Time                 `json:"observedUntil,omitzero"`
 	ExternalClaim *ExternalObservationClaim `json:"externalClaim,omitempty"`
+
+	Count          uint64 `json:"count,omitempty"` // aggregated deliveries when available
+	CountUncertain bool   `json:"countUncertain,omitempty"`
 }
 
 // Observation records evidence about one asset, independently of its identity.
