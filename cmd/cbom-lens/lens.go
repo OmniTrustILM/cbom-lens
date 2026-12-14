@@ -1,3 +1,5 @@
+//go:build !sensor_minimal
+
 package main
 
 import (
@@ -9,9 +11,7 @@ import (
 	"iter"
 	"log/slog"
 	"net/netip"
-	"os"
 	"os/exec"
-	"strings"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/bom"
 	"github.com/OmniTrustILM/cbom-lens/internal/bundledopenssl"
@@ -22,7 +22,6 @@ import (
 	"github.com/OmniTrustILM/cbom-lens/internal/portscan"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/gitleaks"
 	"github.com/OmniTrustILM/cbom-lens/internal/scanner/jvmpolicy"
-	"github.com/OmniTrustILM/cbom-lens/internal/scanner/x509"
 	"github.com/OmniTrustILM/cbom-lens/internal/service"
 	"github.com/OmniTrustILM/cbom-lens/internal/stats"
 	"github.com/OmniTrustILM/cbom-lens/internal/tlsprobe"
@@ -82,7 +81,7 @@ func newLens(ctx context.Context, counter *stats.Stats, config model.Scan, newLe
 		return Lens{}, err
 	}
 
-	filesystems, err := filesystemSources(config.Filesystem)
+	filesystems, err := filesystemSources(config.Filesystem, model.ContentDetectorNames())
 	if err != nil {
 		slog.WarnContext(ctx, "initializing filesystem scan failed", "error", err)
 	}
@@ -98,14 +97,7 @@ func newLens(ctx context.Context, counter *stats.Stats, config model.Scan, newLe
 		scanners, ips = nmaps(ctx, config.Ports)
 	}
 
-	// scan result to cyclonedx-go converter
-	converter := cdxprops.NewConverter().WithTLSCapabilities(config.CBOM.Version == "1.7")
-	// enable ILM extensions
-	for _, ext := range config.CBOM.Extensions {
-		if strings.EqualFold(ext, "ilm") {
-			converter = converter.WithIlmExtensions(true)
-		}
-	}
+	converter := scanConverter(config.CBOM)
 
 	requested := make(map[model.DetectorName]bool)
 	request := func(policy service.DetectorPolicy) {
@@ -324,23 +316,14 @@ func yieldPrefixAddresses(ctx context.Context, prefix netip.Prefix, yield func(n
 }
 
 func goScan(ctx context.Context, scanner *service.Scan, seq iter.Seq2[model.Entry, error], detections chan<- model.Detection) error {
-	for results, err := range scanner.Do(ctx, seq) {
-		if errors.Is(err, walk.ErrLocalImageInput) || errors.Is(err, walk.ErrRegistryImageInput) {
-			return err
-		}
-		if err != nil {
-			// goScan drives every source (filesystem, containers,
-			// registry), and both walker and scan errors are logged and
-			// counted where they occur — a source failure at warn level
-			// plus cbom_lens_sources_errors. Debug here avoids reporting
-			// the same failure twice.
-			slog.DebugContext(ctx, "scan error", "error", err)
-		}
-		for _, detection := range results {
-			detections <- detection
-		}
-	}
-	return nil
+	return scanEntries(ctx, scanner, seq, func(detection model.Detection) error {
+		detections <- detection
+		return nil
+	})
+}
+
+func fatalSourceError(err error) bool {
+	return errors.Is(err, walk.ErrLocalImageInput) || errors.Is(err, walk.ErrRegistryImageInput)
 }
 
 func (s Lens) portScan(ctx context.Context, scanner nmap.Scanner, ip netip.Addr, probe *tlsprobe.Prober, detections chan<- model.Detection) stats.CoverageEvent {
@@ -355,17 +338,6 @@ func (s Lens) emitPortInventory(ctx context.Context, inventory model.Nmap, detec
 	for _, detection := range s.converter.Nmap(ctx, inventory) {
 		detections <- detection
 	}
-}
-
-func localSourceID(configured model.SourceID) string {
-	if configured == "" {
-		host, _ := os.Hostname()
-		configured = model.SourceID(host)
-	}
-	if configured.Valid() {
-		return string(configured)
-	}
-	return ""
 }
 
 func (s Lens) portInventory(ctx context.Context, scanner nmap.Scanner, ip netip.Addr, probe *tlsprobe.Prober) (model.Nmap, error) {
@@ -419,68 +391,4 @@ func newNmapScanner(cfg model.Ports) nmap.Scanner {
 	}
 
 	return scanner
-}
-
-type scanner[T any] interface {
-	Scan(context.Context, []byte, string) (T, error)
-}
-
-// detector joins the scanner with converter which produces
-// the model.Detection
-type detector[T any] struct {
-	name    model.DetectorName
-	scanner scanner[T]
-	convert func(context.Context, T) *model.Detection
-}
-
-type x509Detector struct {
-	s       x509.Scanner
-	convert func(context.Context, model.CertHit) *model.Detection
-}
-
-func (x509Detector) Name() model.DetectorName { return model.DetectorX509 }
-
-func (x x509Detector) LogAttrs() []slog.Attr {
-	return []slog.Attr{
-		slog.String("detector", string(x.Name())),
-	}
-}
-
-func (w x509Detector) Detect(ctx context.Context, b []byte, s string) ([]model.Detection, error) {
-	hits, err := w.s.Scan(ctx, b, s)
-	if err != nil {
-		return nil, err
-	}
-
-	var ret = make([]model.Detection, 0, len(hits))
-	for _, hit := range hits {
-		dp := w.convert(ctx, hit)
-		if dp == nil {
-			continue
-		}
-		ret = append(ret, *dp)
-	}
-	return ret, nil
-}
-
-func (d detector[T]) Name() model.DetectorName { return d.name }
-
-func (d detector[T]) LogAttrs() []slog.Attr {
-	return []slog.Attr{
-		slog.String("detector", string(d.Name())),
-	}
-}
-
-func (d detector[T]) Detect(ctx context.Context, b []byte, path string) ([]model.Detection, error) {
-	results, err := d.scanner.Scan(ctx, b, path)
-	if err != nil {
-		return nil, err
-	}
-
-	dp := d.convert(ctx, results)
-	if dp == nil {
-		return nil, nil
-	}
-
-	return []model.Detection{*dp}, nil
 }

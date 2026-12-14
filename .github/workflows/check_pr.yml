@@ -50,6 +50,19 @@ jobs:
             echo "::error::github.com/docker/docker is linked into cmd/cbom-lens; use github.com/moby/moby/client instead"
             exit 1
           fi
+      - name: Test minimal sensor and check compiled dependencies
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go test -mod=readonly -tags sensor_minimal -coverprofile=coverage.sensor-minimal.out ./cmd/cbom-lens
+          dependencies=$(go list -mod=readonly -deps -tags sensor_minimal ./cmd/cbom-lens)
+          external='github\.com/(docker|moby|anchore/stereoscope|google/go-containerregistry|go-co-op/gocron|gopacket|robfig/cron|Ullaakut/nmap|zricethezav/gitleaks)|modernc\.org/sqlite'
+          internal='github\.com/OmniTrustILM/cbom-lens/internal/(bundledopenssl|dscvr|enrichment|ikeprobe|imagesource|nmap|observations|observationwindow|passivetls|portscan|scanner/(appliancetls|artifact|gitleaks|jvmpolicy|tlsconfig)|sshprobe|starttls|tlsprobe|tlsrecords|walk/registry)'
+          collectors='github\.com/OmniTrustILM/cbom-lens/integrations/f5-bigip'
+          if grep -E "^($external|$internal|$collectors)(/|$)" <<< "$dependencies"; then
+            echo "::error::an optional standard dependency is compiled into the minimal sensor"
+            exit 1
+          fi
       - name: Build cbom-lens-ci
         run: go build -race -cover -covermode=atomic -o cbom-lens-ci ./cmd/cbom-lens
       - name: Run tests

@@ -1,3 +1,5 @@
+//go:build !sensor_minimal
+
 // Runner is a minimal single‑slot external command executor specialized for a narrow
 // supervision use case. It enforces “at most one process at a time” and exposes
 // only the most recent Result.

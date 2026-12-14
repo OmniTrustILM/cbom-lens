@@ -26,7 +26,14 @@ type Stats struct {
 
 // New publishes new set of metrics. Registering the same metrics twice causes panic, so for tests, the prefix should be unique.
 func New(prefix string) *Stats {
-	root := expvar.NewMap(prefix)
+	counters := NewLocal(prefix)
+	expvar.Publish(prefix, counters.root)
+	return counters
+}
+
+// NewLocal creates scan counters without registering them globally.
+func NewLocal(prefix string) *Stats {
+	root := new(expvar.Map).Init()
 	sources := new(expvar.Map).Init()
 	files := new(expvar.Map).Init()
 

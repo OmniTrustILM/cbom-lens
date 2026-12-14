@@ -138,6 +138,75 @@ func TestScanner_Do_KeepsEntryDetectionsOnContentError(t *testing.T) {
 	require.EqualValues(t, 1, released.Load())
 }
 
+func TestScanner_Do_LimitsBytesReadFromEntry(t *testing.T) {
+	const limit = model.MaxScanFileSize
+	cases := []struct {
+		name           string
+		statSize       int64
+		inputSize      int
+		wantRead       int
+		wantDetections int
+		wantErr        error
+	}{
+		{name: "exact ceiling", statSize: limit, inputSize: limit, wantRead: limit, wantDetections: 1},
+		{name: "stream exceeds reported size", statSize: limit - 1, inputSize: limit + 64, wantRead: limit + 1, wantErr: model.ErrTooBig},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var released atomic.Int32
+			input := &generatedScanInput{remaining: tc.inputSize}
+			entry := streamingScanEntry{
+				releasingEntry: releasingEntry{size: tc.statSize, released: &released},
+				input:          input,
+			}
+			detector := NewMockDetector(t)
+			detector.On("Detect", mock.Anything, mock.Anything, entry.Location()).
+				Run(func(args mock.Arguments) { require.Len(t, args.Get(1).([]byte), limit) }).
+				Return([]model.Detection{{Location: entry.Location()}}, nil).Maybe()
+			scanner := scan.New(1, stats.NewLocal(t.Name()), []scan.Detector{detector})
+			seq := func(yield func(model.Entry, error) bool) { yield(entry, nil) }
+			results := 0
+			for detections, err := range scanner.Do(t.Context(), seq) {
+				require.ErrorIs(t, err, tc.wantErr)
+				require.Len(t, detections, tc.wantDetections)
+				results++
+			}
+			require.Equal(t, 1, results)
+			detector.AssertNumberOfCalls(t, "Detect", tc.wantDetections)
+			require.Equal(t, tc.wantRead, tc.inputSize-input.remaining)
+			require.Equal(t, 1, input.closes)
+			require.EqualValues(t, 1, released.Load())
+		})
+	}
+}
+
+type streamingScanEntry struct {
+	releasingEntry
+	input io.ReadCloser
+}
+
+func (e streamingScanEntry) Open() (io.ReadCloser, error) { return e.input, nil }
+
+type generatedScanInput struct {
+	remaining int
+	closes    int
+}
+
+func (r *generatedScanInput) Read(p []byte) (int, error) {
+	if r.remaining == 0 {
+		return 0, io.EOF
+	}
+	n := min(len(p), r.remaining)
+	clear(p[:n])
+	r.remaining -= n
+	return n, nil
+}
+
+func (r *generatedScanInput) Close() error {
+	r.closes++
+	return nil
+}
+
 // releasingEntry is an in-memory model.Entry that counts its releases.
 type releasingEntry struct {
 	data     []byte
@@ -201,6 +270,25 @@ func TestScanner_Do_ReleasesEntries(t *testing.T) {
 	require.Len(t, errs, 2, "the stat error and the too big entry")
 
 	require.EqualValues(t, len(entries), released.Load())
+}
+
+func TestScanner_Do_ReleasesYieldedEntryOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var released atomic.Int32
+	entry := releasingEntry{data: []byte("not scanned"), size: 11, released: &released}
+	seq := func(yield func(model.Entry, error) bool) {
+		cancel()
+		yield(entry, nil)
+	}
+
+	detector := NewMockDetector(t)
+	scanner := scan.New(1, stats.NewLocal(t.Name()), []scan.Detector{detector})
+	for _, err := range scanner.Do(ctx, seq) {
+		t.Fatalf("cancelled scan yielded a result (scan error: %v)", err)
+	}
+	detector.AssertNumberOfCalls(t, "Detect", 0)
+	require.EqualValues(t, 1, released.Load())
 }
 
 func TestScanner_Do_Permissions(t *testing.T) {

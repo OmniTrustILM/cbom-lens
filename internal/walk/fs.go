@@ -49,8 +49,12 @@ func walkFS(ctx context.Context, counter *stats.Stats, root fs.FS, name, scope s
 	globs := resolveZIPGlobs(opts)
 
 	return func(yield func(model.Entry, error) bool) {
+		walkRoot := globs.filesystemBudget.wrapRoot(ctx, root)
+		if walkRoot == nil {
+			return
+		}
 		fn := func(path string, d fs.DirEntry, err error) error {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || globs.filesystemBudget != nil && err == fs.SkipAll {
 				return fs.SkipAll
 			}
 			entry := fsEntry{
@@ -70,7 +74,7 @@ func walkFS(ctx context.Context, counter *stats.Stats, root fs.FS, name, scope s
 			}
 			return nil
 		}
-		_ = fs.WalkDir(root, ".", fn)
+		_ = fs.WalkDir(walkRoot, ".", fn)
 	}
 }
 

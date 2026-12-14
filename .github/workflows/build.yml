@@ -160,6 +160,44 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Build and checksum minimal sensor
+        if: runner.os == 'Linux'
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          name="${APP_NAME}-minimal-${VERSION}-${GOOS}-${GOARCH}"
+          go build -mod=readonly -buildvcs=false -tags sensor_minimal -ldflags "$LDFLAGS" -o "dist/$name" ./cmd/cbom-lens
+          test "$(wc -c < "dist/$name")" -le $((24 * 1024 * 1024))
+          cd dist
+          sha256sum "$name" > "SHA256SUMS-$name.txt"
+
+      - name: Upload minimal sensor
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.APP_NAME }}-minimal-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/${{ env.APP_NAME }}-minimal-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}
+            dist/SHA256SUMS-${{ env.APP_NAME }}-minimal-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}.txt
+          if-no-files-found: error
+
+      - name: Release minimal sensor
+        if: runner.os == 'Linux' && github.ref_type == 'tag'
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          files: |
+            dist/${{ env.APP_NAME }}-minimal-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}
+            dist/SHA256SUMS-${{ env.APP_NAME }}-minimal-${{ env.VERSION }}-${{ matrix.goos }}-${{ matrix.goarch }}.txt
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   sonarcloud:
     runs-on: ubuntu-latest
     steps:
@@ -188,7 +226,9 @@ jobs:
       - name: Build cbom-lens-ci
         run: go build -race -cover -covermode=atomic -o cbom-lens-ci ./cmd/cbom-lens
       - name: Run tests
-        run: go test -v -race -vet=off -coverprofile=coverage.unit.out ./...
+        run: |
+          go test -v -race -vet=off -coverprofile=coverage.unit.out ./...
+          CGO_ENABLED=0 go test -mod=readonly -tags sensor_minimal -coverprofile=coverage.sensor-minimal.out ./cmd/cbom-lens
       - name: Convert cbom-lens-ci coverage
         run: go tool covdata textfmt -i=coverage/ -o coverage.integration.out
       - name: Generate OpenSSL build coverage
