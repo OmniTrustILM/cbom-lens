@@ -1,0 +1,403 @@
+package enrichment
+
+import (
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
+)
+
+type entity struct {
+	value  object
+	parent *entity
+	field  string
+	target object
+}
+
+func entities(root object) []*entity {
+	var all []*entity
+	var visit func(object, *entity, string)
+	visit = func(value object, parent *entity, field string) {
+		item := &entity{value: value, parent: parent, field: field}
+		all = append(all, item)
+		for _, children := range []string{"components", "services"} {
+			for _, child := range arrayField(value, children) {
+				visit(child.(map[string]any), item, children)
+			}
+		}
+	}
+	for _, field := range []string{"components", "services"} {
+		for _, value := range arrayField(root, field) {
+			visit(value.(map[string]any), nil, field)
+		}
+	}
+	if subject := objectField(objectField(root, "metadata"), "component"); subject != nil {
+		visit(subject, nil, "components")
+	}
+	return all
+}
+
+func mergeFindings(base, scan object) error {
+	existing := entities(base)
+	baseRefs, err := collectRefs(base)
+	if err != nil {
+		return fmt.Errorf("input BOM: %w", err)
+	}
+	if _, err := collectRefs(scan); err != nil {
+		return fmt.Errorf("scan BOM: %w", err)
+	}
+	// A scan's explicit subject may have no reference and simply name the
+	// thing scanned. A referenced scan subject can serve as finding context
+	// and is imported as an ordinary component.
+	if subject := objectField(objectField(scan, "metadata"), "component"); stringField(subject, "bom-ref") == "" &&
+		len(arrayField(subject, "components")) == 0 {
+		delete(objectField(scan, "metadata"), "component")
+	}
+	incoming := entities(scan)
+	baseIdentities := indexIdentities(existing)
+	scanIdentities := indexIdentities(incoming)
+
+	occupied := make(map[string]bool, len(baseRefs)+len(incoming))
+	for ref := range baseRefs {
+		occupied[ref] = true
+	}
+	rewrites := make(map[string]string, len(incoming))
+	existingEntities := make(map[string]object, len(existing))
+	for _, item := range existing {
+		if ref := stringField(item.value, "bom-ref"); ref != "" {
+			existingEntities[ref] = item.value
+		}
+	}
+
+	claimed := make(map[string]bool)
+	for _, item := range incoming {
+		rawRef := stringField(item.value, "bom-ref")
+		key := identity(item)
+		candidates := baseIdentities[key]
+		if key != "" && len(candidates) == 1 && len(scanIdentities[key]) == 1 {
+			item.target = candidates[0].value
+			ref := stringField(item.target, "bom-ref")
+			if ref == "" && rawRef != "" {
+				ref = availableRef(rawRef, occupied)
+				item.target["bom-ref"] = ref
+			}
+			if rawRef != "" {
+				rewrites[rawRef] = ref
+			}
+			continue
+		}
+		if key != "" && len(candidates) == 0 && len(scanIdentities[key]) == 1 && rawRef != "" && !occupied[rawRef] {
+			occupied[rawRef] = true
+			rewrites[rawRef] = rawRef
+			continue
+		}
+
+		// A deterministic content-derived reference makes an unchanged
+		// ambiguous finding replayable without trusting its scan-local ref.
+		shape := comparableEntity(item.value, true)
+		digest := jsonKey([]any{item.field, rawRef, item.value})
+		for salt := 0; ; salt++ {
+			ref := enrichedRef(rawRef, digest, salt)
+			if stored := existingEntities[ref]; stored != nil && !claimed[ref] && comparableEntity(stored, true) == shape {
+				item.target = stored
+				claimed[ref] = true
+			} else if occupied[ref] {
+				continue
+			}
+			occupied[ref] = true
+			if rawRef != "" {
+				rewrites[rawRef] = ref
+			}
+			item.value["bom-ref"] = ref
+			break
+		}
+	}
+
+	linked := make(map[string]bool)
+	resolve := func(ref string) (string, error) {
+		if !localRef(ref) {
+			return ref, nil
+		}
+		if mapped := rewrites[ref]; mapped != "" {
+			linked[mapped] = true
+			return mapped, nil
+		}
+		return "", errors.New("scan BOM relationship refers to an unavailable object")
+	}
+	for _, item := range incoming {
+		// Nested entities have their own reference pass.
+		delete(item.value, "components")
+		delete(item.value, "services")
+		if err := assignNestedRefs(item.value, occupied, rewrites); err != nil {
+			return err
+		}
+	}
+	for _, item := range incoming {
+		if err := rewriteEntity(item.value, resolve); err != nil {
+			return err
+		}
+		if item.target != nil {
+			mergeEvidence(item.target, item.value)
+			mergeCrypto(item.target, item.value)
+			continue
+		}
+		item.target = item.value
+		parent := base
+		if item.parent != nil {
+			parent = item.parent.target
+		}
+		parent[item.field] = append(arrayField(parent, item.field), item.value)
+	}
+	if err := mergeDependencies(base, scan, resolve); err != nil {
+		return err
+	}
+	definitions, err := collectRefs(base)
+	if err != nil {
+		return err
+	}
+	for ref := range linked {
+		if definitions[ref] == nil {
+			return errors.New("scan BOM relationship refers to an object that was not retained during enrichment")
+		}
+	}
+	return nil
+}
+
+func availableRef(raw string, occupied map[string]bool) string {
+	for salt := 0; ; salt++ {
+		ref := raw
+		if salt > 0 {
+			ref = enrichedRef(raw, raw, salt)
+		}
+		if !occupied[ref] {
+			occupied[ref] = true
+			return ref
+		}
+	}
+}
+
+func enrichedRef(raw, seed string, salt int) string {
+	prefix, _, _ := strings.Cut(raw, "@")
+	derived := uuid.NewSHA1(uuid.NameSpaceDNS, []byte("cbom-lens:enrichment:"+strconv.Itoa(salt)+":"+seed)).String()
+	if strings.HasPrefix(prefix, "crypto/") && !strings.Contains(prefix, ":") {
+		return prefix + "@" + derived
+	}
+	return "cbom-lens:enriched:" + derived
+}
+
+func indexIdentities(items []*entity) map[string][]*entity {
+	index := make(map[string][]*entity)
+	for _, item := range items {
+		if key := identity(item); key != "" {
+			index[key] = append(index[key], item)
+		}
+	}
+	return index
+}
+
+func identity(item *entity) string {
+	value := item.value
+	crypto := objectField(value, "cryptoProperties")
+	assetType := stringField(crypto, "assetType")
+	ref := stringField(value, "bom-ref")
+	if assetType == "certificate" && stringField(value, "type") == "cryptographic-asset" {
+		if sha256 := fingerprint(value); sha256 != "" {
+			return "certificate:" + sha256
+		}
+		return ""
+	}
+	if stringField(value, "type") == "container" {
+		repository := stringField(value, "name")
+		digest := stringField(value, "version")
+		if repository != "" && strings.HasPrefix(digest, "sha256:") && isSHA256(digest[7:]) {
+			return "container:" + jsonKey([]string{repository, strings.ToLower(digest)})
+		}
+	}
+
+	prefix, suffix, qualified := strings.Cut(ref, "@")
+	allowed := qualified && strings.HasPrefix(prefix, "crypto/") && assetType != ""
+	if item.field == "services" && strings.HasPrefix(ref, "service:") && len(arrayField(value, "endpoints")) > 0 {
+		suffix = strings.TrimPrefix(ref, "service:")
+		allowed = true
+	}
+	if id, err := uuid.Parse(suffix); allowed && err == nil && id.Version() == 5 {
+		// Published scan references carry content or scope. The structured
+		// asset fields must agree as independent corroboration.
+		return "scan:" + jsonKey([]string{item.field, ref, scanAssetShape(value, assetType)})
+	}
+	if assetType == "algorithm" && stringField(crypto, "oid") != "" {
+		return "algorithm:" + comparableEntity(value, false)
+	}
+
+	return ""
+}
+
+func scanAssetShape(value object, assetType string) string {
+	switch assetType {
+	case "protocol":
+		// Negotiated capabilities are findings about a protocol. Adding
+		// another relationship must not change the protocol's identity.
+		protocol := objectField(objectField(value, "cryptoProperties"), "protocolProperties")
+		return jsonKey([]any{value["type"], value["name"], value["properties"], protocol["type"], protocol["version"]})
+	case "related-crypto-material":
+		material := objectField(objectField(value, "cryptoProperties"), "relatedCryptoMaterialProperties")
+		return jsonKey([]any{value["type"], value["name"], material["type"], material["id"], material["size"], material["fingerprint"]})
+	default:
+		return comparableEntity(value, false)
+	}
+}
+
+func fingerprint(value object) string {
+	var result string
+	for _, raw := range arrayField(value, "hashes") {
+		hash := raw.(map[string]any)
+		if stringField(hash, "alg") != "SHA-256" {
+			continue
+		}
+		digest := strings.ToLower(stringField(hash, "content"))
+		if !isSHA256(digest) || result != "" && result != digest {
+			return ""
+		}
+		result = digest
+	}
+	return result
+}
+
+func isSHA256(value string) bool {
+	_, err := hex.DecodeString(value)
+	return len(value) == 64 && err == nil
+}
+
+func comparableEntity(value object, includeEvidence bool) string {
+	// Copy only the entity fields. The reference walk edits this temporary
+	// JSON object so identity never changes the input or the stored value.
+	shape := maps.Clone(value)
+	delete(shape, "bom-ref")
+	delete(shape, "components")
+	delete(shape, "services")
+	if !includeEvidence {
+		delete(shape, "evidence")
+	}
+	copy, err := decode([]byte(jsonKey(shape)))
+	if err != nil {
+		panic(err)
+	}
+	_ = rewriteEntity(copy, func(string) (string, error) { return "#", nil })
+	if evidence := objectField(copy, "evidence"); evidence != nil {
+		for _, raw := range arrayField(evidence, "occurrences") {
+			delete(raw.(map[string]any), "bom-ref")
+		}
+	}
+	return jsonKey(copy)
+}
+
+func mergeEvidence(base, scan object) {
+	evidence := objectField(scan, "evidence")
+	occurrences := arrayField(evidence, "occurrences")
+	if len(occurrences) == 0 {
+		return
+	}
+	target := ensureObject(base, "evidence")
+	original := arrayField(target, "occurrences")
+	seen := make(map[string]bool, len(original))
+	for _, value := range original {
+		seen[occurrenceKey(value.(map[string]any))] = true
+	}
+	for _, value := range occurrences {
+		key := occurrenceKey(value.(map[string]any))
+		if !seen[key] {
+			original = append(original, value)
+			seen[key] = true
+		}
+	}
+	target["occurrences"] = original
+}
+
+func occurrenceKey(occurrence object) string {
+	// Location is a literal coordinate. In particular no filesystem root,
+	// absolute/relative path equivalence, or archive identity is inferred.
+	context := stringField(occurrence, "additionalContext")
+	if decoded, err := decode([]byte(context)); err == nil {
+		context = jsonKey(decoded)
+	}
+	return jsonKey([]any{occurrence["location"], occurrence["line"], occurrence["offset"], occurrence["symbol"], context})
+}
+
+var cryptoDetailFields = []string{"certificateProperties", "relatedCryptoMaterialProperties", "protocolProperties"}
+var cryptoScalarLinks = []string{"signatureAlgorithmRef", "subjectPublicKeyRef", "algorithmRef"}
+
+func mergeCrypto(base, scan object) {
+	crypto := objectField(scan, "cryptoProperties")
+	if crypto == nil {
+		return
+	}
+	for _, field := range cryptoDetailFields {
+		incoming := objectField(crypto, field)
+		links := make(object)
+		for _, link := range cryptoScalarLinks {
+			if incoming[link] != nil {
+				links[link] = incoming[link]
+			}
+		}
+		if securedBy := objectField(incoming, "securedBy"); securedBy["algorithmRef"] != nil {
+			links["securedBy"] = securedBy
+		}
+		mergeArrays(links, incoming, "relatedCryptographicAssets", "cryptoRefArray", "cipherSuites")
+		if transforms := objectField(incoming, "ikev2TransformTypes"); transforms != nil {
+			mergeArrays(ensureObject(links, "ikev2TransformTypes"), transforms, "encr", "prf", "integ", "ke", "auth")
+		}
+		if len(links) != 0 {
+			stored := ensureObject(ensureObject(base, "cryptoProperties"), field)
+			mergeCryptoFields(stored, links)
+		}
+	}
+}
+
+func mergeCryptoFields(stored, links object) {
+	for field, incoming := range links {
+		switch value := incoming.(type) {
+		case []any:
+			stored[field] = union(arrayField(stored, field), value)
+		case map[string]any:
+			mergeCryptoFields(ensureObject(stored, field), value)
+		default:
+			if stored[field] == nil {
+				stored[field] = incoming
+			}
+		}
+	}
+}
+
+func mergeDependencies(base, scan object, resolve refResolver) error {
+	if len(arrayField(scan, "dependencies")) == 0 {
+		return nil
+	}
+	rows := arrayField(base, "dependencies")
+	byRef := make(map[string]object, len(rows))
+	for _, raw := range rows {
+		row := raw.(map[string]any)
+		ref := stringField(row, "ref")
+		if byRef[ref] == nil {
+			byRef[ref] = row
+		}
+	}
+	for _, raw := range arrayField(scan, "dependencies") {
+		row := raw.(map[string]any)
+		if err := rewriteFields(row, []string{"ref", "dependsOn", "provides"}, resolve); err != nil {
+			return err
+		}
+		ref := stringField(row, "ref")
+		if stored := byRef[ref]; stored != nil {
+			mergeArrays(stored, row, "dependsOn", "provides")
+		} else {
+			rows = append(rows, row)
+			byRef[ref] = row
+		}
+	}
+	base["dependencies"] = rows
+	return nil
+}

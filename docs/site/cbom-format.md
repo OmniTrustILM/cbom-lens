@@ -56,6 +56,20 @@ The report also lists known public source identifiers in `metadata.properties`, 
 }
 ```
 
+## Enrich an existing CBOM
+
+Use the CycloneDX JSON findings from a completed CBOM-Lens scan to enrich an existing CBOM.
+
+```sh
+cbom-lens enrich --input existing.json --scan-results findings.json --output enriched.json
+```
+
+Both inputs must use the same CycloneDX version, either 1.6 or 1.7. The result uses that version. Use `--output-version` to assert the expected version. The command creates a new file and leaves both inputs untouched. The output directory must support hard links for exclusive publication.
+
+The input serial number is kept when present. A missing serial stays absent. The document revision advances by one, from the CycloneDX default of 1 if omitted, and the CBOM-Lens generator is recorded in `metadata.tools`. Use unsigned inputs and sign the enriched document separately if needed.
+
+A certificate is matched when its SHA-256 DER fingerprint identifies a unique certificate in each document. The original component, subject, and metadata are retained. Occurrences are compared using the location, line, offset, symbol, and reported source context. Location text is compared as supplied, so relative and absolute paths remain distinct. Findings without a unique identity are kept separately, with deterministic references for replaying the same findings. New relationships follow their assigned references. Existing single-valued crypto relationships retain their original target if an incoming target differs.
+
 ## Asset references and evidence
 
 Use `bom-ref` to follow relationships between components. Lens correlates identical assets by content and publishes deterministic UUIDv5-based references that replace internal digests. For example, an algorithm reference uses the form `crypto/algorithm/<name>@<uuid>`. Classical private-key references use the corresponding public key. Some post-quantum private-key references derive from private DER, so someone who already has a candidate key can test whether it appeared in an inventory. [Private-key references](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/pqc-support.md#private-key-references).
