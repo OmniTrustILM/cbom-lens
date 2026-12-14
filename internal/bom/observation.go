@@ -58,9 +58,16 @@ func (e *detectionEvidence) addComponent(incoming cdx.Component) {
 
 func (b *Builder) mergeDetectionEvidence(evidence detectionEvidence) {
 	for ref, component := range evidence.components {
-		observed := b.appendTypedOccurrences(component.legacy, evidence.observations[""], evidence.location)
-		observed = b.appendTypedOccurrences(observed, evidence.observations[ref], evidence.location)
-		if len(observed) == len(component.legacy) && component.needsLocation {
+		observed := component.legacy
+		var typed bool
+		if b.windowOccurrences != nil {
+			typed = b.mergeWindowOccurrences(ref, evidence)
+		} else {
+			observed = b.appendTypedOccurrences(observed, evidence.observations[""], evidence.location)
+			observed = b.appendTypedOccurrences(observed, evidence.observations[ref], evidence.location)
+			typed = len(observed) != len(component.legacy)
+		}
+		if !typed && component.needsLocation {
 			observed = append(observed, cdx.EvidenceOccurrence{Location: evidence.location})
 		}
 		b.mergeOccurrences(ref, observed)
@@ -72,19 +79,12 @@ func (b *Builder) mergeOccurrences(ref string, observed []cdx.EvidenceOccurrence
 		return
 	}
 
-	stored := b.components[ref]
-	if stored.Evidence == nil {
-		stored.Evidence = &cdx.Evidence{}
-	}
-	if stored.Evidence.Occurrences == nil {
-		stored.Evidence.Occurrences = new([]cdx.EvidenceOccurrence)
-	}
+	storedOccurrences := b.storedOccurrences(ref)
 	keys := b.occurrenceKeys[ref]
 	if keys == nil {
 		keys = make(map[occurrenceKey]struct{}, len(observed))
 		b.occurrenceKeys[ref] = keys
 	}
-	storedOccurrences := stored.Evidence.Occurrences
 	for _, occurrence := range observed {
 		key := occurrenceKey{
 			location: occurrence.Location,
@@ -99,6 +99,17 @@ func (b *Builder) mergeOccurrences(ref string, observed []cdx.EvidenceOccurrence
 		keys[key] = struct{}{}
 		*storedOccurrences = append(*storedOccurrences, occurrence)
 	}
+}
+
+func (b *Builder) storedOccurrences(ref string) *[]cdx.EvidenceOccurrence {
+	stored := b.components[ref]
+	if stored.Evidence == nil {
+		stored.Evidence = &cdx.Evidence{}
+	}
+	if stored.Evidence.Occurrences == nil {
+		stored.Evidence.Occurrences = new([]cdx.EvidenceOccurrence)
+	}
+	return stored.Evidence.Occurrences
 }
 
 type occurrenceKey struct {
@@ -166,9 +177,7 @@ func legacyOccurrences(evidence *cdx.Evidence) []cdx.EvidenceOccurrence {
 
 func (b *Builder) appendTypedOccurrences(observed []cdx.EvidenceOccurrence, observations []model.Observation, fallback string) []cdx.EvidenceOccurrence {
 	for _, observation := range observations {
-		details := observation.Context
-		details.Target.Endpoint = publicationListenerURI(details.Target.Endpoint)
-		location := cmp.Or(publicationLocation(observation.Location), details.Target.Endpoint, fallback, details.Origin.Scope)
+		location, details := publishedObservation(observation, fallback)
 		if location == "" {
 			continue
 		}
@@ -181,6 +190,13 @@ func (b *Builder) appendTypedOccurrences(observed []cdx.EvidenceOccurrence, obse
 		})
 	}
 	return observed
+}
+
+func publishedObservation(observation model.Observation, fallback string) (string, model.ObservationContext) {
+	details := observation.Context
+	details.Target.Endpoint = publicationListenerURI(details.Target.Endpoint)
+	location := cmp.Or(publicationLocation(observation.Location), details.Target.Endpoint, fallback, details.Origin.Scope)
+	return location, details
 }
 
 func publicationLocation(location string) string {

@@ -341,6 +341,66 @@ func TestWindowCoverageDistinguishesIdleOutageAndUnknown(t *testing.T) {
 	}
 }
 
+func TestWindowPreservesCoverageTruncation(t *testing.T) {
+	now := testEpoch
+	set, err := New(testConfig(&now))
+	require.NoError(t, err)
+	gaps := make([]stats.CoverageInterval, 0, stats.MaxCoverageGaps+1)
+	for i := range stats.MaxCoverageGaps + 1 {
+		start := now.Add(time.Duration(i) * time.Second)
+		gaps = append(gaps, stats.CoverageInterval{Start: &start, End: new(start.Add(time.Second))})
+	}
+	require.NoError(t, set.SetCoverage(now, stats.CoverageEvent{
+		Outcome: stats.OutcomePartial, Observation: &stats.CoverageObservation{Gaps: gaps},
+	}))
+
+	now = now.Add(70 * time.Second)
+	set.Advance()
+	_, document := testExport(t, set, "1.7")
+	var report stats.CoverageReport
+	testProperty(t, document, "cbom-lens:scan:coverage:v1", &report)
+	require.True(t, report.Truncated)
+	require.Len(t, report.Sources, 1)
+	source := report.Sources[0]
+	require.True(t, source.Truncated)
+	require.NotNil(t, source.Observation)
+	require.Len(t, source.Observation.Gaps, stats.MaxCoverageGaps)
+
+	var window windowMetadata
+	testProperty(t, document, "cbom-lens:observation:window:v1", &window)
+	require.True(t, window.CoverageTruncated)
+}
+
+func TestWindowRejectsUnidentifiableComponents(t *testing.T) {
+	now := testEpoch
+	set, err := New(testConfig(&now))
+	require.NoError(t, err)
+	require.NoError(t, set.SetCoverage(now, stats.CoverageEvent{Outcome: stats.OutcomeComplete}))
+	for _, component := range []cdx.Component{{Name: "no-reference"}, {BOMRef: "no-name"}} {
+		event := certificateEvent("", "partially-invalid", now)
+		event.Detection.Components = append(event.Detection.Components, component)
+		require.ErrorContains(t, set.Add(event), "BOM reference and name")
+	}
+	require.NoError(t, set.Add(certificateEvent("valid", "certificate", now)))
+
+	now = now.Add(70 * time.Second)
+	set.Advance()
+	_, document := testExport(t, set, "1.7")
+	require.NotNil(t, document.Components)
+	require.Len(t, *document.Components, 1)
+	require.Equal(t, "certificate", (*document.Components)[0].Name)
+	coverage := testCoverage(t, document)
+	require.Equal(t, stats.OutcomePartial, coverage.Outcome)
+	require.NotNil(t, coverage.Observation)
+	require.NotNil(t, coverage.Observation.Discarded)
+	require.Equal(t, uint64(2), *coverage.Observation.Discarded)
+
+	var window windowMetadata
+	testProperty(t, document, "cbom-lens:observation:window:v1", &window)
+	require.Equal(t, uint64(1), window.Accepted)
+	require.Equal(t, uint64(2), window.Loss.InvalidData)
+}
+
 func TestFirstWindowCoverageRequiresAvailabilityBeforeStartup(t *testing.T) {
 	windowEnd := testEpoch.Add(time.Minute)
 	for _, tt := range []struct {

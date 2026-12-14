@@ -35,6 +35,7 @@ type Builder struct {
 	jvmPolicy         jvmPolicyProperties
 	applianceTLS      []cdx.Property
 	observationWindow string
+	windowOccurrences map[string]map[windowOccurrenceKey]windowOccurrence
 	services          map[string]cdx.Service
 	dependencies      map[string]*[]string
 	// rels are crypto relationships a converter stated outright, keyed by the
@@ -120,9 +121,12 @@ func (b *Builder) WithCoverage(coverage *stats.Coverage) *Builder {
 	return b
 }
 
-// WithObservationWindow adds the structured summary for a sealed observation window.
+// WithObservationWindow adds the summary and aggregates counts from window groups.
 func (b *Builder) WithObservationWindow(summary string) *Builder {
 	b.observationWindow = summary
+	if b.windowOccurrences == nil {
+		b.windowOccurrences = make(map[string]map[windowOccurrenceKey]windowOccurrence)
+	}
 	return b
 }
 
@@ -402,6 +406,12 @@ func missingIdentity(c cdx.Component) (reason string, shouldDrop bool) {
 	default:
 		return "", false
 	}
+}
+
+// HasComponentIdentity reports whether the Builder can store and identify a component.
+func HasComponentIdentity(component cdx.Component) bool {
+	_, drop := missingIdentity(component)
+	return !drop
 }
 
 // BOM returns a cdx.BOM based on a data inside the Builder. It builds the

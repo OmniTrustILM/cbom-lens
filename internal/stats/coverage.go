@@ -199,9 +199,15 @@ type Coverage struct {
 // omitted sources' details are never stored. Duplicate analysis summaries
 // are omitted after the first summary for each known or unknown analysis.
 func (c *Coverage) Add(event CoverageEvent) {
+	c.AddRecord(CoverageRecord{CoverageEvent: event})
+}
+
+// AddRecord adds previously bounded evidence and preserves any earlier
+// truncation. Source IDs, units, and bounds are evaluated for this report.
+func (c *Coverage) AddRecord(source CoverageRecord) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.add(event)
+	c.add(source)
 }
 
 // Reserve allocates a source's report position before its child scopes are
@@ -210,7 +216,7 @@ func (c *Coverage) Reserve(kind CoverageSourceKind, scope CoverageScope) func(Co
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	index := len(c.report.Sources)
-	if !c.add(CoverageEvent{Kind: kind, Scope: scope}) {
+	if !c.add(CoverageRecord{CoverageEvent: CoverageEvent{Kind: kind, Scope: scope}}) {
 		return func(CoverageEvent) {
 			// add already counted the omission, so callers can always finalize.
 		}
@@ -226,14 +232,15 @@ func (c *Coverage) Reserve(kind CoverageSourceKind, scope CoverageScope) func(Co
 	}
 }
 
-func (c *Coverage) add(event CoverageEvent) bool {
+func (c *Coverage) add(source CoverageRecord) bool {
 	if len(c.report.Sources) == MaxCoverageSources {
 		c.report.OmittedSources++
 		c.report.Truncated = true
 		return false
 	}
 
-	record := sanitizeCoverage(event)
+	record := sanitizeCoverage(source.CoverageEvent)
+	record.Truncated = record.Truncated || source.Truncated
 	record.ID = "source-" + strconv.Itoa(len(c.report.Sources)+1)
 	c.report.Sources = append(c.report.Sources, record)
 	c.report.Truncated = c.report.Truncated || record.Truncated

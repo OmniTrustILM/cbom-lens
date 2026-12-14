@@ -212,7 +212,7 @@ func (snapshot *sealedWindow) report(omitted uint64, end, runStart time.Time) *s
 	}
 
 	coverage := new(stats.Coverage)
-	coverage.Add(event)
+	coverage.AddRecord(stats.CoverageRecord{CoverageEvent: event, Truncated: snapshot.coverage.Truncated})
 	return coverage
 }
 

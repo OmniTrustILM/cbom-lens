@@ -34,6 +34,11 @@ func prepareDetection(detection model.Detection, limit int) (digest, []byte, err
 	if len(detection.Components) == 0 || len(detection.Observations) == 0 {
 		return digest{}, nil, errors.New("window detection requires components and typed observations")
 	}
+	for _, component := range detection.Components {
+		if !bom.HasComponentIdentity(component) {
+			return digest{}, nil, errors.New("window detection component requires a BOM reference and name")
+		}
+	}
 	detection.Observations = slices.Clone(detection.Observations)
 	retained := retainedDetection{Detection: detection}
 	for i := range detection.Observations {
