@@ -1,0 +1,223 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/OmniTrustILM/cbom-lens/blob/main/internal/observations/observation-v1.schema.json",
+  "title": "CBOM-Lens external observations v1",
+  "description": "Portable claims about cryptographic assets supplied by one collector for one source scope.",
+  "type": "object",
+  "required": ["version", "collector", "source"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "collector": { "$ref": "#/$defs/collector" },
+    "source": { "$ref": "#/$defs/source" },
+    "assets": {
+      "type": "array",
+      "maxItems": 1024,
+      "items": { "$ref": "#/$defs/asset" }
+    },
+    "observations": {
+      "type": "array",
+      "maxItems": 1024,
+      "items": { "$ref": "#/$defs/observation" }
+    },
+    "relationships": {
+      "type": "array",
+      "maxItems": 1024,
+      "items": { "$ref": "#/$defs/relationship" }
+    },
+    "coverage": { "$ref": "#/$defs/coverage" }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "not": { "pattern": "[\u0000-\u001F\u007F-\u009F\u2028\u2029]" }
+    },
+    "locator": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "not": { "pattern": "[\u0000-\u001F\u007F-\u009F\u2028\u2029]" }
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "collector": {
+      "type": "object",
+      "required": ["id", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "version": { "$ref": "#/$defs/text" }
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": ["kind", "scope"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["file", "image", "archive", "keystore", "registry", "network"] },
+        "scope": { "$ref": "#/$defs/locator" },
+        "id": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "asset": {
+      "type": "object",
+      "required": ["id", "type", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "type": { "enum": ["algorithm", "certificate", "protocol"] },
+        "name": { "$ref": "#/$defs/text" },
+        "oid": { "type": "string", "maxLength": 128, "pattern": "^[0-2](\\.(0|[1-9][0-9]*))+$" },
+        "fingerprintSha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+        "format": { "const": "X.509" },
+        "protocol": { "const": "tls" },
+        "protocolVersion": { "enum": ["1.0", "1.1", "1.2", "1.3"] },
+        "cipherSuite": { "type": "string", "maxLength": 128, "pattern": "^TLS_[A-Z0-9_]+$" }
+      },
+      "if": { "properties": { "type": { "const": "algorithm" } } },
+      "then": {
+        "properties": {
+          "fingerprintSha256": false,
+          "format": false,
+          "protocol": false,
+          "protocolVersion": false,
+          "cipherSuite": false
+        }
+      },
+      "else": {
+        "if": { "properties": { "type": { "const": "certificate" } } },
+        "then": {
+          "properties": {
+            "oid": false,
+            "protocol": false,
+            "protocolVersion": false,
+            "cipherSuite": false
+          }
+        },
+        "else": {
+          "properties": {
+            "oid": false,
+            "fingerprintSha256": false,
+            "format": false
+          }
+        }
+      }
+    },
+    "observation": {
+      "type": "object",
+      "required": ["id", "assetId", "method", "role"],
+      "additionalProperties": false,
+      "dependentRequired": { "observedUntil": ["observedAt"] },
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "assetId": { "$ref": "#/$defs/identifier" },
+        "method": { "$ref": "#/$defs/identifier" },
+        "role": {
+          "enum": [
+            "stored-artifact",
+            "configuration",
+            "advertised-option",
+            "successful-probe",
+            "observed-traffic-negotiation"
+          ]
+        },
+        "target": { "$ref": "#/$defs/target" },
+        "location": { "$ref": "#/$defs/locator" },
+        "line": { "$ref": "#/$defs/count" },
+        "offset": { "$ref": "#/$defs/count" },
+        "observedAt": { "type": "string", "format": "date-time", "maxLength": 35 },
+        "observedUntil": { "type": "string", "format": "date-time", "maxLength": 35 },
+        "side": { "enum": ["client-facing", "server-facing"] },
+        "detector": { "$ref": "#/$defs/text" }
+      }
+    },
+    "target": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "ref": { "$ref": "#/$defs/identifier" },
+        "endpoint": { "$ref": "#/$defs/locator" },
+        "service": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "relationship": {
+      "type": "object",
+      "required": ["id", "from", "kind"],
+      "additionalProperties": false,
+      "oneOf": [{ "required": ["to"] }, { "required": ["unresolved"] }],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "from": { "$ref": "#/$defs/identifier" },
+        "kind": { "enum": ["signature-algorithm", "protocol-crypto", "depends-on"] },
+        "to": { "$ref": "#/$defs/identifier" },
+        "unresolved": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "required": ["outcome"],
+      "additionalProperties": false,
+      "properties": {
+        "outcome": { "enum": ["complete", "partial", "failed", "excluded", "unknown"] },
+        "counts": { "$ref": "#/$defs/coverageCounts" },
+        "reasons": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "unknown",
+              "filter",
+              "disabled",
+              "permission_denied",
+              "size_limit",
+              "unavailable",
+              "timeout",
+              "earlier_match",
+              "capability_unavailable",
+              "cancelled",
+              "read_error",
+              "depth_limit",
+              "unsupported",
+              "sampling",
+              "retention"
+            ]
+          }
+        },
+        "available": { "$ref": "#/$defs/interval" },
+        "gaps": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/interval" }
+        },
+        "discarded": { "$ref": "#/$defs/count" }
+      }
+    },
+    "coverageCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "considered": { "$ref": "#/$defs/count" },
+        "inspected": { "$ref": "#/$defs/count" },
+        "excluded": { "$ref": "#/$defs/count" },
+        "failed": { "$ref": "#/$defs/count" }
+      }
+    },
+    "interval": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "start": { "type": "string", "format": "date-time", "maxLength": 35 },
+        "end": { "type": "string", "format": "date-time", "maxLength": 35 }
+      }
+    }
+  }
+}

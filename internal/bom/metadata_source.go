@@ -21,6 +21,18 @@ func (b *Builder) WithSourceMetadata(sourceID, networkID model.SourceID) *Builde
 	return b
 }
 
+// WithExternalObservationMetadata attaches supplied source and coverage claims
+// separately from native scanner coverage and source identifiers.
+func (b *Builder) WithExternalObservationMetadata(properties ...cdx.Property) *Builder {
+	if b.sourceMetadata == nil {
+		b.sourceMetadata = make(map[cdx.Property]struct{})
+	}
+	for _, property := range properties {
+		b.sourceMetadata[property] = struct{}{}
+	}
+	return b
+}
+
 func (b *Builder) addSourceProperty(name string, id model.SourceID) {
 	if !id.Valid() {
 		return

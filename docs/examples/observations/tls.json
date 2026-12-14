@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "collector": { "id": "fixture-traffic", "version": "1.4.0" },
+  "source": { "kind": "network", "scope": "capture-01", "id": "edge" },
+  "assets": [
+    {
+      "id": "leaf",
+      "type": "protocol",
+      "name": "TLS connection observation",
+      "protocol": "tls",
+      "protocolVersion": "1.3",
+      "cipherSuite": "TLS_AES_128_GCM_SHA256"
+    }
+  ],
+  "observations": [
+    {
+      "id": "reading",
+      "assetId": "leaf",
+      "method": "offline-connection-record",
+      "role": "observed-traffic-negotiation",
+      "detector": "tls-connection-records",
+      "location": "tcp://192.0.2.10:24443",
+      "side": "client-facing",
+      "target": {
+        "ref": "client-facing",
+        "endpoint": "tcp://192.0.2.10:24443",
+        "service": "tls"
+      },
+      "observedAt": "2026-01-15T12:00:00.1Z"
+    }
+  ],
+  "relationships": [
+    { "id": "certificate-mention", "from": "leaf", "kind": "protocol-crypto", "unresolved": "alias-edge-server" }
+  ],
+  "coverage": {
+    "outcome": "partial",
+    "reasons": ["sampling"],
+    "available": { "start": "2026-01-15T12:00:00Z", "end": "2026-01-15T12:00:01Z" },
+    "gaps": [{ "start": "2026-01-15T12:00:00.5Z", "end": "2026-01-15T12:00:00.75Z" }],
+    "discarded": 0
+  }
+}

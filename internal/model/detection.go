@@ -139,21 +139,44 @@ type ObservationArtifact struct {
 	MemberIndex  *int   `json:"memberIndex,omitempty"`
 }
 
+// Property names for supplied observations in CycloneDX output.
+const (
+	ExternalObservationSourceProperty       = "cbom-lens:observation-import:source:v1"
+	ExternalObservationCoverageProperty     = "cbom-lens:observation-import:coverage:v1"
+	ExternalObservationAssetProperty        = "cbom-lens:observation-import:asset:v1"
+	ExternalObservationRelationshipProperty = "cbom-lens:observation-import:relationship:v1"
+)
+
+// ExternalCollector is the supplied identity and release of an independent collector.
+type ExternalCollector struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+}
+
+// ExternalObservationClaim marks a collector's claim and preserves its scoped IDs.
+type ExternalObservationClaim struct {
+	Collector        ExternalCollector `json:"collector"`
+	ID               string            `json:"id"`
+	AssetID          string            `json:"assetId"`
+	LocationSupplied bool              `json:"locationSupplied,omitempty"`
+}
+
 // ObservationContext records the provenance and meaning of one observation.
 // ObservedAt is an instant or the start of an interval, and ObservedUntil is
 // the interval end. Zero values mean unknown. Collectors supply only identifiers
 // suitable for publication in a standalone document.
 type ObservationContext struct {
-	Origin        ObservationOrigin   `json:"origin,omitzero"`
-	Method        string              `json:"method,omitempty"`
-	Detector      string              `json:"detector,omitempty"`
-	Target        ObservationTarget   `json:"target,omitzero"`
-	Role          EvidenceRole        `json:"role,omitempty"`
-	Artifact      ObservationArtifact `json:"artifact,omitzero"`
-	Side          ConnectionSide      `json:"side,omitempty"`
-	Protocol      string              `json:"protocol,omitempty"` // protocol version or profile, when observed
-	ObservedAt    time.Time           `json:"observedAt,omitzero"`
-	ObservedUntil time.Time           `json:"observedUntil,omitzero"`
+	Origin        ObservationOrigin         `json:"origin,omitzero"`
+	Method        string                    `json:"method,omitempty"`
+	Detector      string                    `json:"detector,omitempty"`
+	Target        ObservationTarget         `json:"target,omitzero"`
+	Role          EvidenceRole              `json:"role,omitempty"`
+	Artifact      ObservationArtifact       `json:"artifact,omitzero"`
+	Side          ConnectionSide            `json:"side,omitempty"`
+	Protocol      string                    `json:"protocol,omitempty"` // protocol version or profile, when observed
+	ObservedAt    time.Time                 `json:"observedAt,omitzero"`
+	ObservedUntil time.Time                 `json:"observedUntil,omitzero"`
+	ExternalClaim *ExternalObservationClaim `json:"externalClaim,omitempty"`
 
 	Count          uint64 `json:"count,omitempty"` // aggregated deliveries when available
 	CountUncertain bool   `json:"countUncertain,omitempty"`
