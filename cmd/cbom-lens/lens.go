@@ -198,6 +198,26 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 		})
 	}
 
+	s.scheduleNetworkScans(ctx, g, probe, detections)
+
+	err = g.Wait()
+	close(detections)
+	<-processed
+	if err != nil {
+		return err
+	}
+	b = b.WithCounter(s.counter).WithCoverage(s.coverage).WithGeneratorVersion(version)
+	if s.jvmPolicy != nil {
+		b.WithJVMPolicy(s.jvmPolicy.Properties())
+	}
+	err = b.AsJSON(ctx, out)
+	if err != nil {
+		return fmt.Errorf("formatting BOM as JSON: %w", err)
+	}
+	return nil
+}
+
+func (s Lens) scheduleNetworkScans(ctx context.Context, g *errgroup.Group, probe *tlsprobe.Prober, detections chan<- model.Detection) {
 	if len(s.ikeTargets) != 0 {
 		finish := s.coverage.Reserve(stats.SourceIKEv2, stats.ScopeNetworkTarget)
 		g.Go(func() error {
@@ -226,22 +246,6 @@ func (s Lens) Do(ctx context.Context, out io.Writer) error {
 			return nil
 		})
 	}
-
-	err = g.Wait()
-	close(detections)
-	<-processed
-	if err != nil {
-		return err
-	}
-	b = b.WithCounter(s.counter).WithCoverage(s.coverage).WithGeneratorVersion(version)
-	if s.jvmPolicy != nil {
-		b.WithJVMPolicy(s.jvmPolicy.Properties())
-	}
-	err = b.AsJSON(ctx, out)
-	if err != nil {
-		return fmt.Errorf("formatting BOM as JSON: %w", err)
-	}
-	return nil
 }
 
 func (s Lens) initPortProbe(ctx context.Context) (*tlsprobe.Prober, func()) {
