@@ -31,13 +31,8 @@ type retainedDetection struct {
 }
 
 func prepareDetection(detection model.Detection, limit int) (digest, []byte, error) {
-	if len(detection.Components) == 0 || len(detection.Observations) == 0 {
-		return digest{}, nil, errors.New("window detection requires components and typed observations")
-	}
-	for _, component := range detection.Components {
-		if !bom.HasComponentIdentity(component) {
-			return digest{}, nil, errors.New("window detection component requires a BOM reference and name")
-		}
+	if err := validateDetectionReferences(detection); err != nil {
+		return digest{}, nil, err
 	}
 	detection.Observations = slices.Clone(detection.Observations)
 	retained := retainedDetection{Detection: detection}
@@ -61,6 +56,28 @@ func prepareDetection(detection model.Detection, limit int) (digest, []byte, err
 		return digest{}, nil, errEventSize
 	}
 	return sha256.Sum256(payload), payload, nil
+}
+
+func validateDetectionReferences(detection model.Detection) error {
+	if len(detection.Components) == 0 || len(detection.Observations) == 0 {
+		return errors.New("window detection requires components and typed observations")
+	}
+	refs := make(map[string]struct{}, len(detection.Components))
+	for _, component := range detection.Components {
+		if !bom.HasComponentIdentity(component) {
+			return errors.New("window detection component requires a BOM reference and name")
+		}
+		refs[component.BOMRef] = struct{}{}
+	}
+	for _, observation := range detection.Observations {
+		if observation.AssetRef == "" {
+			continue
+		}
+		if _, found := refs[observation.AssetRef]; !found {
+			return errors.New("window observation refers to a missing component")
+		}
+	}
+	return nil
 }
 
 func (entry *group) add(at time.Time, uncertain bool) {

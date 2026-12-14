@@ -401,6 +401,60 @@ func TestWindowRejectsUnidentifiableComponents(t *testing.T) {
 	require.Equal(t, uint64(2), window.Loss.InvalidData)
 }
 
+func TestWindowRejectsDanglingObservationReferences(t *testing.T) {
+	now := testEpoch
+	set, err := New(testConfig(&now))
+	require.NoError(t, err)
+	require.NoError(t, set.SetCoverage(now, stats.CoverageEvent{Outcome: stats.OutcomeComplete}))
+
+	event := certificateEvent("dangling", "certificate", now)
+	dangling := event.Detection.Observations[0]
+	dangling.AssetRef = "crypto/certificate/missing"
+	event.Detection.Observations = append(event.Detection.Observations, dangling)
+	require.ErrorContains(t, set.Add(event), "refers to a missing component")
+
+	now = now.Add(70 * time.Second)
+	set.Advance()
+	_, document := testExport(t, set, "1.7")
+	require.Empty(t, document.Components)
+	coverage := testCoverage(t, document)
+	require.Equal(t, stats.OutcomePartial, coverage.Outcome)
+	require.NotNil(t, coverage.Observation)
+	require.NotNil(t, coverage.Observation.Discarded)
+	require.Equal(t, uint64(1), *coverage.Observation.Discarded)
+
+	var window windowMetadata
+	testProperty(t, document, "cbom-lens:observation:window:v1", &window)
+	require.Zero(t, window.Accepted)
+	require.Equal(t, uint64(1), window.Loss.InvalidData)
+	require.True(t, window.Incomplete)
+}
+
+func TestWindowAcceptsMixedWildcardAndExplicitObservationReferences(t *testing.T) {
+	now := testEpoch
+	set, err := New(testConfig(&now))
+	require.NoError(t, err)
+
+	event := certificateEvent("matched", "first", now)
+	other := certificateEvent("", "second", now)
+	event.Detection.Components = append(event.Detection.Components, other.Detection.Components...)
+	wildcard := event.Detection.Observations[0]
+	wildcard.AssetRef = ""
+	event.Detection.Observations = append(event.Detection.Observations, wildcard)
+	require.NoError(t, set.Add(event))
+
+	now = now.Add(70 * time.Second)
+	set.Advance()
+	_, document := testExport(t, set, "1.7")
+	require.NotNil(t, document.Components)
+	require.Len(t, *document.Components, 2)
+	for _, component := range *document.Components {
+		occurrences := testOccurrences(t, component)
+		require.Len(t, occurrences, 1)
+		require.Equal(t, uint64(1), occurrences[0].Count)
+	}
+}
+
 func TestFirstWindowCoverageRequiresAvailabilityBeforeStartup(t *testing.T) {
 	windowEnd := testEpoch.Add(time.Minute)
 	for _, tt := range []struct {
