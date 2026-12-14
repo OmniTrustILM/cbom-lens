@@ -107,7 +107,7 @@ func openRegularScanInput(path string) (*os.File, stats.CoverageReason) {
 	if !info.Mode().IsRegular() {
 		return nil, stats.ReasonUnsupported
 	}
-	file, err := os.OpenFile(path, tlsRecordsOpenFlags, 0)
+	file, err := os.OpenFile(path, regularScanOpenFlags, 0)
 	if err != nil {
 		return nil, coverageReason(err)
 	}

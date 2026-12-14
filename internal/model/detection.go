@@ -100,11 +100,14 @@ type ImageIdentity struct {
 type EvidenceRole string
 
 const (
-	EvidenceStoredArtifact   EvidenceRole = "stored-artifact"
-	EvidenceConfiguration    EvidenceRole = "configuration"
-	EvidenceAdvertisedOption EvidenceRole = "advertised-option"
-	EvidenceSuccessfulProbe  EvidenceRole = "successful-probe"
-	EvidenceObservedTraffic  EvidenceRole = "observed-traffic-negotiation"
+	EvidenceStoredArtifact    EvidenceRole = "stored-artifact"
+	EvidenceLibraryReference  EvidenceRole = "library-reference"
+	EvidenceLibraryCapability EvidenceRole = "library-capability"
+	EvidenceUnresolvedHint    EvidenceRole = "unresolved-hint"
+	EvidenceConfiguration     EvidenceRole = "configuration"
+	EvidenceAdvertisedOption  EvidenceRole = "advertised-option"
+	EvidenceSuccessfulProbe   EvidenceRole = "successful-probe"
+	EvidenceObservedTraffic   EvidenceRole = "observed-traffic-negotiation"
 )
 
 // ConnectionSide identifies the side of a connection at the observed target.
@@ -124,20 +127,33 @@ type ObservationTarget struct {
 	Service  string `json:"service,omitempty"`
 }
 
+// ObservationArtifact describes optional static position and target metadata.
+type ObservationArtifact struct {
+	Format       string `json:"format,omitempty"`
+	Architecture string `json:"architecture,omitempty"`
+	ELFClass     string `json:"elfClass,omitempty"`
+	ByteOrder    string `json:"byteOrder,omitempty"`
+	BuildID      string `json:"buildId,omitempty"`
+	Section      string `json:"section,omitempty"`
+	SONAME       string `json:"soname,omitempty"`
+	MemberIndex  *int   `json:"memberIndex,omitempty"`
+}
+
 // ObservationContext records the provenance and meaning of one observation.
 // ObservedAt is an instant or the start of an interval, and ObservedUntil is
 // the interval end. Zero values mean unknown. Collectors supply only identifiers
 // suitable for publication in a standalone document.
 type ObservationContext struct {
-	Origin        ObservationOrigin `json:"origin,omitzero"`
-	Method        string            `json:"method,omitempty"`
-	Detector      string            `json:"detector,omitempty"`
-	Target        ObservationTarget `json:"target,omitzero"`
-	Role          EvidenceRole      `json:"role,omitempty"`
-	Side          ConnectionSide    `json:"side,omitempty"`
-	Protocol      string            `json:"protocol,omitempty"` // protocol version or profile, when observed
-	ObservedAt    time.Time         `json:"observedAt,omitzero"`
-	ObservedUntil time.Time         `json:"observedUntil,omitzero"`
+	Origin        ObservationOrigin   `json:"origin,omitzero"`
+	Method        string              `json:"method,omitempty"`
+	Detector      string              `json:"detector,omitempty"`
+	Target        ObservationTarget   `json:"target,omitzero"`
+	Role          EvidenceRole        `json:"role,omitempty"`
+	Artifact      ObservationArtifact `json:"artifact,omitzero"`
+	Side          ConnectionSide      `json:"side,omitempty"`
+	Protocol      string              `json:"protocol,omitempty"` // protocol version or profile, when observed
+	ObservedAt    time.Time           `json:"observedAt,omitzero"`
+	ObservedUntil time.Time           `json:"observedUntil,omitzero"`
 }
 
 // Observation records evidence about one asset, independently of its identity.
