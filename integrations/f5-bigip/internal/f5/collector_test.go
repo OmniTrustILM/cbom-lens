@@ -333,25 +333,7 @@ func TestCollectManagementFailurePolicy(t *testing.T) {
 		{"missing virtual", []int{404}, 1, "was not found"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var attempts atomic.Int32
-			_, cfg := mockBIGIP(t, func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case edgePath:
-					attempt := int(attempts.Add(1)) - 1
-					code := tc.responses[min(attempt, len(tc.responses)-1)]
-					if code == http.StatusOK {
-						reply(t, w, map[string]string{"fullPath": "/App/sites/edge"})
-						return
-					}
-					w.Header().Set("Location", "/untrusted")
-					http.Error(w, managementMarker+" "+mockPass+" "+keyMarker, code)
-				case edgePath + "/profiles":
-					reply(t, w, map[string]any{"totalItems": 0})
-				default:
-					t.Error("collector followed a redirect")
-					w.WriteHeader(http.StatusBadRequest)
-				}
-			})
+			cfg, attempts := mockBIGIPResponses(t, tc.responses)
 			data, err := Collect(t.Context(), cfg)
 			require.Equal(t, tc.requests, attempts.Load())
 			if tc.wantError == "" {
@@ -366,6 +348,30 @@ func TestCollectManagementFailurePolicy(t *testing.T) {
 			}
 		})
 	}
+}
+
+func mockBIGIPResponses(t *testing.T, responses []int) (Config, *atomic.Int32) {
+	t.Helper()
+	attempts := new(atomic.Int32)
+	_, cfg := mockBIGIP(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case edgePath:
+			attempt := int(attempts.Add(1)) - 1
+			code := responses[min(attempt, len(responses)-1)]
+			if code == http.StatusOK {
+				reply(t, w, map[string]string{"fullPath": "/App/sites/edge"})
+				return
+			}
+			w.Header().Set("Location", "/untrusted")
+			http.Error(w, managementMarker+" "+mockPass+" "+keyMarker, code)
+		case edgePath + "/profiles":
+			reply(t, w, map[string]any{"totalItems": 0})
+		default:
+			t.Error("collector followed a redirect")
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	return cfg, attempts
 }
 
 func TestCollectRejectsInvalidManagementTLS(t *testing.T) {

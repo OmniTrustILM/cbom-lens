@@ -308,6 +308,20 @@ func TestLensProcess(t *testing.T) {
 		os.Exit(0)
 	}
 
+	version, claim := loadLensHelperInput()
+	if err := writeTestBOM(version, claim); err != nil {
+		os.Exit(18)
+	}
+	file, err := os.OpenFile(args[1], os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)
+	if err != nil {
+		os.Exit(19)
+	}
+	_, _ = io.WriteString(file, "called\n")
+	_ = file.Close()
+	os.Exit(0)
+}
+
+func loadLensHelperInput() (string, string) {
 	for _, name := range []string{"CBOM_F5_MANAGEMENT_URL", "CBOM_F5_USERNAME", "CBOM_F5_PASSWORD", "CBOMLENSCONFIG"} {
 		if _, ok := os.LookupEnv(name); ok {
 			os.Exit(13)
@@ -331,16 +345,7 @@ func TestLensProcess(t *testing.T) {
 	if err != nil {
 		os.Exit(17)
 	}
-	if err := writeTestBOM(config.CBOM.Version, claim); err != nil {
-		os.Exit(18)
-	}
-	file, err := os.OpenFile(args[1], os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)
-	if err != nil {
-		os.Exit(19)
-	}
-	_, _ = io.WriteString(file, "called\n")
-	_ = file.Close()
-	os.Exit(0)
+	return config.CBOM.Version, claim
 }
 
 func writeTestBOM(version, claim string) error {
