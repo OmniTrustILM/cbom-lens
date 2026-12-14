@@ -42,6 +42,8 @@ type f5Export struct {
 	Certificates      collection[f5Object]  `json:"certificates"`
 	NonTLSProfiles    []string              `json:"nonTLSProfiles"`
 	Passthrough       []string              `json:"passthrough"`
+
+	DeclaredProfileFields bool `json:"declaredProfileFields"`
 }
 
 type collection[T any] struct {
@@ -93,6 +95,8 @@ type Export struct {
 	Profiles     []profile          `json:"profiles,omitempty"`
 	Certificates []object           `json:"certificates,omitempty"`
 	Issues       []issue            `json:"issues,omitempty"`
+
+	DeclaredProfileFields bool `json:"declaredProfileFields,omitempty"`
 }
 
 type object struct {

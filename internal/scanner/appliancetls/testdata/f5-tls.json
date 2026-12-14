@@ -1,5 +1,6 @@
 {
   "format": "f5-bigip-icontrol-rest-v1",
+  "declaredProfileFields": true,
   "source": "synthetic-edge",
   "revision": "demo-r17",
   "managementAddress": "192.0.2.250",

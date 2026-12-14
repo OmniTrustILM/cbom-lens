@@ -70,16 +70,12 @@ func (l *listener) resolveBindings(e *Export, entries []f5Binding, passthrough s
 	for i, entry := range entries {
 		position := fmt.Sprintf("%s/profilesReference/items/%d", l.Position, i)
 		resolved, isTLS, ok := l.resolveBinding(e, entry, position, nonTLS, client, backend)
-		if !ok {
-			uncertain = true
-		}
+		uncertain = uncertain || !ok
 		if !isTLS {
 			continue
 		}
 		l.Bindings = append(l.Bindings, binding{Side: resolved.Side, Profile: resolved.Ref, Position: position})
-		if !resolved.simpleTLSEnabled() {
-			uncertain = true
-		}
+		uncertain = uncertain || !resolved.simpleTLSEnabled(e.DeclaredProfileFields)
 		hasClient = hasClient || resolved.Side == model.ConnectionClientFacing
 		hasBackend = hasBackend || resolved.Side == model.ConnectionServerFacing
 	}

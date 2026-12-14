@@ -20,18 +20,21 @@ type profile struct {
 
 type setting struct {
 	Value    string `json:"value"`
-	Profile  string `json:"profile"`
+	Profile  string `json:"profile,omitempty"`
 	Position string `json:"position"`
 }
 
 type certificateBinding struct {
 	Ref      string `json:"ref"`
-	Profile  string `json:"profile"`
+	Profile  string `json:"profile,omitempty"`
 	Position string `json:"position"`
 }
 
 func resolve(input f5Export) Export {
-	e := Export{Format: input.Format, Source: input.Source, Revision: input.Revision, Role: model.EvidenceConfiguration}
+	e := Export{
+		Format: input.Format, Source: input.Source, Revision: input.Revision,
+		DeclaredProfileFields: input.DeclaredProfileFields, Role: model.EvidenceConfiguration,
+	}
 	certs := index(&e, input.Certificates.Items, "certificates", "certificate", "")
 	for _, ref := range slices.Sorted(maps.Keys(certs)) {
 		if cert := certs[ref]; !cert.ambiguous {
@@ -60,6 +63,9 @@ func resolveProfiles(e *Export, items []f5Profile, collection string, side model
 		if len(chain) > 1 {
 			p.Parent = chain[1].Ref
 		}
+		if !e.DeclaredProfileFields {
+			chain = chain[:1]
+		}
 		seenSettings := make(map[string]bool)
 		for _, origin := range chain {
 			p.takeSettings(e, origin, seenSettings)
@@ -82,18 +88,19 @@ func profileChain(e *Export, def definition[f5Profile], side model.ConnectionSid
 	current := def
 	for current.raw.DefaultsFrom != "" && current.raw.DefaultsFrom != "none" {
 		ref := current.raw.DefaultsFrom
+		position := current.Position + "/defaultsFrom"
 		parent, found := indexed[ref]
 		switch {
 		case !validRef(ref):
-			addIssue(e, "invalid-parent", def.Ref, "", current.Position+"/defaultsFrom", side)
+			addIssue(e, "invalid-parent", def.Ref, "", position, side)
 		case !found:
-			addIssue(e, "missing-parent", def.Ref, ref, current.Position+"/defaultsFrom", side)
+			addIssue(e, "missing-parent", def.Ref, ref, position, side)
 		case parent.ambiguous:
-			addIssue(e, "conflicting-parent", def.Ref, ref, current.Position+"/defaultsFrom", side)
+			addIssue(e, "conflicting-parent", def.Ref, ref, position, side)
 		case seen[ref]:
-			addIssue(e, "cyclic-inheritance", def.Ref, ref, current.Position+"/defaultsFrom", side)
+			addIssue(e, "cyclic-inheritance", def.Ref, ref, position, side)
 		case len(chain) >= maxInheritance:
-			addIssue(e, "inheritance-limit", def.Ref, ref, current.Position+"/defaultsFrom", side)
+			addIssue(e, "inheritance-limit", def.Ref, ref, position, side)
 		default:
 			chain = append(chain, parent)
 			seen[ref] = true
@@ -140,7 +147,7 @@ func (p *profile) takeSetting(e *Export, def definition[f5Profile], seen map[str
 		addIssue(e, "invalid-setting", p.Ref, "", position, p.Side)
 		return
 	}
-	p.Settings[name] = setting{Value: *value, Profile: def.Ref, Position: position}
+	p.Settings[name] = setting{Value: *value, Profile: e.declaringProfile(def.Ref), Position: position}
 }
 
 func (p *profile) takeCertificates(e *Export, def definition[f5Profile], certs map[string]definition[f5Object]) {
@@ -153,7 +160,7 @@ func (p *profile) takeCertificates(e *Export, def definition[f5Profile], certs m
 	p.takeCertificate(e, def, *def.raw.Cert, def.Position+"/cert", certs)
 }
 
-func (p *profile) takeCertificate(e *Export, def definition[f5Profile], ref string, position string, certs map[string]definition[f5Object]) {
+func (p *profile) takeCertificate(e *Export, def definition[f5Profile], ref, position string, certs map[string]definition[f5Object]) {
 	cert, found := certs[ref]
 	switch {
 	case ref == "" || ref == "none":
@@ -164,16 +171,24 @@ func (p *profile) takeCertificate(e *Export, def definition[f5Profile], ref stri
 	case cert.ambiguous:
 		addIssue(e, "conflicting-certificate", p.Ref, ref, position, p.Side)
 	default:
-		p.Certificates = append(p.Certificates, certificateBinding{Ref: ref, Profile: def.Ref, Position: position})
+		p.Certificates = append(p.Certificates, certificateBinding{Ref: ref, Profile: e.declaringProfile(def.Ref), Position: position})
 	}
 }
 
-func (p profile) simpleTLSEnabled() bool {
+func (e *Export) declaringProfile(ref string) string {
+	if e.DeclaredProfileFields {
+		return ref
+	}
+	return ""
+}
+
+func (p profile) simpleTLSEnabled(declaredProfileFields bool) bool {
 	if p.Incomplete || p.Settings["mode"].Value != "enabled" {
 		return false
 	}
 	for _, name := range []string{"proxySsl", "proxySslPassthrough", "sslForwardProxy", "sslForwardProxyBypass"} {
-		if p.Settings[name].Value == "enabled" {
+		value := p.Settings[name].Value
+		if value == "enabled" || (!declaredProfileFields && value != "disabled") {
 			return false
 		}
 	}

@@ -26,7 +26,7 @@ cbom-lens run --config ./appliance-scan.yaml > appliance.cbom.json
 jq '.metadata.properties[] | select(.name == "cbom-lens:appliance-tls:export:v1") | .value | fromjson' appliance.cbom.json
 ```
 
-Use `cbom.version: "1.6"` to emit the same evidence in CycloneDX 1.6. Both versions report the fixture's source as `synthetic-edge` and its revision as `demo-r17`.
+Use `cbom.version: "1.6"` to emit the same evidence in CycloneDX 1.6. Both versions report the fixture's source as `synthetic-edge` and its revision as `demo-r17`. The fixture uses a verified projection of locally declared profile fields.
 
 | Listener | Expected configuration evidence |
 | --- | --- |
@@ -45,6 +45,7 @@ Create an envelope around the selected iControl REST objects from one snapshot. 
 | --- | --- |
 | `format` | Required value `f5-bigip-icontrol-rest-v1`. |
 | `source`, `revision` | Optional publishable source and snapshot labels. Use an appliance alias and the export's revision when available. Put separately captured snapshots in separate envelopes. Use up to 128 ASCII letters, digits, dots, underscores or hyphens, beginning with a letter or digit. |
+| `declaredProfileFields` | Optional boolean. Use `true` only when the exported profile fields were separately verified as locally declared. Omit it or use `false` for raw REST responses. |
 | `virtuals.items` | Required array of virtual servers from `ltm/virtual`. Each uses `fullPath`, optional `pool`, and the complete inline `profilesReference.items` array. The binding records use `fullPath` and their reported `context`. |
 | `clientSSLProfiles.items`, `serverSSLProfiles.items` | Arrays of records from `ltm/profile/client-ssl` and `ltm/profile/server-ssl`. Include the referenced profiles, their explicit `defaultsFrom` links and their ancestors from the same snapshot. |
 | `certificates.items` | Array of certificate records from `sys/file/ssl-cert`. Each entry needs only its `fullPath`. |
@@ -59,7 +60,11 @@ Preserve exact, case-sensitive full paths such as `/TenantA/app/edge-tls` throug
 
 Profile context `clientside` maps to `client-facing`. Context `serverside` maps to `server-facing`, the backend connection. Exact cross-partition references can resolve within one snapshot. Multiple profiles on one side retain their own bindings, including SNI configurations.
 
-A child profile overrides inherited `mode`, `ciphers`, `cipherGroup`, `proxySsl`, `proxySslPassthrough`, `sslForwardProxy` and `sslForwardProxyBypass` by field. The reader keeps the cipher expression as configured text. It uses `certKeyChain[].cert` when the chain list is present and `cert` otherwise. An explicit empty chain replaces an inherited chain. A certificate link requires a unique catalog entry at the configured full path.
+Expanded iControl REST responses can include inherited settings on a child profile. For raw responses, Lens keeps reported settings and certificate references at their source positions, leaves the declaring profile unknown, and leaves omitted fields unresolved. A resolved `defaultsFrom` link still identifies the parent profile. Equal or different values alone leave declaration origin unknown. [Expanded REST example](https://community.f5.com/t/get-only-non-default-object-properties-via-icontrol-rest/61231) · [F5 inheritance and overrides](https://techdocs.f5.com/en-us/bigiq-7-1-0/managing-ltm-and-network-objects-using-big-iq/managing-local-traffic-profiles.html).
+
+In a verified `declaredProfileFields: true` projection, include the supported fields known to be declared on each profile and use omission to represent inheritance. Lens follows the resolved parent chain and lets each local declaration override inherited `mode`, `ciphers`, `cipherGroup`, `proxySsl`, `proxySslPassthrough`, `sslForwardProxy` and `sslForwardProxyBypass` by field. An explicit empty certificate chain replaces an inherited chain.
+
+For either input, Lens keeps cipher expressions as configured text. It uses `certKeyChain[].cert` when the chain list is present and `cert` otherwise. A certificate link requires a unique catalog entry at the configured full path.
 
 | Mode | Required configuration evidence |
 | --- | --- |
@@ -68,17 +73,19 @@ A child profile overrides inherited `mode`, `ciphers`, `cipherGroup`, `proxySsl`
 | `passthrough` | An explicit declaration and a complete binding list with no TLS binding or unresolved entry. |
 | `unknown` | Insufficient or conflicting configuration evidence. Examples include an IP-forwarding flag alone, unresolved bindings, unsupported sides, disabled TLS profiles, and enabled proxy SSL or conditional bypass settings. |
 
-The file can contain up to 2 MiB of JSON and 64 nesting levels. The combined count of collection entries, listener profile bindings, key-chain entries, and passthrough and non-TLS declarations is limited to 4,096. A profile can have up to 16 key-chain entries, and an inheritance lookup can visit up to 32 profiles. A missing, conflicting, cyclic or over-limit ancestry leaves inherited settings and parent links unresolved while preserving local settings. An unavailable export file, malformed JSON, duplicate JSON members, an unsupported format, or exceeded input limits stop the whole scan before CBOM output, including when other sources are enabled. Diagnostics omit file contents. Issues for individual records remain alongside valid bindings.
+For a raw REST profile, Lens requires a reported `mode` of `enabled` and all four supported proxy and bypass switches reported as `disabled` to classify termination or re-encryption. Omitted switches leave mode uncertain.
+
+The file can contain up to 2 MiB of JSON and 64 nesting levels. The combined count of collection entries, listener profile bindings, key-chain entries, and passthrough and non-TLS declarations is limited to 4,096. A profile can have up to 16 key-chain entries, and an inheritance lookup can visit up to 32 profiles. A missing, conflicting, cyclic or over-limit ancestry leaves inherited settings and parent links unresolved while preserving fields reported on the profile itself. An unavailable export file, malformed JSON, duplicate JSON members, an unsupported format, or exceeded input limits stop the whole scan before CBOM output, including when other sources are enabled. Diagnostics omit file contents. Issues for individual records remain alongside valid bindings.
 
 The scan preserves static pool names. Pool membership, policy or iRule execution, destination addresses, management links, credentials, private keys, and certificate contents are outside the evidence. Cipher expansion, appliance defaults outside the snapshot, setting interactions, and SNI selection remain unevaluated. Runtime traffic, handshakes, negotiated settings, and presented certificates remain unknown.
 
 ## Read the CBOM evidence
 
-Decode the string value of `cbom-lens:appliance-tls:export:v1` in `metadata.properties`. The structure is the same in CycloneDX 1.6 and 1.7. The property groups evidence under `format`, optional `source` and `revision`, and the `configuration` role. It carries configuration references without creating certificate or protocol assets. [CBOM output format](cbom-format.md#appliance-tls-configuration-evidence).
+Decode the string value of `cbom-lens:appliance-tls:export:v1` in `metadata.properties`. The structure is the same in CycloneDX 1.6 and 1.7. The property groups evidence under `format`, optional `source` and `revision`, and the `configuration` role. It carries `declaredProfileFields: true` for a verified projection. It carries configuration references without creating certificate or protocol assets. [CBOM output format](cbom-format.md#appliance-tls-configuration-evidence).
 
 1. Find the listener by `listeners[].ref` within the snapshot. Its `scope` is the F5 partition.
 2. For each of its `bindings`, match `side` and `profile` to `profiles[].side` and `profiles[].ref`. Follow `parent` within the same side.
-3. Match `profiles[].certificates[].ref` to `certificates[].ref`. The `profile` on each setting or certificate link identifies the profile where that value was declared.
+3. Match `profiles[].certificates[].ref` to `certificates[].ref`. When present, the `profile` on a setting or certificate link identifies where that value was declared. An omitted `profile` means the declaring profile is unknown.
 4. Read `position` as a JSON Pointer into the export. An issue supplies a code, position and any safely identified owner, reference and side.
 
 When comparing to independent observations, use the listener full path with the appliance source and partition to identify the configured target. If observations use endpoints, supply an independently authorized endpoint-to-listener mapping and align by scope and side. Retain the export revision and positions alongside the observed time. Comparing a configured certificate name with a certificate fingerprint requires independent evidence linking the two.

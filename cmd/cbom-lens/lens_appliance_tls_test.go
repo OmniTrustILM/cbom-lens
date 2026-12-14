@@ -16,6 +16,8 @@ import (
 const applianceTLSExportProperty = "cbom-lens:appliance-tls:export:v1"
 
 type applianceTLSWire struct {
+	DeclaredProfileFields bool
+
 	Format       string
 	Source       string
 	Revision     string
@@ -40,10 +42,12 @@ type applianceTLSWireListener struct {
 type applianceTLSWireProfile struct {
 	Ref, Scope, Side, Parent, Position string
 	Settings                           map[string]struct {
-		Value, Profile, Position string
+		Value, Position string
+		Profile         *string
 	}
 	Certificates []struct {
-		Ref, Profile, Position string
+		Ref, Position string
+		Profile       *string
 	}
 }
 
@@ -65,8 +69,91 @@ func TestApplianceTLSStandaloneBindings(t *testing.T) {
 			require.Equal(t, "synthetic-edge", wire.Source)
 			require.Equal(t, "demo-r17", wire.Revision)
 			require.Equal(t, "configuration", wire.Role)
+			require.True(t, wire.DeclaredProfileFields)
 			assertApplianceTLSBindings(t, wire)
 			assertApplianceTLSProfiles(t, wire)
+		})
+	}
+}
+
+func TestApplianceTLSRawFieldsHaveUnknownDeclaration(t *testing.T) {
+	input := []byte(`{
+	  "format":"f5-bigip-icontrol-rest-v1",
+	  "source":"edge",
+	  "revision":"expanded-snapshot",
+	  "virtuals":{"items":[
+	    {"fullPath":"/P/same-listener","profilesReference":{"items":[{"fullPath":"/P/same","context":"clientside"}]}},
+	    {"fullPath":"/P/different-listener","profilesReference":{"items":[{"fullPath":"/P/different","context":"clientside"}]}},
+	    {"fullPath":"/P/partial-listener","profilesReference":{"items":[{"fullPath":"/P/partial","context":"clientside"}]}}
+	  ]},
+	  "clientSSLProfiles":{"items":[
+	    {"fullPath":"/P/base","ciphers":"DEFAULT","cert":"/P/shared.crt",
+	     "mode":"enabled","proxySsl":"disabled","proxySslPassthrough":"disabled","sslForwardProxy":"disabled","sslForwardProxyBypass":"disabled"},
+	    {"fullPath":"/P/same","defaultsFrom":"/P/base","ciphers":"DEFAULT","certKeyChain":[{"cert":"/P/shared.crt"}],
+	     "mode":"enabled","proxySsl":"disabled","proxySslPassthrough":"disabled","sslForwardProxy":"disabled","sslForwardProxyBypass":"disabled"},
+	    {"fullPath":"/P/different","defaultsFrom":"/P/base","ciphers":"ECDHE","cert":"/P/different.crt",
+	     "mode":"enabled","proxySsl":"disabled","proxySslPassthrough":"disabled","sslForwardProxy":"disabled","sslForwardProxyBypass":"disabled"},
+	    {"fullPath":"/P/partial","defaultsFrom":"/P/base","mode":"enabled"},
+	    {"fullPath":"/P/absent","defaultsFrom":"/P/base"}
+	  ]},
+	  "certificates":{"items":[{"fullPath":"/P/shared.crt"},{"fullPath":"/P/different.crt"}]}
+	}`)
+
+	for _, version := range []string{"1.6", "1.7"} {
+		t.Run(version, func(t *testing.T) {
+			wire := readApplianceTLSWire(t, version, scanApplianceTLSFixture(t, version, input))
+			require.False(t, wire.DeclaredProfileFields)
+			require.Equal(t, "configuration", wire.Role)
+			require.Equal(t, "expanded-snapshot", wire.Revision)
+			require.Empty(t, wire.Issues)
+
+			profiles := make(map[string]applianceTLSWireProfile)
+			for _, profile := range wire.Profiles {
+				profiles[profile.Ref] = profile
+				for _, setting := range profile.Settings {
+					require.Nil(t, setting.Profile)
+				}
+				for _, cert := range profile.Certificates {
+					require.Nil(t, cert.Profile)
+				}
+			}
+			for _, tc := range []struct {
+				ref, ciphers, cert, certField string
+				index                         int
+			}{
+				{"/P/same", "DEFAULT", "/P/shared.crt", "certKeyChain/0/cert", 1},
+				{"/P/different", "ECDHE", "/P/different.crt", "cert", 2},
+			} {
+				p := profiles[tc.ref]
+				position := fmt.Sprintf("/clientSSLProfiles/items/%d", tc.index)
+				require.Equal(t, "/P/base", p.Parent)
+				require.Equal(t, "client-facing", p.Side)
+				require.Equal(t, tc.ciphers, p.Settings["ciphers"].Value)
+				require.Equal(t, position+"/ciphers", p.Settings["ciphers"].Position)
+				require.Len(t, p.Certificates, 1)
+				require.Equal(t, tc.cert, p.Certificates[0].Ref)
+				require.Equal(t, position+"/"+tc.certField, p.Certificates[0].Position)
+			}
+			partial := profiles["/P/partial"]
+			require.Equal(t, "/P/base", partial.Parent)
+			require.Len(t, partial.Settings, 1)
+			require.Equal(t, "enabled", partial.Settings["mode"].Value)
+			require.Empty(t, partial.Certificates)
+			absent := profiles["/P/absent"]
+			require.Equal(t, "/P/base", absent.Parent)
+			require.Empty(t, absent.Settings)
+			require.Empty(t, absent.Certificates)
+
+			listeners := make(map[string]applianceTLSWireListener)
+			for _, listener := range wire.Listeners {
+				listeners[listener.Ref] = listener
+			}
+			require.Equal(t, "termination", listeners["/P/same-listener"].Mode)
+			require.Equal(t, "termination", listeners["/P/different-listener"].Mode)
+			unresolved := listeners["/P/partial-listener"]
+			require.Equal(t, "unknown", unresolved.Mode)
+			require.Len(t, unresolved.Bindings, 1)
+			require.Equal(t, "/P/partial", unresolved.Bindings[0].Profile)
 		})
 	}
 }
@@ -133,9 +220,9 @@ func assertApplianceTLSProfiles(t *testing.T, wire applianceTLSWire) {
 	local := profiles[[2]string{"client-facing", "/TenantA/local"}]
 	require.Equal(t, shared.Ref, local.Parent)
 	require.Equal(t, "ECDHE", local.Settings["ciphers"].Value)
-	require.Equal(t, local.Ref, local.Settings["ciphers"].Profile)
+	require.Equal(t, new(local.Ref), local.Settings["ciphers"].Profile)
 	require.Equal(t, "/clientSSLProfiles/items/1/ciphers", local.Settings["ciphers"].Position)
-	require.Equal(t, shared.Ref, local.Settings["mode"].Profile)
+	require.Equal(t, new(shared.Ref), local.Settings["mode"].Profile)
 	require.Equal(t, "/clientSSLProfiles/items/0/mode", local.Settings["mode"].Position)
 	require.Equal(t, shared.Certificates, local.Certificates)
 

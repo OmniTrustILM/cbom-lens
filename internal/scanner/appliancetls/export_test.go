@@ -38,6 +38,7 @@ func TestParseMalformedDoesNotRevealContent(t *testing.T) {
 		prefix + `,"duplicate-marker":1,"duplicate-marker":2}`,
 		prefix + `,"revision":"https://host/private-marker"}`,
 		prefix + `,"source":{"passphrase":"private-marker"}}`,
+		prefix + `,"declaredProfileFields":"private-marker"}`,
 		prefix + `,"source":"edge"}{}`,
 		prefix + `,"clientSSLProfiles":{"items":["private-marker"]}}`,
 		`{"format":"private-marker","virtuals":{"items":[]}}`,
@@ -56,6 +57,7 @@ func TestUnspecifiedRevisionAndLocalCertificateOverride(t *testing.T) {
 	input := `{
 	  "format":"f5-bigip-icontrol-rest-v1",
 	  "source":"edge",
+	  "declaredProfileFields":true,
 	  "virtuals":{"items":[
 	    {"fullPath":"/Tenant/local","profilesReference":{"items":[{"fullPath":"/Common/standard","context":"clientside"},{"fullPath":"/Tenant/override","context":"clientside"}]}},
 	    {"fullPath":"/Tenant/disabled","profilesReference":{"items":[{"fullPath":"/Tenant/disabled","context":"clientside"}]}},
@@ -67,8 +69,8 @@ func TestUnspecifiedRevisionAndLocalCertificateOverride(t *testing.T) {
 	  ]},
 	  "passthrough":["/Tenant/claim","/Tenant/absent","/Tenant/duplicate"],
 	  "clientSSLProfiles":{"items":[
-	    {"fullPath":"/Common/standard","mode":"enabled","cert":"/Common/public.crt"},
-	    {"fullPath":"/Tenant/override","defaultsFrom":"/Common/standard","certKeyChain":[]},
+	    {"fullPath":"/Common/standard","mode":"enabled","ciphers":"DEFAULT","cert":"/Common/public.crt"},
+	    {"fullPath":"/Tenant/override","defaultsFrom":"/Common/standard","ciphers":"DEFAULT","certKeyChain":[]},
 	    {"fullPath":"/Tenant/disabled","defaultsFrom":"/Common/standard","mode":"disabled"},
 	    {"fullPath":"/Tenant/proxy","defaultsFrom":"/Common/standard","proxySsl":"enabled"}
 	  ]},
@@ -88,6 +90,7 @@ func TestUnspecifiedRevisionAndLocalCertificateOverride(t *testing.T) {
 	require.Equal(t, "/Common/standard", profiles["/Tenant/override"].Parent)
 	require.Len(t, profiles["/Common/standard"].Certificates, 1)
 	require.Empty(t, profiles["/Tenant/override"].Certificates)
+	require.Equal(t, "/Tenant/override", profiles["/Tenant/override"].Settings["ciphers"].Profile)
 	require.Equal(t, "disabled", profiles["/Tenant/disabled"].Settings["mode"].Value)
 
 	listeners := make(map[string]listener)
@@ -124,7 +127,7 @@ func TestProfileInheritanceLimitDoesNotCreateEdges(t *testing.T) {
 	}
 	encoded, err := json.Marshal(profiles)
 	require.NoError(t, err)
-	input := `{"format":"f5-bigip-icontrol-rest-v1","virtuals":{"items":[]},"clientSSLProfiles":{"items":` + string(encoded) + `}}`
+	input := `{"format":"f5-bigip-icontrol-rest-v1","declaredProfileFields":true,"virtuals":{"items":[]},"clientSSLProfiles":{"items":` + string(encoded) + `}}`
 	e, err := Parse(strings.NewReader(input))
 	require.NoError(t, err)
 
