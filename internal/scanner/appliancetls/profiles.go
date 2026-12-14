@@ -182,13 +182,12 @@ func (e *Export) declaringProfile(ref string) string {
 	return ""
 }
 
-func (p profile) simpleTLSEnabled(declaredProfileFields bool) bool {
+func (p profile) simpleTLSEnabled() bool {
 	if p.Incomplete || p.Settings["mode"].Value != "enabled" {
 		return false
 	}
 	for _, name := range []string{"proxySsl", "proxySslPassthrough", "sslForwardProxy", "sslForwardProxyBypass"} {
-		value := p.Settings[name].Value
-		if value == "enabled" || (!declaredProfileFields && value != "disabled") {
+		if p.Settings[name].Value != "disabled" {
 			return false
 		}
 	}

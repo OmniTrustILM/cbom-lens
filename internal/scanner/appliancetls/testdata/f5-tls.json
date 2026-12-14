@@ -82,6 +82,10 @@
       {
         "fullPath": "/TenantA/shared",
         "mode": "enabled",
+        "proxySsl": "disabled",
+        "proxySslPassthrough": "disabled",
+        "sslForwardProxy": "disabled",
+        "sslForwardProxyBypass": "disabled",
         "ciphers": "DEFAULT",
         "certKeyChain": [
           {
@@ -100,6 +104,10 @@
       {
         "fullPath": "/TenantB/shared",
         "mode": "enabled",
+        "proxySsl": "disabled",
+        "proxySslPassthrough": "disabled",
+        "sslForwardProxy": "disabled",
+        "sslForwardProxyBypass": "disabled",
         "ciphers": "DEFAULT",
         "certKeyChain": [{"cert": "/TenantB/web.crt"}]
       },
@@ -114,6 +122,10 @@
       {
         "fullPath": "/TenantA/shared",
         "mode": "enabled",
+        "proxySsl": "disabled",
+        "proxySslPassthrough": "disabled",
+        "sslForwardProxy": "disabled",
+        "sslForwardProxyBypass": "disabled",
         "ciphers": "DEFAULT",
         "cert": "/TenantA/backend.crt"
       }

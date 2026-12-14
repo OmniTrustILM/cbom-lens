@@ -69,7 +69,8 @@ func TestUnspecifiedRevisionAndLocalCertificateOverride(t *testing.T) {
 	  ]},
 	  "passthrough":["/Tenant/claim","/Tenant/absent","/Tenant/duplicate"],
 	  "clientSSLProfiles":{"items":[
-	    {"fullPath":"/Common/standard","mode":"enabled","ciphers":"DEFAULT","cert":"/Common/public.crt"},
+	    {"fullPath":"/Common/standard","mode":"enabled","ciphers":"DEFAULT","cert":"/Common/public.crt",
+	     "proxySsl":"disabled","proxySslPassthrough":"disabled","sslForwardProxy":"disabled","sslForwardProxyBypass":"disabled"},
 	    {"fullPath":"/Tenant/override","defaultsFrom":"/Common/standard","ciphers":"DEFAULT","certKeyChain":[]},
 	    {"fullPath":"/Tenant/disabled","defaultsFrom":"/Common/standard","mode":"disabled"},
 	    {"fullPath":"/Tenant/proxy","defaultsFrom":"/Common/standard","proxySsl":"enabled"}
@@ -112,6 +113,39 @@ func TestUnspecifiedRevisionAndLocalCertificateOverride(t *testing.T) {
 	require.Contains(t, codes, "profile-side-mismatch")
 	require.Contains(t, codes, "passthrough-conflict")
 	require.Contains(t, codes, "unresolved-passthrough-listener")
+}
+
+func TestDeclaredProfileModeRequiresKnownSwitches(t *testing.T) {
+	input := `{
+	  "format":"f5-bigip-icontrol-rest-v1",
+	  "declaredProfileFields":true,
+	  "virtuals":{"items":[
+	    {"fullPath":"/P/omitted","profilesReference":{"items":[{"fullPath":"/P/omitted","context":"clientside"}]}},
+	    {"fullPath":"/P/known","profilesReference":{"items":[{"fullPath":"/P/known","context":"clientside"}]}},
+	    {"fullPath":"/P/bypassed","profilesReference":{"items":[{"fullPath":"/P/bypassed","context":"clientside"}]}}
+	  ]},
+	  "clientSSLProfiles":{"items":[
+	    {"fullPath":"/P/base","mode":"enabled","proxySsl":"disabled","proxySslPassthrough":"disabled","sslForwardProxy":"disabled"},
+	    {"fullPath":"/P/omitted","defaultsFrom":"/P/base"},
+	    {"fullPath":"/P/known","defaultsFrom":"/P/base","sslForwardProxyBypass":"disabled"},
+	    {"fullPath":"/P/bypassed","defaultsFrom":"/P/base","sslForwardProxyBypass":"enabled"}
+	  ]}
+	}`
+	e, err := Parse(strings.NewReader(input))
+	require.NoError(t, err)
+	require.Empty(t, e.Issues)
+
+	wantModes := map[string]string{
+		"/P/omitted":  "unknown",
+		"/P/known":    "termination",
+		"/P/bypassed": "unknown",
+	}
+	require.Len(t, e.Listeners, len(wantModes))
+	for _, listener := range e.Listeners {
+		require.Len(t, listener.Bindings, 1)
+		require.Equal(t, listener.Ref, listener.Bindings[0].Profile)
+		require.Equal(t, wantModes[listener.Ref], listener.Mode, listener.Ref)
+	}
 }
 
 func TestProfileInheritanceLimitDoesNotCreateEdges(t *testing.T) {

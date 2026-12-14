@@ -75,7 +75,7 @@ func (l *listener) resolveBindings(e *Export, entries []f5Binding, passthrough s
 			continue
 		}
 		l.Bindings = append(l.Bindings, binding{Side: resolved.Side, Profile: resolved.Ref, Position: position})
-		uncertain = uncertain || !resolved.simpleTLSEnabled(e.DeclaredProfileFields)
+		uncertain = uncertain || !resolved.simpleTLSEnabled()
 		hasClient = hasClient || resolved.Side == model.ConnectionClientFacing
 		hasBackend = hasBackend || resolved.Side == model.ConnectionServerFacing
 	}
