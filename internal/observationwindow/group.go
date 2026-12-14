@@ -34,6 +34,9 @@ func prepareDetection(detection model.Detection, limit int) (digest, []byte, err
 	if err := validateDetectionReferences(detection); err != nil {
 		return digest{}, nil, err
 	}
+	if !bom.HasPublishableObservationLocations(detection) {
+		return digest{}, nil, errors.New("window observation requires a publishable location")
+	}
 	detection.Observations = slices.Clone(detection.Observations)
 	retained := retainedDetection{Detection: detection}
 	for i := range detection.Observations {

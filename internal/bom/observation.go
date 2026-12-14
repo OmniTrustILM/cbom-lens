@@ -192,6 +192,19 @@ func (b *Builder) appendTypedOccurrences(observed []cdx.EvidenceOccurrence, obse
 	return observed
 }
 
+// HasPublishableObservationLocations reports whether every typed observation
+// resolves to a location after applying publication sanitization and fallbacks.
+func HasPublishableObservationLocations(detection model.Detection) bool {
+	fallback := publicationLocation(detection.Location)
+	for _, observation := range detection.Observations {
+		location, _ := publishedObservation(observation, fallback)
+		if location == "" {
+			return false
+		}
+	}
+	return true
+}
+
 func publishedObservation(observation model.Observation, fallback string) (string, model.ObservationContext) {
 	details := observation.Context
 	details.Target.Endpoint = publicationListenerURI(details.Target.Endpoint)

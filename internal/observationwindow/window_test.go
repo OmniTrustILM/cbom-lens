@@ -455,6 +455,61 @@ func TestWindowAcceptsMixedWildcardAndExplicitObservationReferences(t *testing.T
 	}
 }
 
+func TestWindowRejectsObservationWithoutPublishableLocation(t *testing.T) {
+	now := testEpoch
+	set, err := New(testConfig(&now))
+	require.NoError(t, err)
+	require.NoError(t, set.SetCoverage(now, stats.CoverageEvent{Outcome: stats.OutcomeComplete}))
+
+	event := certificateEvent("missing-location", "certificate", now)
+	event.Detection.Location = "filesystem://"
+	unpublishable := event.Detection.Observations[0]
+	unpublishable.Location = "tcp:///occurrence"
+	unpublishable.Context.Target.Endpoint = "tcp:///listener"
+	unpublishable.Context.Origin.Scope = ""
+	event.Detection.Observations = append(event.Detection.Observations, unpublishable)
+	require.ErrorContains(t, set.Add(event), "requires a publishable location")
+
+	now = now.Add(70 * time.Second)
+	set.Advance()
+	_, document := testExport(t, set, "1.7")
+	require.Empty(t, document.Components)
+	coverage := testCoverage(t, document)
+	require.Equal(t, stats.OutcomePartial, coverage.Outcome)
+	require.NotNil(t, coverage.Observation)
+	require.NotNil(t, coverage.Observation.Discarded)
+	require.Equal(t, uint64(1), *coverage.Observation.Discarded)
+
+	var window windowMetadata
+	testProperty(t, document, "cbom-lens:observation:window:v1", &window)
+	require.Zero(t, window.Accepted)
+	require.Equal(t, uint64(1), window.Loss.InvalidData)
+	require.True(t, window.Incomplete)
+}
+
+func TestWindowAcceptsSanitizedDetectionLocationFallback(t *testing.T) {
+	now := testEpoch
+	set, err := New(testConfig(&now))
+	require.NoError(t, err)
+
+	event := certificateEvent("fallback-location", "certificate", now)
+	event.Detection.Location = "filesystem:///captures/trace?unused=redacted"
+	observation := &event.Detection.Observations[0]
+	observation.Location = "tcp:///occurrence"
+	observation.Context.Target.Endpoint = "tcp:///listener"
+	observation.Context.Origin.Scope = ""
+	require.NoError(t, set.Add(event))
+
+	now = now.Add(70 * time.Second)
+	set.Advance()
+	_, document := testExport(t, set, "1.7")
+	require.NotNil(t, document.Components)
+	require.Len(t, *document.Components, 1)
+	component := (*document.Components)[0]
+	require.Len(t, testOccurrences(t, component), 1)
+	require.Equal(t, "filesystem:///captures/trace", (*component.Evidence.Occurrences)[0].Location)
+}
+
 func TestFirstWindowCoverageRequiresAvailabilityBeforeStartup(t *testing.T) {
 	windowEnd := testEpoch.Add(time.Minute)
 	for _, tt := range []struct {
