@@ -93,6 +93,7 @@ type sealedWindow struct {
 // WindowSet owns one running collector's windows and pending exports in
 // memory. Its methods may be called concurrently. Use New to start a run.
 type WindowSet struct {
+	closed     bool
 	mu         sync.Mutex
 	intake     sync.Mutex
 	publishing sync.Mutex
@@ -154,6 +155,9 @@ func (set *WindowSet) Add(event Event) error {
 }
 
 func (set *WindowSet) checkDeliveryTime(at time.Time) error {
+	if set.closed {
+		return errors.New("observation intake is closed")
+	}
 	set.advance()
 	switch {
 	case at.IsZero() || at.Year() < 1 || at.Year() > 9999 || at.After(set.now.Add(set.config.MaxFutureSkew)):
@@ -237,7 +241,7 @@ func (set *WindowSet) SetCoverage(start time.Time, event stats.CoverageEvent) er
 
 	set.advance()
 	start = start.UTC()
-	if start.Before(set.next) || start.After(set.now.Truncate(set.config.Duration)) ||
+	if set.closed || start.Before(set.next) || start.After(set.now.Truncate(set.config.Duration)) ||
 		start != start.Truncate(set.config.Duration) {
 		return errors.New("coverage must name a started, open observation window")
 	}
@@ -253,6 +257,28 @@ func (set *WindowSet) Advance() {
 	set.mu.Lock()
 	defer set.mu.Unlock()
 	set.advance()
+}
+
+// Close ends intake and seals the last started window and any open windows
+// containing accepted future-skew events. The collector supplies interruption
+// coverage before closing intake. Closing is idempotent.
+func (set *WindowSet) Close() {
+	set.intake.Lock()
+	defer set.intake.Unlock()
+	set.mu.Lock()
+	defer set.mu.Unlock()
+	if set.closed {
+		return
+	}
+	set.advance()
+	latest := set.now.Truncate(set.config.Duration)
+	for start := range set.open {
+		if start.After(latest) {
+			latest = start
+		}
+	}
+	set.seal(latest.Add(set.config.Duration))
+	set.closed = true
 }
 
 // Dropped returns cumulative publication queue losses, including losses that
@@ -286,11 +312,17 @@ func (set *WindowSet) windowAt(start time.Time) *window {
 }
 
 func (set *WindowSet) advance() {
+	if set.closed {
+		return
+	}
 	if now := set.config.Clock().UTC(); now.After(set.now) {
 		set.now = now
 	}
 	duration := set.config.Duration
-	end := set.now.Add(-set.config.LateGrace).Truncate(duration)
+	set.seal(set.now.Add(-set.config.LateGrace).Truncate(duration))
+}
+
+func (set *WindowSet) seal(end time.Time) {
 	if !set.next.Before(end) {
 		return
 	}
