@@ -22,7 +22,7 @@ CBOM_LENS_CAPTURE_CLI="$PWD/build/cbom-lens" \
 "$WIRESHARK" -X "lua_script:$PWD/integrations/capture-workflows/wireshark.lua"
 ```
 
-Save any changes to the capture, then choose **Tools → Generate CBOM from Saved Capture**. Enter the absolute path of the saved file, the TCP listener, the side, and the absolute path of the new CBOM. The action reads the saved file in full. Any Wireshark display filter applies only within Wireshark. The action reports the result when the import completes. [Wireshark Lua menu documentation](https://www.wireshark.org/docs/wsdg_html_chunked/wslua_menu_example).
+Save any changes to the capture, then choose **Tools → Generate CBOM from Saved Capture**. Enter the absolute path of the saved file, the TCP listener, the side, and the absolute path of the new CBOM. The action processes the saved file independently of Wireshark display filters and applies the offline importer's [packet capture limits](../../internal/tlsrecords/README.md#packet-captures). The action reports the result when the import completes. [Wireshark Lua menu documentation](https://www.wireshark.org/docs/wsdg_html_chunked/wslua_menu_example).
 
 ## tcpdump rotation
 
