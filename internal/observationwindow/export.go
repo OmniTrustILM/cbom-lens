@@ -206,8 +206,9 @@ func (snapshot *sealedWindow) report(omitted uint64, end, runStart time.Time) *s
 		event.Reasons = append(slices.Clone(event.Reasons), snapshot.loss.reasons(omitted)...)
 	}
 	gap := hasCoverageGap(obs, snapshot.start, end, runStart)
-	if event.Outcome == stats.OutcomeComplete && (gap || (obs.Discarded != nil && *obs.Discarded > 0)) ||
-		(event.Outcome == "" || event.Outcome == stats.OutcomeUnknown) && discarded > 0 && snapshot.accepted > 0 {
+	knownLoss := obs.Discarded != nil && *obs.Discarded > 0
+	if event.Outcome == stats.OutcomeComplete && (gap || knownLoss) ||
+		(event.Outcome == "" || event.Outcome == stats.OutcomeUnknown) && knownLoss && snapshot.accepted > 0 {
 		event.Outcome = stats.OutcomePartial
 	}
 

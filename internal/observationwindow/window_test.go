@@ -341,6 +341,49 @@ func TestWindowCoverageDistinguishesIdleOutageAndUnknown(t *testing.T) {
 	}
 }
 
+func TestWindowCoverageUsesKnownLossRegardlessOfSource(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		collector bool
+		accepted  bool
+		outcome   stats.CoverageOutcome
+		want      stats.CoverageOutcome
+	}{
+		{"collector loss with accepted delivery", true, true, stats.OutcomeUnknown, stats.OutcomePartial},
+		{"local loss with accepted delivery", false, true, stats.OutcomeUnknown, stats.OutcomePartial},
+		{"collector loss without accepted delivery", true, false, stats.OutcomeUnknown, stats.OutcomeUnknown},
+		{"collector loss with reported failure", true, true, stats.OutcomeFailed, stats.OutcomeFailed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := testEpoch
+			set, err := New(testConfig(&now))
+			require.NoError(t, err)
+			coverage := stats.CoverageEvent{Outcome: test.outcome}
+			if test.collector {
+				coverage.Observation = &stats.CoverageObservation{Discarded: new(uint64(1))}
+			}
+			require.NoError(t, set.SetCoverage(now, coverage))
+			if !test.collector {
+				rejected := certificateEvent("rejected", "certificate", now)
+				rejected.Detection.Observations = nil
+				require.Error(t, set.Add(rejected))
+			}
+			if test.accepted {
+				require.NoError(t, set.Add(certificateEvent("accepted", "certificate", now)))
+			}
+
+			now = now.Add(70 * time.Second)
+			set.Advance()
+			_, document := testExport(t, set, "1.7")
+			source := testCoverage(t, document)
+			require.Equal(t, test.want, source.Outcome)
+			require.NotNil(t, source.Observation)
+			require.NotNil(t, source.Observation.Discarded)
+			require.Equal(t, uint64(1), *source.Observation.Discarded)
+		})
+	}
+}
+
 func TestWindowPreservesCoverageTruncation(t *testing.T) {
 	now := testEpoch
 	set, err := New(testConfig(&now))
