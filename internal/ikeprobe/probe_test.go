@@ -142,6 +142,45 @@ func TestParseAEADSelection(t *testing.T) {
 	}
 }
 
+func TestParseUnderstoodCriticalPayloads(t *testing.T) {
+	request := initialRequest()
+	for _, tt := range []struct {
+		name     string
+		response []byte
+		want     Status
+	}{
+		{"selection", selection(request, cbcSelection), Selected},
+		{"rejection", errorReply(request, 14), Rejected},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.response[headerSize+1] = 0x80
+			result, err := parseResponse(request, tt.response)
+			if err != nil || result.Status != tt.want {
+				t.Fatalf("critical bit on understood payload returned %+v (%v)", result, err)
+			}
+		})
+	}
+}
+
+func TestParseUnknownCriticalPayload(t *testing.T) {
+	request := initialRequest()
+	response := selection(request, cbcSelection)
+	withUnknown := appendPayload(append([]byte(nil), response[:headerSize]...), response[16], nil)
+	withUnknown[16] = 250 // Private-use payload type.
+	withUnknown = append(withUnknown, response[headerSize:]...)
+	binary.BigEndian.PutUint32(withUnknown[24:28], uint32(len(withUnknown)))
+
+	result, err := parseResponse(request, withUnknown)
+	if err != nil || result.Status != Selected {
+		t.Fatalf("unknown noncritical payload returned %+v (%v)", result, err)
+	}
+	withUnknown[headerSize+1] = 0x80
+	result, err = parseResponse(request, withUnknown)
+	if err == nil || result.Status != Inconclusive || len(result.Transforms) != 0 {
+		t.Fatalf("unknown critical payload returned %+v (%v)", result, err)
+	}
+}
+
 func TestParseMalformedSelection(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -152,7 +191,6 @@ func TestParseMalformedSelection(t *testing.T) {
 		{"wrong flags", func(response []byte) { response[19] = 8 }},
 		{"bad message length", func(response []byte) { response[27] = 0 }},
 		{"bad payload length", func(response []byte) { response[31] = 1 }},
-		{"critical flag", func(response []byte) { response[29] = 0x80 }},
 		{"duplicate SA", func(response []byte) { response[28] = 33 }},
 		{"bad proposal number", func(response []byte) { response[36] = 3 }},
 		{"wrong protocol", func(response []byte) { response[37] = 3 }},

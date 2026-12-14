@@ -25,6 +25,7 @@ const (
 	ikeSAInit       = 34
 	flagInitiator   = 0x08
 	flagResponse    = 0x20
+	flagCritical    = 0x80
 	protocolIKE     = 1
 	modp2048        = 14
 	modpPublicSize  = 256
@@ -165,14 +166,14 @@ type initialPayloads struct {
 func readInitialPayloads(next uint8, body []byte) (initialPayloads, error) {
 	var payloads initialPayloads
 	for next != 0 {
-		if len(body) < 4 || body[1]&0x80 != 0 {
+		if len(body) < 4 {
 			return initialPayloads{}, errors.New("invalid IKE_SA_INIT payload header")
 		}
 		size := int(binary.BigEndian.Uint16(body[2:4]))
 		if size < 4 || size > len(body) {
 			return initialPayloads{}, errors.New("invalid IKE_SA_INIT payload length")
 		}
-		if err := payloads.add(next, body[4:size]); err != nil {
+		if err := payloads.add(next, body[1]&flagCritical != 0, body[4:size]); err != nil {
 			return initialPayloads{}, err
 		}
 		next, body = body[0], body[size:]
@@ -183,7 +184,7 @@ func readInitialPayloads(next uint8, body []byte) (initialPayloads, error) {
 	return payloads, nil
 }
 
-func (p *initialPayloads) add(kind uint8, payload []byte) error {
+func (p *initialPayloads) add(kind uint8, critical bool, payload []byte) error {
 	var target *[]byte
 	switch kind {
 	case payloadSA:
@@ -195,6 +196,9 @@ func (p *initialPayloads) add(kind uint8, payload []byte) error {
 	case payloadNotify:
 		return p.addNotification(payload)
 	default:
+		if critical {
+			return errors.New("unsupported critical IKE_SA_INIT payload")
+		}
 		return nil
 	}
 	if *target != nil {
