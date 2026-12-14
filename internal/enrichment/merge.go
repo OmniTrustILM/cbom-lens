@@ -68,6 +68,7 @@ func mergeFindings(base, scan object) error {
 		return err
 	}
 	mergeObservationMetadata(base, scan)
+	reconcileObservationSignatures(base, incoming)
 	return validateLinks(base, linked)
 }
 

@@ -77,6 +77,118 @@ func TestEnrichImportedObservationClaims(t *testing.T) {
 	}
 }
 
+func TestEnrichImportedSignatureConflicts(t *testing.T) {
+	example, err := os.ReadFile("../../docs/examples/observations/filesystem.json")
+	require.NoError(t, err)
+	// Reuse the same source-local ID with different facts. The scoped claim
+	// keys, rather than the source-local ID, distinguish these targets.
+	other := bytes.Replace(example, []byte(`"1.2.840.10045.4.3.2"`), []byte(`"1.2.840.10045.4.3.3"`), 1)
+	unresolved := bytes.Replace(example, []byte(`"to": "signature"`), []byte(`"unresolved": "signature"`), 1)
+	require.NotEqual(t, example, other)
+	require.NotEqual(t, example, unresolved)
+
+	for _, spec := range []string{"1.6", "1.7"} {
+		t.Run(spec, func(t *testing.T) {
+			first := importedBOMForTest(t, spec, example)
+			second := importedBOMForTest(t, spec, other)
+			combined := importedBOMForTest(t, spec, example, other)
+			unknown := importedBOMForTest(t, spec, unresolved)
+
+			initial, err := decode(first)
+			require.NoError(t, err)
+			collidingRef := importedCertificateSignature(t, spec, singleObservationCertificate(t, initial))
+			require.NotEmpty(t, collidingRef)
+			combinedDoc, err := decode(combined)
+			require.NoError(t, err)
+			unknownDoc, err := decode(unknown)
+			require.NoError(t, err)
+			wantClaims := append(
+				selectObservationProperties(singleObservationCertificate(t, combinedDoc), model.ExternalObservationRelationshipProperty),
+				selectObservationProperties(singleObservationCertificate(t, unknownDoc), model.ExternalObservationRelationshipProperty)...,
+			)
+			require.Len(t, wantClaims, 3)
+
+			for _, test := range []struct {
+				name            string
+				initial, update []byte
+			}{
+				{"combined conflict", first, combined},
+				{"second claim", first, second},
+				{"reverse order", second, first},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					const keyRef = "unrelated-public-key"
+					unrelatedAlgorithm := object{
+						"type": "cryptographic-asset", "name": "unrelated algorithm", bomRefField: collidingRef,
+						"cryptoProperties": object{"assetType": "algorithm"},
+					}
+					publicKey := object{
+						"type": "cryptographic-asset", "name": "unrelated public key", bomRefField: keyRef,
+						"cryptoProperties": object{"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": object{"type": "public-key"}},
+					}
+					base := document(spec, unrelatedAlgorithm, publicKey)
+					out := mergeForTest(t, []byte(jsonKey(base)), test.initial)
+					cert := singleObservationCertificate(t, out)
+					oldSignature := importedCertificateSignature(t, spec, cert)
+					require.NotEmpty(t, oldSignature)
+					require.NotEqual(t, collidingRef, oldSignature)
+					target := byComponentRef(t, out, oldSignature)
+					require.Len(t, selectObservationProperties(target, model.ExternalObservationAssetProperty), 1)
+
+					props := certificateProperties(cert)
+					otherLinks := []any{object{"type": "publicKey", "ref": keyRef}, object{"type": "algorithm", "ref": collidingRef}}
+					if spec == "1.6" {
+						props["subjectPublicKeyRef"] = keyRef
+					} else {
+						props["relatedCryptographicAssets"] = append(arrayField(props, "relatedCryptographicAssets"), otherLinks...)
+					}
+					withUnknown := mergeForTest(t, []byte(jsonKey(out)), unknown)
+					require.Equal(t, props, certificateProperties(singleObservationCertificate(t, withUnknown)))
+
+					conflicted := mergeForTest(t, []byte(jsonKey(withUnknown)), test.update)
+					cert = singleObservationCertificate(t, conflicted)
+					finalProps := certificateProperties(cert)
+					require.NotContains(t, finalProps, "signatureAlgorithmRef")
+					if spec == "1.6" {
+						require.Equal(t, keyRef, finalProps["subjectPublicKeyRef"])
+					} else {
+						require.Equal(t, otherLinks, arrayField(finalProps, "relatedCryptographicAssets"))
+					}
+					require.ElementsMatch(t, wantClaims, selectObservationProperties(cert, model.ExternalObservationRelationshipProperty))
+					for _, replay := range [][]byte{first, second, combined} {
+						replayed := mergeForTest(t, []byte(jsonKey(conflicted)), replay)
+						require.Equal(t, conflicted["components"], replayed["components"])
+					}
+				})
+			}
+		})
+	}
+}
+
+func singleObservationCertificate(t *testing.T, doc object) object {
+	t.Helper()
+	certs := observationCertificates(doc)
+	require.Len(t, certs, 1)
+	return certs[0]
+}
+
+func importedCertificateSignature(t *testing.T, spec string, cert object) string {
+	t.Helper()
+	props := certificateProperties(cert)
+	if spec == "1.6" {
+		return stringField(props, "signatureAlgorithmRef")
+	}
+	links := arrayField(props, "relatedCryptographicAssets")
+	require.Len(t, links, 1)
+	link := links[0].(map[string]any)
+	require.Equal(t, "algorithm", stringField(link, "type"))
+	return stringField(link, "ref")
+}
+
+func certificateProperties(cert object) object {
+	return objectField(objectField(cert, "cryptoProperties"), "certificateProperties")
+}
+
 func importedBOMForTest(t *testing.T, spec string, documents ...[]byte) []byte {
 	t.Helper()
 	var inputs []observations.Document
