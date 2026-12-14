@@ -189,6 +189,45 @@ func certificateProperties(cert object) object {
 	return objectField(objectField(cert, "cryptoProperties"), "certificateProperties")
 }
 
+func TestEnrichImportedServiceNamesReplay(t *testing.T) {
+	tls, err := os.ReadFile("../../docs/examples/observations/tls.json")
+	require.NoError(t, err)
+	https := bytes.Replace(tls, []byte(`"service": "tls"`), []byte(`"service": "https"`), 1)
+	require.NotEqual(t, tls, https)
+
+	for _, spec := range []string{"1.6", "1.7"} {
+		t.Run(spec, func(t *testing.T) {
+			combined := importedBOMForTest(t, spec, tls, https)
+			initial, err := decode(combined)
+			require.NoError(t, err)
+			components := arrayField(initial, "components")
+			require.Len(t, components, 1)
+			protocol := components[0].(map[string]any)
+			require.Equal(t, 2, occurrenceCount(protocol))
+
+			for _, constituent := range [][]byte{tls, https} {
+				replayed := mergeForTest(t, combined, importedBOMForTest(t, spec, constituent))
+				require.Equal(t, 2, occurrenceCount(byComponentRef(t, replayed, stringField(protocol, bomRefField))))
+				require.Equal(t, initial["components"], replayed["components"])
+				require.Equal(t, initial["services"], replayed["services"])
+			}
+
+			serviceNames := make(map[string]string)
+			for _, raw := range arrayField(initial, "services") {
+				service := raw.(map[string]any)
+				serviceNames[stringField(service, bomRefField)] = stringField(service, "name")
+			}
+			require.Len(t, serviceNames, 2)
+			for _, raw := range arrayField(objectField(protocol, evidenceField), occurrencesField) {
+				context, err := decode([]byte(stringField(raw.(map[string]any), "additionalContext")))
+				require.NoError(t, err)
+				label := stringField(objectField(context, "target"), "service")
+				require.Equal(t, label, serviceNames[stringField(context, "serviceRef")])
+			}
+		})
+	}
+}
+
 func importedBOMForTest(t *testing.T, spec string, documents ...[]byte) []byte {
 	t.Helper()
 	var inputs []observations.Document

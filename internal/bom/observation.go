@@ -281,7 +281,9 @@ func (b *Builder) recordObservedService(origin model.ObservationOrigin, target m
 		fields = append(fields, "network", origin.NetworkID)
 	}
 	if claim != nil {
-		fields = append(fields, "collector", claim.Collector.ID, string(origin.Kind))
+		// The supplied label distinguishes collector claims about one listener.
+		// Each claim retains its service ref when imported on its own.
+		fields = append(fields, "collector", claim.Collector.ID, string(origin.Kind), target.Service)
 	}
 	identity, _ := json.Marshal(fields)
 	if claim != nil {
