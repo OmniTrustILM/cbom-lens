@@ -176,6 +176,45 @@ func TestWindowBoundariesAndReplay(t *testing.T) {
 	require.False(t, nextOccurrences[0].CountUncertain)
 }
 
+func TestWindowCloseSealsAcceptedEvidenceAndEndsIntake(t *testing.T) {
+	now := testEpoch.Add(time.Minute - time.Second)
+	set, err := New(testConfig(&now))
+	require.NoError(t, err)
+	next := testEpoch.Add(time.Minute)
+	present := certificateEvent("present", "present", now)
+	ahead := certificateEvent("ahead", "ahead", next.Add(500*time.Millisecond))
+	require.NoError(t, set.Add(present))
+	require.NoError(t, set.Add(ahead))
+
+	set.Close()
+	set.Close()
+	require.ErrorContains(t, set.Add(present), "intake is closed")
+	require.Error(t, set.SetCoverage(testEpoch, stats.CoverageEvent{Outcome: stats.OutcomeComplete}))
+
+	now = next.Add(time.Hour)
+	set.Advance()
+	for _, expected := range []struct {
+		start time.Time
+		event Event
+	}{{testEpoch, present}, {next, ahead}} {
+		_, document := testExport(t, set, "1.7")
+		var metadata testWindowMetadata
+		testProperty(t, document, "cbom-lens:observation:window:v1", &metadata)
+		require.Equal(t, expected.start, metadata.Start)
+		require.NotNil(t, document.Components)
+		require.Len(t, *document.Components, 1)
+		occurrences := testOccurrences(t, (*document.Components)[0])
+		require.Len(t, occurrences, 1)
+		require.Equal(t, expected.event.ObservedAt, occurrences[0].ObservedAt)
+	}
+	exported, err := set.ExportNext(t.Context(), model.CBOM{Version: "1.7"}, func([]byte) error {
+		t.Error("closed intake queued another snapshot")
+		return nil
+	})
+	require.NoError(t, err)
+	require.False(t, exported)
+}
+
 func TestWindowPreservesRotationAndAttribution(t *testing.T) {
 	now := testEpoch
 	set, err := New(testConfig(&now))

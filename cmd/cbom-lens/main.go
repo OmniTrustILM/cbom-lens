@@ -82,6 +82,7 @@ func main() {
 	rootCmd.AddCommand(newScanArtifactCommand())
 	rootCmd.AddCommand(newEnrichCommand())
 	rootCmd.AddCommand(newImportObservationsCommand())
+	rootCmd.AddCommand(newObserveTLSCommand())
 	rootCmd.AddCommand(scanCmd)
 	rootCmd.AddCommand(versionCmd)
 
@@ -89,7 +90,7 @@ func main() {
 		slog.Error("cbom-lens failed", "err", err)
 		if strings.HasPrefix(err.Error(), "unknown command") {
 			_ = rootCmd.Help() // ./cmd bflmp
-		} else if cmd.Name() != importObservationsCommandName {
+		} else if cmd.Name() != importObservationsCommandName && cmd.Name() != observeTLSCommandName {
 			_ = cmd.Help() // ./cmd run gfagf (extra arg)
 		}
 		os.Exit(1)

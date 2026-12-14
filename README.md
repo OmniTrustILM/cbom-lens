@@ -8,6 +8,7 @@ CBOM Lens scans host filesystems, container images, TCP endpoints, and the Windo
 
 - [Operator guide](docs/site/index.md) for scan sources, configuration, scanning modes, and troubleshooting.
 - [ILM and CBOM Repository integration](docs/site/integration-ilm.md) for uploads and platform-managed discovery.
+- [Passive TLS observations](docs/passive-tls.md) for a live, authorized sensor feed.
 - [CBOM output format](docs/site/cbom-format.md) for version differences, references, and evidence.
 - [Documentation index](docs/README.md) for developer guides, technical references, and example files.
 

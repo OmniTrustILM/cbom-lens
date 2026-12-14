@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"math/bits"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -22,6 +23,22 @@ type Config struct {
 	MaxGroups, MaxEventIDs, MaxPending int
 	MaxEventBytes, MaxDocumentBytes    int
 	Clock                              func() time.Time
+	Attribution                        Attribution
+}
+
+// Attribution identifies the approved source and listener of a windowed feed.
+// Use the zero value to omit attribution from snapshots.
+type Attribution struct {
+	Source   model.SourceID       `json:"source"`
+	Scope    model.SourceID       `json:"scope"`
+	Listener netip.AddrPort       `json:"listener"`
+	Side     model.ConnectionSide `json:"side"`
+}
+
+func (a Attribution) valid() bool {
+	return a.Source.Valid() && a.Scope.Valid() &&
+		a.Listener.IsValid() && a.Listener.Port() != 0 && a.Listener.Addr().Zone() == "" &&
+		(a.Side == model.ConnectionClientFacing || a.Side == model.ConnectionServerFacing)
 }
 
 // Event carries a discrete observation and its publishable detection. ID is
@@ -93,6 +110,7 @@ type sealedWindow struct {
 // WindowSet owns one running collector's windows and pending exports in
 // memory. Its methods may be called concurrently. Use New to start a run.
 type WindowSet struct {
+	closed     bool
 	mu         sync.Mutex
 	intake     sync.Mutex
 	publishing sync.Mutex
@@ -117,6 +135,9 @@ func New(config Config) (*WindowSet, error) {
 		config.MaxEventBytes <= 0 || config.MaxDocumentBytes <= 0 {
 		return nil, errors.New("window limits must be positive")
 	}
+	if config.Attribution != (Attribution{}) && !config.Attribution.valid() {
+		return nil, errors.New("invalid observation window attribution")
+	}
 	if config.Clock == nil {
 		config.Clock = time.Now
 	}
@@ -131,6 +152,14 @@ func New(config Config) (*WindowSet, error) {
 // adding to observation counts. A window that closes during preparation
 // rejects the delivery as late in the current receipt window.
 func (set *WindowSet) Add(event Event) error {
+	_, err := set.AddAttributed(event)
+	return err
+}
+
+// AddAttributed records a delivery and reports whether it was assigned to
+// its event-time window. This includes replays and rejections recorded in
+// that window after validating the timestamp.
+func (set *WindowSet) AddAttributed(event Event) (bool, error) {
 	// Limit temporary preparation to one delivery while other operations
 	// continue to use the window state independently.
 	set.intake.Lock()
@@ -141,7 +170,7 @@ func (set *WindowSet) Add(event Event) error {
 	rejection := set.checkDeliveryTime(at)
 	set.mu.Unlock()
 	if rejection != nil {
-		return rejection
+		return false, rejection
 	}
 
 	key, payload, err := prepareDetection(event.Detection, set.config.MaxEventBytes-len(event.ID))
@@ -154,6 +183,9 @@ func (set *WindowSet) Add(event Event) error {
 }
 
 func (set *WindowSet) checkDeliveryTime(at time.Time) error {
+	if set.closed {
+		return errors.New("observation intake is closed")
+	}
 	set.advance()
 	switch {
 	case at.IsZero() || at.Year() < 1 || at.Year() > 9999 || at.After(set.now.Add(set.config.MaxFutureSkew)):
@@ -167,12 +199,12 @@ func (set *WindowSet) checkDeliveryTime(at time.Time) error {
 	}
 }
 
-func (set *WindowSet) commitDelivery(at time.Time, stable bool, id, key digest, payload []byte, preparationErr error) error {
+func (set *WindowSet) commitDelivery(at time.Time, stable bool, id, key digest, payload []byte, preparationErr error) (bool, error) {
 	set.mu.Lock()
 	defer set.mu.Unlock()
 
 	if err := set.checkDeliveryTime(at); err != nil {
-		return err
+		return false, err
 	}
 	current := set.windowAt(at.Truncate(set.config.Duration))
 	if preparationErr != nil {
@@ -181,13 +213,13 @@ func (set *WindowSet) commitDelivery(at time.Time, stable bool, id, key digest, 
 		} else {
 			current.loss.InvalidData++
 		}
-		return preparationErr
+		return true, preparationErr
 	}
 
 	identity := eventIdentity{group: key, at: at}
 	if stable {
 		if replay, err := set.checkStableID(current, id, identity); replay || err != nil {
-			return err
+			return true, err
 		}
 	}
 
@@ -195,7 +227,7 @@ func (set *WindowSet) commitDelivery(at time.Time, stable bool, id, key digest, 
 	if entry == nil {
 		if len(current.groups) == set.config.MaxGroups {
 			current.loss.GroupLimit++
-			return errors.New("observation window group limit reached")
+			return true, errors.New("observation window group limit reached")
 		}
 		entry = &group{payload: payload, first: at, last: at}
 		current.groups[key] = entry
@@ -205,7 +237,7 @@ func (set *WindowSet) commitDelivery(at time.Time, stable bool, id, key digest, 
 	}
 	entry.add(at, !stable)
 	current.accepted++
-	return nil
+	return true, nil
 }
 
 func (set *WindowSet) checkStableID(current *window, hash digest, identity eventIdentity) (bool, error) {
@@ -237,7 +269,7 @@ func (set *WindowSet) SetCoverage(start time.Time, event stats.CoverageEvent) er
 
 	set.advance()
 	start = start.UTC()
-	if start.Before(set.next) || start.After(set.now.Truncate(set.config.Duration)) ||
+	if set.closed || start.Before(set.next) || start.After(set.now.Truncate(set.config.Duration)) ||
 		start != start.Truncate(set.config.Duration) {
 		return errors.New("coverage must name a started, open observation window")
 	}
@@ -253,6 +285,28 @@ func (set *WindowSet) Advance() {
 	set.mu.Lock()
 	defer set.mu.Unlock()
 	set.advance()
+}
+
+// Close ends intake and seals the last started window and any open windows
+// containing accepted future-skew events. The collector supplies interruption
+// coverage before closing intake. Closing is idempotent.
+func (set *WindowSet) Close() {
+	set.intake.Lock()
+	defer set.intake.Unlock()
+	set.mu.Lock()
+	defer set.mu.Unlock()
+	if set.closed {
+		return
+	}
+	set.advance()
+	latest := set.now.Truncate(set.config.Duration)
+	for start := range set.open {
+		if start.After(latest) {
+			latest = start
+		}
+	}
+	set.seal(latest.Add(set.config.Duration))
+	set.closed = true
 }
 
 // Dropped returns cumulative publication queue losses, including losses that
@@ -286,11 +340,17 @@ func (set *WindowSet) windowAt(start time.Time) *window {
 }
 
 func (set *WindowSet) advance() {
+	if set.closed {
+		return
+	}
 	if now := set.config.Clock().UTC(); now.After(set.now) {
 		set.now = now
 	}
 	duration := set.config.Duration
-	end := set.now.Add(-set.config.LateGrace).Truncate(duration)
+	set.seal(set.now.Add(-set.config.LateGrace).Truncate(duration))
+}
+
+func (set *WindowSet) seal(end time.Time) {
 	if !set.next.Before(end) {
 		return
 	}

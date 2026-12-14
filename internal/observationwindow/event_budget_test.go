@@ -151,7 +151,9 @@ func TestWindowAdvanceDuringIntakeUsesTheCurrentReceiptWindow(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("advancing windows blocked behind event preparation")
 	}
-	require.ErrorContains(t, set.commitDelivery(event.ObservedAt, false, digest{}, key, payload, nil), "already closed")
+	attributed, err := set.commitDelivery(event.ObservedAt, false, digest{}, key, payload, nil)
+	require.False(t, attributed)
+	require.ErrorContains(t, err, "already closed")
 
 	_, old := testExport(t, set, "1.7")
 	var previous windowMetadata
