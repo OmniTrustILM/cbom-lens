@@ -154,6 +154,9 @@ type ObservationContext struct {
 	Protocol      string              `json:"protocol,omitempty"` // protocol version or profile, when observed
 	ObservedAt    time.Time           `json:"observedAt,omitzero"`
 	ObservedUntil time.Time           `json:"observedUntil,omitzero"`
+
+	Count          uint64 `json:"count,omitempty"` // aggregated deliveries when available
+	CountUncertain bool   `json:"countUncertain,omitempty"`
 }
 
 // Observation records evidence about one asset, independently of its identity.

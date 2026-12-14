@@ -244,3 +244,50 @@ Network coverage reports one scope per loopback address or one for the explicit 
 For time-bounded sources, `observation.available` gives the available interval in UTC, and `gaps`, `discarded`, and `visibilityLimits` report supplied gaps, discarded record counts, and known constraints. An empty gap or visibility list means none was reported. Null denotes unknown bounds, gaps, discarded counts, or visibility limits. An idle interval can have complete coverage and zero inspected records. An unavailable source has a failed or unknown outcome. For network results with timestamps, the available interval spans the earliest reported start and latest reported end. Gap and loss counts remain unknown.
 
 The report keeps the first 64 source records and the first eight gaps per source. It keeps at most one row per recognized analysis and one for unknown analyses. Reasons and visibility limits use a fixed vocabulary. The report's `omittedSources` counts source records dropped at the limit, and `truncated` flags omitted report detail. A source's own `truncated` flag identifies omitted detail within its record. Truncation describes the report, independently of the inspection outcome. Coverage values use generated identifiers, fixed categories, counts, and timestamps, keeping raw paths, credentials, errors, and configuration out of the property.
+
+## Observation window snapshots
+
+If your collector provides observation windows, save each snapshot as its own CycloneDX 1.6 or 1.7 document. A window summarizes the evidence collected during a fixed period. For example, a snapshot can show the old and new TLS certificates from a rotation, when each was seen, and how often the collector observed each one.
+
+### Compare two snapshots
+
+1. **Check the period.** Read the window start and end in the snapshot metadata. The timestamps use UTC. In a one-minute window starting at 12:00, an observation at 12:00:59 belongs to that window and one at 12:01:00 belongs to the next. The document timestamp is when the snapshot was first prepared for export.
+2. **Check coverage.** Review the outcome, available time, gaps, and discarded observations before comparing periods. A complete window with zero inspected records means the source was idle. A failed or partial window can reflect a source outage. An unknown outcome means the collector supplied too little information to judge coverage, or supplied no coverage information. Loss, gaps, or an absent asset cannot establish that an issue was remediated.
+3. **Match evidence from the same place.** Compare observations from the same source, scope, target, connection side, evidence method, and role. A changed certificate, negotiated TLS group, or configuration is recorded as a separate claim. Use those claims to determine what changed and when.
+4. **Read the counts.** Each claim shows its first and last observation times and the number of accepted deliveries. A delivery with a stable ID is counted once while the window is open. An uncertain count can include repeated deliveries that lacked IDs.
+
+### Read the timing and coverage fields
+
+The collector sets the window duration, how long to accept late arrivals after each window ends, and how far ahead a source clock may be. Both allowances can be at most one window long. Observations can update an earlier window if they arrive and finish preparation before its acceptance deadline. Deliveries that arrive after the deadline or are still being prepared when it passes count as late losses in the current window. This includes a repeated delivery with a stable ID from a closed window. Missing timestamps and timestamps too far in the future also count as losses in the receipt window. A clock adjustment cannot reopen a closed window. When a collector starts partway through its first window, complete coverage requires a reported availability period spanning the whole window, including evidence available from before startup.
+
+In the occurrence details, `observedAt` and `observedUntil` are the earliest and latest event times contributing to the claim. The `count` field excludes replays with the same stable ID, time, and facts. Reuse of a retained ID with a different time or facts counts as a rejection. The `countUncertain` flag identifies counts that include deliveries without stable IDs. Stored IDs are excluded from the snapshot.
+
+Look in the document metadata for the following properties.
+
+| Property | What to look for |
+| --- | --- |
+| `cbom-lens:observation:window:v1` | `start` and `end` define the period. `runStartedAt` marks the start of the collector run. `accepted` counts accepted deliveries and `replays` counts recognized repeats. `loss` lists rejections by reason. |
+| `cbom-lens:scan:coverage:v1` | Read the outcome, available time, gaps, and visibility limits. Discarded observations include known collector losses, window rejections, and deliveries omitted from the document. An unknown outcome can become partial when the window contains both accepted deliveries and known losses. |
+
+### Interpret missing or repeated snapshots
+
+Each sealed window gets a new document serial number and starts at document version 1. A publication retry uses the same serial and document contents. If you receive the same serial twice, count it as one snapshot. A collector restart starts a new run and clears pending snapshots and replay history. Use the run start time to identify snapshots produced before and after the restart.
+
+The collector limits how many evidence groups, stable IDs, and pending snapshots it keeps, as well as the size of each event and document. Check the window summary for these situations.
+
+- **Evidence omitted from a document.** The `truncated` flag and the `omittedGroups` and `omittedDeliveries` counts show that some evidence exceeded the export limit. The `coverageTruncated` flag refers to omitted coverage detail. The `incomplete` flag means the coverage outcome is other than complete.
+- **Whole windows lost.** The collector keeps snapshots that are already waiting to publish. When several windows close and space is limited, it gives priority to windows with evidence, coverage, or recorded losses over empty windows with unknown coverage. The `backlogLoss` field counts windows and recorded deliveries lost to queue pressure. Use it to identify a gap in your snapshot history.
+- **Snapshot awaiting publication.** If the collector cannot create a valid document within the export limit, the oldest window stays pending. The collector operator can explicitly discard that window to let later snapshots publish. The next available snapshot reports the loss in `discardedWindows`. A failure to send an already prepared snapshot leaves it available for retry.
+
+Existing one-shot and scheduled scans keep their usual output and timing.
+
+### Example workload
+
+In a workload of 1,024 deliveries across 32 groups, the CycloneDX 1.6 and 1.7 snapshots each measured 31,466 bytes. The table shows memory use across three iterations per format on an Apple M4 Max using Go 1.27.5.
+
+| CycloneDX | Document bytes | Allocated bytes per iteration | Peak memory per process |
+| --- | ---: | ---: | ---: |
+| 1.6 | 31,466 | 9,445,312 | 45.1 MiB |
+| 1.7 | 31,466 | 10,722,272 | 46.8 MiB |
+
+Allocation totals cover ingestion and export. Peak memory also includes the benchmark process itself.
