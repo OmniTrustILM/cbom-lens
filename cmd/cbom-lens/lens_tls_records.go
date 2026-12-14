@@ -16,7 +16,7 @@ import (
 func (s Lens) scanTLSRecords(ctx context.Context, out chan<- model.Detection) (stats.CoverageEvent, error) {
 	s.counter.IncSources()
 	cfg := *s.config.TLSRecords
-	file, reason := openTLSRecords(cfg.Path)
+	file, reason := openRegularScanInput(cfg.Path)
 	if reason != "" {
 		s.counter.IncErrSources()
 		slog.WarnContext(ctx, "TLS connection records source skipped", "reason", string(reason))
@@ -99,7 +99,7 @@ func tlsRecordsRowCoverage(report tlsrecords.Report) stats.CoverageEvent {
 	return event
 }
 
-func openTLSRecords(path string) (*os.File, stats.CoverageReason) {
+func openRegularScanInput(path string) (*os.File, stats.CoverageReason) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, coverageReason(err)

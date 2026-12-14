@@ -4,31 +4,44 @@ sidebar_position: 3
 
 # Scanning sources
 
-Add the following source sections at the top level of a [scan configuration](configuration.md). You can combine sources in one scan. For sources with an `enabled` field, set it to `true`. The [evidence walkthrough](cbom-format.md#trace-an-occurrence) shows how to follow a finding back to its source.
+## Configure a scan
+
+Use the same command for the source examples on this page. Save the selected YAML sections as `scan.yaml`, then run the command below.
+
+```sh
+cbom-lens run --config scan.yaml
+```
+
+1. **Choose the input.** Add one or more source sections at the top level. Set `enabled: true` for `filesystem`, `containers`, `ports`, and `registry` when you use them. For saved TLS connection records or an appliance export, include `tls_records.path` or `appliance_tls.path`. The enabled sources contribute to one CBOM. [Configuration reference](configuration.md#top-level-fields).
+2. **Choose the analysis.** Set [content detectors](#content-detectors) for eligible files, image files, or Windows Registry values. `ports` configures live protocol discovery. `tls_records` and `appliance_tls` use readers for their own input formats. [OpenSSL configuration analysis](configuration.md#tls-configuration-files) is a separate option on the filesystem source.
+3. **Choose when and where to write.** `service.mode` controls when Lens runs, output settings select the destination, and `cbom.version` selects the output version. Manual mode writes to stdout when neither a local output directory nor a repository is configured. [Scanning modes](scanning-modes.md) · [Output destinations](configuration.md#output-destinations) · [CBOM format](cbom-format.md#choose-a-cyclonedx-version).
+
+For a fully offline run, use manual mode with local inputs such as a directory, saved image, TLS records, or appliance export. Write to stdout or a local directory. Live TCP scans need access to the targets. Registry image scans and remote container engines need access to their endpoints, and repository upload needs access to its destination.
 
 ## Content detectors
 
-Select detectors for files, image files, and supported Windows Registry values using the case-sensitive names below.
+Current source builds support explicit content-detector selection. Use these case-sensitive names for the listed sources. Release 1.1.1 uses its built-in detector selection.
 
-| Name | Supported content | Findings |
+| Name | Sources | Findings |
 | --- | --- | --- |
-| `x509` | Binary DER X.509 certificates, DER PKCS#7, PKCS#12, JKS and JCEKS | Certificates and associated public-key and algorithm information. |
-| `pem` | PEM blocks in text, including certificates, PKCS#7 and PKCS#12 containers, keys, certificate requests, and revocation lists | The cryptographic material represented by the blocks and the associated algorithms. |
-| `leaks` | Text examined with built-in rules for exposed secrets | Tokens, credentials, passwords, and other matching secret material. A matched private key can also yield its corresponding public key and algorithms. |
-| `jvm_policy` | JVM security property files in directories or container images | [Static policy rules and scoped associations](#jvm-security-policy). |
+| `x509` | Filesystem, container images, Windows Registry | Certificates and algorithms from binary DER X.509, DER PKCS#7, PKCS#12, JKS and JCEKS. |
+| `pem` | Filesystem, container images, Windows Registry | Cryptographic material from PEM blocks, including certificates, PKCS#7 and PKCS#12 containers, keys, certificate requests and revocation lists. |
+| `leaks` | Filesystem, container images, Windows Registry | Tokens, credentials, passwords and other recognized secrets. A matched private key can also yield its public key and algorithms. |
+| `jvm_policy` | Filesystem and container images | [Static policy rules and scoped associations](#jvm-security-policy) from JVM security property files. |
 
-These detectors can run independently. The PEM detector uses shared certificate and container parsers, and the leaks detector uses a shared private-key parser on the matching key. Calling a shared parser does not run another detector on the entry.
+| Selection | Behavior |
+| --- | --- |
+| `filesystem.detectors` or `containers.detectors` | Sets the source-wide selection. Override it with `filesystem.roots[].detectors` or `containers.config[].detectors`. An omitted entry list inherits the enclosing selection. |
+| `registry.detectors` | Sets one selection for all configured Windows Registry paths. |
+| No applicable list | Lens tries `x509`, `pem`, then `leaks` on each eligible entry and stops at the first detector that returns findings. |
+| Nonempty list | Lens attempts each selected byte detector independently in its fixed order. `jvm_policy` adds file-based policy analysis when selected. The YAML list order has no effect. |
+| `detectors: []` | Overrides any enclosing selection and disables content detectors for that scope. `filesystem.tls_config` continues to control its own OpenSSL configuration analysis. |
 
-- Omit `detectors` to use the enclosing source selection, if set. With both fields omitted, Lens uses the legacy sequence `x509`, `pem`, `leaks` and stops at the first detector that returns results for each entry.
-- Set `detectors` to a list to run the selected byte detectors independently in that sequence and run JVM policy analysis when selected. List order has no effect. Identical assets share a component in the CBOM, and distinct positions and sources remain in its evidence.
-- Set `detectors: []` to disable the selected content analyses for the source. It overrides any enclosing selection.
-- Invalid names, duplicate names, and `null` fail validation before scanning. TCP endpoints have their own protocol discovery settings. Set [`filesystem.tls_config: true`](configuration.md#tls-configuration-files) to opt in to file-based TLS configuration analysis separately, including when `detectors: []` disables the byte detectors.
-
-Verbose logs show the effective selection per source and tally detector calls, results with unknown counts, and skip reasons. A call with zero detections counts as an execution. Selection and execution messages identify sources by their position in the configuration.
+An unknown name, duplicate name, or `null` causes a configuration error. Verbose logs show effective selections, executions, and skip reasons by source. Shared parsers used within a detector count as part of that detector's work. [Trace a finding to its input](cbom-format.md#trace-an-occurrence).
 
 ## JVM security policy
 
-Add `jvm_policy` to a filesystem root's or container source's `detectors` list to inventory static Java security restrictions. Pair it with `pem` or `x509` to collect independent certificate evidence in the same source. Select `[jvm_policy]` to inventory the policy files alone. Container scans inspect the final image filesystem.
+Select `jvm_policy` for a filesystem or container source to inventory static Java security restrictions. Use the same detector list at the source level or for an individual root or image. Pair it with `pem` or `x509` to collect independent certificate evidence in the same source. Select `[jvm_policy]` to inventory the policy files alone. Container scans inspect the final image filesystem.
 
 ```yaml
 filesystem:
@@ -58,7 +71,7 @@ filesystem:
 
 In a configuration loaded from a file, relative paths start beside that file. Omit `paths` to scan its directory or use `paths: []` to scan from the working directory. See [filesystem path resolution](configuration.md#filesystem-paths) for details.
 
-Set `filesystem.detectors` to apply one selection to all configured paths. To configure each directory separately, supply a nonempty `roots` list in place of `paths`. Each root with an omitted `detectors` field inherits `filesystem.detectors`. Relative `roots[].path` values use the same path resolution as `paths`.
+For per-directory detector selection, supply a nonempty `roots` list in place of `paths`. In this example the first root inherits the source selection and the second uses `leaks`. Relative `roots[].path` values follow the same rules as `paths`. [Detector selection](#content-detectors).
 
 ```yaml
 filesystem:
@@ -74,19 +87,13 @@ Current source builds also inspect selected signature members of ZIP archives on
 
 ## Container images
 
-Local and registry scans inspect the final filesystem without executing image contents. They apply layer deletions and replacements and skip links and special files. Both support plain, gzip-compressed, and Zstandard-compressed tar layers with non-sparse entries. Each image can have up to 512 layers, with separate 8 GiB limits on total encoded and decoded layer bytes. Byte detectors read files up to 10 MiB.
+In current source builds, local and registry image scans inspect the final filesystem without executing image contents. They apply layer deletions and replacements and skip links and special files. Both support plain, gzip-compressed, and Zstandard-compressed tar layers with non-sparse entries. Each image can have up to 512 layers, with separate 8 GiB limits on total encoded and decoded layer bytes. Byte detectors read files up to 10 MiB.
 
-An entry with omitted `detectors` inherits `containers.detectors`. An explicit `detectors: []` disables content detectors for that entry. See the [supported detector values](#content-detectors).
+Use `containers.config` to select a saved image, a remote registry image, or an engine-backed image. [Detector selection](#content-detectors).
 
 ### Local image layouts and archives
 
 Scan an OCI layout directory, an OCI layout tar, or a saved image tar with a top-level `manifest.json`. Tar archives can also be gzip-compressed. Lens reads the final image filesystem offline.
-
-```sh
-cbom-lens scan-image ./release/image.tar --reference registry.example/team/app:1.0 --platform linux/amd64
-```
-
-For a YAML scan, add a local entry to `containers.config` and run `cbom-lens run --config scan.yaml`.
 
 ```yaml
 containers:
@@ -103,18 +110,11 @@ Relative image paths start beside the YAML file. Use `reference` for an exact lo
 
 ### Registry images
 
-Use `--registry` to read directly from a registry without a container engine or a previous pull. Lens accepts OCI image manifests and indexes, and Docker schema 2 manifests and manifest lists.
+Set `type: registry` to read directly from an OCI registry. Lens fetches the image over HTTPS. Lens accepts OCI image manifests and indexes, and Docker schema 2 manifests and manifest lists.
 
 Supply a fully qualified `registry/repository:tag` or `registry/repository@digest` reference. The hostname can include a port. Supply the reference without a URL scheme, credentials, or query string. For tag-based scans, write the tag explicitly, including `latest`. Digest references accept `sha256` and `sha512` with lowercase hexadecimal encoding. A reference can also include both tag and digest as `registry/repository:tag@digest`. Lens retrieves that reference by digest.
 
-```sh
-cbom-lens scan-image --registry registry.example/team/app:1.0 --platform linux/amd64
-cbom-lens scan-image --registry "registry.example:5443/team/app@${IMAGE_DIGEST}"
-```
-
-Set `IMAGE_DIGEST` to the full `algorithm:hex` digest for the second command. A tag or digest can identify an index. Lens resolves the reference once per scan and requires exactly one image to match. A selector such as `linux/amd64` matches OS and architecture. Add the variant where needed, as in `linux/arm64/v8`. Matching is case-sensitive and uses the image metadata. Omitting `--platform` leaves all platforms eligible, regardless of the machine running Lens.
-
-Use `cbom-lens run --config scan.yaml` with a registry entry in YAML.
+A tag or digest can identify an index. Lens resolves the reference once per scan and requires exactly one image to match. A `platform` selector such as `linux/amd64` matches OS and architecture. Add the variant where needed, as in `linux/arm64/v8`. Matching is case-sensitive and uses the image metadata. Omitting `platform` leaves all platforms eligible, regardless of the machine running Lens.
 
 ```yaml
 containers:
@@ -202,9 +202,13 @@ For link-local listeners, Lens also records the local source namespace when know
 
 To use the native scanner in a bundled build, remove `ports.binary` or set it to an empty string. Use numeric ports and ranges such as `"22,443,8000-8100"`. Keep an installed Nmap executable configured in `ports.binary` if you rely on Nmap-specific port syntax or evidence. The two backends can differ in their protocol coverage. [Port scanner coverage](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/port-scanner-coverage.md#differences-from-nmap).
 
+## Offline appliance TLS configuration
+
+In current source builds, select `appliance_tls.path` to inventory TLS profiles and listener bindings from an approved F5 BIG-IP configuration export. [Configuration reference](configuration.md#appliance-tls-exports) · [Snapshot schema and scan example](appliance-tls.md).
+
 ## Offline TLS connection records
 
-Point `tls_records.path` at a regular local file. CBOM Lens accepts Zeek JSON `ssl.log`, uncompressed pcap and pcapng, or a JSON Lines export using its own versioned [record schema and examples](https://github.com/OmniTrustILM/cbom-lens/blob/main/internal/tlsrecords/README.md). Zeek logs and packet captures are read directly using the same offline scan command.
+In current source builds, point `tls_records.path` at a regular local file. CBOM Lens accepts Zeek JSON `ssl.log`, uncompressed pcap and pcapng, or a JSON Lines export using its own versioned [record schema and examples](https://github.com/OmniTrustILM/cbom-lens/blob/main/internal/tlsrecords/README.md). Zeek logs and packet captures are read directly using the same offline scan command.
 
 Use the [capture-tool workflows](https://github.com/OmniTrustILM/cbom-lens/tree/main/integrations/capture-workflows) to generate a CBOM from a saved file in Wireshark, a completed tcpdump capture, or a rotated Zeek TLS log.
 
@@ -245,4 +249,4 @@ registry:
       key: 'SOFTWARE\Microsoft\SystemCertificates'
 ```
 
-The selected detectors receive binary and string data from eligible Registry values. The selection applies to every configured Registry path. When `paths` is omitted or empty, it scans the `SystemCertificates` and `Cryptography` subtrees under `SOFTWARE\Microsoft` in both `HKLM` and `HKCU`. You can control recursion, the maximum value size, both Registry views on 64-bit Windows, and key and value filters. See the [Windows Registry scanning reference](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/registry-scanning.md).
+The selected detectors read binary and string data from eligible Registry values. When `paths` is omitted or empty, it scans the `SystemCertificates` and `Cryptography` subtrees under `SOFTWARE\Microsoft` in both `HKLM` and `HKCU`. You can control recursion, the maximum value size, both Registry views on 64-bit Windows, and key and value filters. See the [Windows Registry scanning reference](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/registry-scanning.md).

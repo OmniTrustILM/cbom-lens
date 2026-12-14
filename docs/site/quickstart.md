@@ -91,3 +91,5 @@ Run the same scan from Command Prompt on Windows.
 Open `cbom.json` in a JSON viewer or text editor. Check that `bomFormat` is `CycloneDX` and `specVersion` is `1.7`. In `components`, look for an entry with `cryptoProperties.assetType` set to `certificate`, subject `ec-p256.fixture.test`, and an `evidence.occurrences` location ending in `cert.pem`. The output can also contain associated algorithm components.
 
 To let CBOM Lens name and save the file, create a `results` directory in the working directory and add `dir: results` under `service`. Run the same command without the redirect and look for `results/cbom-lens-<timestamp>.json`. See [output destinations](configuration.md#output-destinations) and [CBOM output format](cbom-format.md) for details.
+
+Keep using `cbom-lens run --config` when you change inputs. Choose the [source and any supported detectors](scanning-sources.md#configure-a-scan) in YAML, then set the [scan mode](scanning-modes.md) and destination for your workflow.

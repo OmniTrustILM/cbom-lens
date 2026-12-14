@@ -1,0 +1,127 @@
+{
+  "format": "f5-bigip-icontrol-rest-v1",
+  "source": "synthetic-edge",
+  "revision": "demo-r17",
+  "managementAddress": "192.0.2.250",
+  "passthrough": ["/TenantA/relay", "/TenantA/unproven-relay"],
+  "nonTLSProfiles": ["/Common/tcp"],
+  "virtuals": {
+    "items": [
+      {
+        "fullPath": "/TenantA/web-one",
+        "destination": "/TenantA/192.0.2.11:443",
+        "pool": "/TenantA/app",
+        "rules": ["/TenantA/private-rule-marker"],
+        "profilesReference": {
+          "items": [
+            {"fullPath": "/Common/tcp", "context": "all"},
+            {"fullPath": "/TenantA/shared", "context": "clientside"}
+          ]
+        }
+      },
+      {
+        "fullPath": "/TenantA/web-two",
+        "pool": "/TenantA/app",
+        "profilesReference": {
+          "items": [{"fullPath": "/TenantA/shared", "context": "clientside"}]
+        }
+      },
+      {
+        "fullPath": "/TenantA/web-pinned",
+        "pool": "/TenantA/secure-app",
+        "profilesReference": {
+          "items": [
+            {"fullPath": "/TenantA/local", "context": "clientside"},
+            {"fullPath": "/TenantA/shared", "context": "serverside"}
+          ]
+        }
+      },
+      {
+        "fullPath": "/TenantB/web-one",
+        "profilesReference": {
+          "items": [{"fullPath": "/TenantB/shared", "context": "clientside"}]
+        }
+      },
+      {
+        "fullPath": "/TenantA/relay",
+        "profilesReference": {"items": [{"fullPath": "/Common/tcp", "context": "all"}]}
+      },
+      {
+        "fullPath": "/TenantA/unproven-relay",
+        "ipForward": true,
+        "profilesReference": {"link": "https://192.0.2.250/private-management-marker"}
+      },
+      {
+        "fullPath": "/TenantA/layer-four",
+        "ipForward": true,
+        "profilesReference": {"items": []}
+      },
+      {
+        "fullPath": "/TenantB/missing",
+        "profilesReference": {
+          "items": [{"fullPath": "/TenantB/local", "context": "clientside"}]
+        }
+      },
+      {
+        "fullPath": "/TenantA/ambiguous",
+        "profilesReference": {
+          "items": [{"fullPath": "/TenantA/duplicate", "context": "clientside"}]
+        }
+      },
+      {
+        "fullPath": "/TenantA/cyclic",
+        "profilesReference": {
+          "items": [{"fullPath": "/TenantA/cycle-a", "context": "clientside"}]
+        }
+      }
+    ]
+  },
+  "clientSSLProfiles": {
+    "items": [
+      {
+        "fullPath": "/TenantA/shared",
+        "mode": "enabled",
+        "ciphers": "DEFAULT",
+        "certKeyChain": [
+          {
+            "name": "bundle",
+            "cert": "/TenantA/web.crt",
+            "key": "/TenantA/private-key-marker",
+            "passphrase": "synthetic-passphrase-marker"
+          }
+        ]
+      },
+      {
+        "fullPath": "/TenantA/local",
+        "defaultsFrom": "/TenantA/shared",
+        "ciphers": "ECDHE"
+      },
+      {
+        "fullPath": "/TenantB/shared",
+        "mode": "enabled",
+        "ciphers": "DEFAULT",
+        "certKeyChain": [{"cert": "/TenantB/web.crt"}]
+      },
+      {"fullPath": "/TenantA/duplicate", "mode": "enabled"},
+      {"fullPath": "/TenantA/duplicate", "mode": "disabled"},
+      {"fullPath": "/TenantA/cycle-a", "defaultsFrom": "/TenantA/cycle-b"},
+      {"fullPath": "/TenantA/cycle-b", "defaultsFrom": "/TenantA/cycle-a"}
+    ]
+  },
+  "serverSSLProfiles": {
+    "items": [
+      {
+        "fullPath": "/TenantA/shared",
+        "mode": "enabled",
+        "ciphers": "DEFAULT",
+        "cert": "/TenantA/backend.crt"
+      }
+    ]
+  },
+  "certificates": {
+    "items": [
+      {"fullPath": "/TenantA/web.crt", "certificate": "synthetic-certificate-data-marker"},
+      {"fullPath": "/TenantA/backend.crt"}
+    ]
+  }
+}

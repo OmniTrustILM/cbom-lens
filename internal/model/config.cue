@@ -13,6 +13,7 @@ containers?: #Containers
 ports?: #Ports
 registry?: #Registry
 tls_records?: #TLSRecords
+appliance_tls?: {path: string & !=""}
 cbom?: #CBOM
 }
 
@@ -24,6 +25,7 @@ containers?: #Containers
 ports?: #Ports
 registry?: #Registry
 tls_records?: #TLSRecords
+appliance_tls?: {path: string & !=""}
 service?: #ServiceFields
 cbom?: #CBOM
 }
