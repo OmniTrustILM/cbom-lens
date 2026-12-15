@@ -27,8 +27,9 @@ const (
 	configName = "cbom_lens_scan_configuration"
 	linkUUID   = "a29d6d07-17ab-4211-bc66-6c95f9e38842"
 	linkName   = "cbom_lens_result_repository_uri"
-	tokenUUID  = "ee025f00-cd89-4d83-b429-b4b93cc40641"
-	tokenName  = "cbom_lens_checkpoint"
+
+	checkpointAttributeUUID = "ee025f00-cd89-4d83-b429-b4b93cc40641"
+	checkpointAttributeName = "cbom_lens_checkpoint"
 )
 
 type checkpoint struct {
@@ -213,7 +214,7 @@ func (p *Provider) encode(cp checkpoint) []mdl.MetadataAttribute {
 	// All time values come from the clock or a decoded ISO-8601 timestamp.
 	raw, _ := json.Marshal(cp)
 	text := base64.RawURLEncoding.EncodeToString(raw) + "." + base64.RawURLEncoding.EncodeToString(p.sign("checkpoint", raw))
-	return []mdl.MetadataAttribute{stringMetadata(tokenUUID, tokenName, "Lens checkpoint", text, false)}
+	return []mdl.MetadataAttribute{stringMetadata(checkpointAttributeUUID, checkpointAttributeName, "Lens checkpoint", text, false)}
 }
 
 func (p *Provider) decode(attrs []mdl.MetadataAttribute) (checkpoint, bool) {
@@ -222,7 +223,7 @@ func (p *Provider) decode(attrs []mdl.MetadataAttribute) (checkpoint, bool) {
 		return cp, false
 	}
 	attr := attrs[0].MetadataAttributeV3
-	if attr.Uuid != tokenUUID || attr.Name != tokenName || attr.ContentType != mdl.ATTRIBUTECONTENTTYPE_STRING ||
+	if attr.Uuid != checkpointAttributeUUID || attr.Name != checkpointAttributeName || attr.ContentType != mdl.ATTRIBUTECONTENTTYPE_STRING ||
 		attr.Type != mdl.ATTRIBUTETYPE_META || len(attr.Content) != 1 {
 		return cp, false
 	}
