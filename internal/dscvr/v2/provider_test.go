@@ -89,7 +89,7 @@ func (f *repoFixture) RoundTrip(req *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewReader(raw))}, nil
 }
 
-func document(version string, subject string) []byte {
+func document(version, subject string) []byte {
 	return []byte(fmt.Sprintf(`{
   "bomFormat":"CycloneDX",
   "specVersion":%q,

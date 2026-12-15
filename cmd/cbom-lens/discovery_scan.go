@@ -319,21 +319,21 @@ func hashDiscoveryObservation(ctx context.Context, path string) ([]byte, error) 
 	defer func() { _ = file.Close() }()
 	digest := sha256.New()
 	const maxObservationBytes = 1 << 20
-	count, err := io.Copy(digest, io.LimitReader(discoveryInputReader{ctx: ctx, Reader: file}, maxObservationBytes+1))
+	read := discoveryReadFunc(func(data []byte) (int, error) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		return file.Read(data)
+	})
+	count, err := io.Copy(digest, io.LimitReader(read, maxObservationBytes+1))
 	if err != nil || count > maxObservationBytes {
 		return nil, errors.New("cannot hash the discovery observation file")
 	}
 	return digest.Sum(nil), nil
 }
 
-type discoveryInputReader struct {
-	ctx context.Context
-	io.Reader
-}
+type discoveryReadFunc func([]byte) (int, error)
 
-func (r discoveryInputReader) Read(data []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.Reader.Read(data)
+func (read discoveryReadFunc) Read(data []byte) (int, error) {
+	return read(data)
 }

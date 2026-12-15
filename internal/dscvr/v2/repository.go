@@ -83,7 +83,7 @@ func (r *repository) get(ctx context.Context, serial string) ([]byte, error) {
 	return raw, nil
 }
 
-func (r *repository) publish(ctx context.Context, serial string, specVersion string, document []byte) error {
+func (r *repository) publish(ctx context.Context, serial, specVersion string, document []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.uploadURL.String(), bytes.NewReader(document))
 	if err != nil {
 		return errPublicationFailed
