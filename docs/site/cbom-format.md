@@ -70,6 +70,79 @@ The input serial number is kept when present. A missing serial stays absent. The
 
 A certificate is matched when its SHA-256 DER fingerprint identifies a unique certificate in each document. The original component, subject, and metadata are retained. Occurrences are compared using the location, line, offset, symbol, and reported source context. Location text is compared as supplied, so relative and absolute paths remain distinct. Findings without a unique identity are kept separately, with deterministic references for replaying the same findings. New relationships follow their assigned references. Existing single-valued crypto relationships retain their original target if an incoming target differs. A matched component keeps its existing call stack if a scan reports a different one. In CycloneDX 1.6, an existing license list or SPDX expression takes precedence when the two forms cannot be combined.
 
+### Read incoming native evidence
+
+For CycloneDX 1.6 and 1.7, enrichment appends one repeatable `cbom-lens:enrichment:native-evidence:v1` entry in `metadata.properties` for each incoming scan with native evidence. The base document's native properties stay at the top level of `metadata.properties`. Enrichment carries existing groups from an incoming enriched document forward at the same level and passes their values through as supplied.
+
+Parse each entry's string `value` as a JSON object. Its `version` is the incoming BOM revision and defaults to 1 if omitted in that document. The optional `serialNumber` and `timestamp` come from the incoming BOM and its metadata. Use a JSON reader that preserves integer precision for revisions. The `properties` array retains the original name and string value of each entry, in incoming order, including repeated names. Entries can include scan coverage, observation windows, appliance TLS exports, JVM policy files, and source and network identifiers.
+
+The first appearance of each distinct group sets its order. Exact replay of the whole group collapses to a single entry. Changes to the payload, serial number, revision or timestamp distinguish separate groups, even when they describe the same source. If provenance is absent and the remaining group matches exactly, the match counts as a replay.
+
+Readers should skip undecodable groups and records and continue with the remaining evidence. This Python example leaves source and network IDs as strings, decodes each JSON evidence value independently, and prints integer literals as JSON numbers. It uses exact decimal strings to display revisions written with a decimal point or an exponent.
+
+```python
+from decimal import Decimal, InvalidOperation
+import json
+import sys
+
+group_name = "cbom-lens:enrichment:native-evidence:v1"
+text_names = {"cbom-lens:source:id", "cbom-lens:network:id"}
+
+with open(sys.argv[1], encoding="utf-8") as file:
+    bom = json.load(file)
+
+metadata = bom.get("metadata") if isinstance(bom, dict) else None
+properties = metadata.get("properties") if isinstance(metadata, dict) else None
+entries = properties if isinstance(properties, list) else []
+
+for entry in entries:
+    if not isinstance(entry, dict) or entry.get("name") != group_name:
+        continue
+    raw_group = entry.get("value")
+    if not isinstance(raw_group, str):
+        continue
+    try:
+        group = json.loads(raw_group, parse_float=Decimal)
+    except (InvalidOperation, ValueError):
+        continue
+    if not isinstance(group, dict) or not isinstance(group.get("properties"), list):
+        continue
+    revision = group.get("version")
+    if isinstance(revision, Decimal):
+        if (
+            not revision.is_finite()
+            or revision < 1
+            or revision != revision.to_integral_value()
+        ):
+            continue
+        revision = str(revision)
+    elif type(revision) is not int or revision < 1:
+        continue
+
+    records = []
+    for original in group["properties"]:
+        if not isinstance(original, dict):
+            continue
+        name, value = original.get("name"), original.get("value")
+        if not isinstance(name, str) or not isinstance(value, str):
+            continue
+        if name not in text_names:
+            try:
+                value = json.loads(value)
+            except ValueError:
+                continue
+            if not isinstance(value, dict):
+                continue
+        records.append({"name": name, "value": value})
+    provenance = {
+        name: group[name] for name in ("serialNumber", "timestamp")
+        if isinstance(group.get(name), str)
+    }
+    print(json.dumps({"version": revision, **provenance, "properties": records}))
+```
+
+Within an appliance TLS export, use each listener's `bindings` to read its connection sides and profile references. Within a passive observation group, use `cbom-lens:observation:window:v1` together with that group's `cbom-lens:scan:coverage:v1`. See [Per-source coverage](#per-source-coverage) for interpretation.
+
 ## Asset references and evidence
 
 Use `bom-ref` to follow relationships between components. Lens correlates identical assets by content and publishes deterministic UUIDv5-based references that replace internal digests. For example, an algorithm reference uses the form `crypto/algorithm/<name>@<uuid>`. Classical private-key references use the corresponding public key. Some post-quantum private-key references derive from private DER, so someone who already has a candidate key can test whether it appeared in an inventory. [Private-key references](https://github.com/OmniTrustILM/cbom-lens/blob/main/docs/pqc-support.md#private-key-references).
@@ -218,7 +291,9 @@ Check the counters and logs before interpreting a CBOM with few or no assets. Se
 
 ### Per-source coverage
 
-When a scan supplies coverage records, CycloneDX 1.6 and 1.7 include them in `metadata.properties` under `cbom-lens:scan:coverage:v1`. Parse the property's string `value` as JSON to read the report. Coverage is available with optional extensions disabled. A missing property means the document supplies no coverage records. A successful empty scope has a `complete` record with a known zero inspected count.
+When a standalone scan supplies coverage records, CycloneDX 1.6 and 1.7 include them in `metadata.properties` under `cbom-lens:scan:coverage:v1`. Parse the property's string `value` as JSON to read the report. Coverage is available with optional extensions disabled. A successful empty scope has a `complete` record with a known zero inspected count.
+
+For an enriched document, check both the base properties and every [incoming native evidence group](#read-incoming-native-evidence). Read each report within its own scope and pair an observation window with the coverage in its own group. Identifiers such as `source-1` are local to each report. If separate groups describe the same scope as `complete` and `partial`, retain both results and interpret each in its original context. Avoid summing their counts or using one outcome to replace the other. An absent or undecodable report supplies no usable coverage for that source.
 
 Each record in `sources` describes a selected scope and has a report-local identifier such as `source-1`. Identifiers are assigned in submission order. Scope values describe what was selected, and the `unit` field identifies what each count measures.
 
