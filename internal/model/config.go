@@ -415,7 +415,7 @@ func init() {
 // Return CueError in a case validation phase fails
 func LoadConfig(r io.Reader) (Config, error) {
 	var ret Config
-	if err := loadConfig1(r, &ret, cueConfig); err != nil {
+	if err := loadConfig1(r, &ret, cueConfig, true); err != nil {
 		return ret, err
 	}
 	fixContainersConfig(ret.Containers.Config)
@@ -425,7 +425,7 @@ func LoadConfig(r io.Reader) (Config, error) {
 
 func LoadConfigFromPath(path string) (Config, error) {
 	var ret Config
-	if err := loadConfigFromFile1(path, &ret, cueConfig); err != nil {
+	if err := loadConfigFromFile1(path, &ret, cueConfig, true); err != nil {
 		return ret, err
 	}
 	fixContainersConfig(ret.Containers.Config)
@@ -437,7 +437,7 @@ func LoadConfigFromPath(path string) (Config, error) {
 // like LoadConfig validates against CUE schema
 func LoadScanConfig(r io.Reader) (Scan, error) {
 	var ret Scan
-	if err := loadConfig1(r, &ret, cueScan); err != nil {
+	if err := loadConfig1(r, &ret, cueScan, true); err != nil {
 		return ret, err
 	}
 	fixContainersConfig(ret.Containers.Config)
@@ -446,8 +446,18 @@ func LoadScanConfig(r io.Reader) (Scan, error) {
 }
 
 func LoadScanConfigFromPath(path string) (Scan, error) {
+	return loadScanConfigFromPath(path, true)
+}
+
+// LoadResolvedScanConfigFromStdin validates the discovery child configuration
+// while preserving environment values already expanded by the parent.
+func LoadResolvedScanConfigFromStdin() (Scan, error) {
+	return loadScanConfigFromPath("-", false)
+}
+
+func loadScanConfigFromPath(path string, expandEnvironment bool) (Scan, error) {
 	var ret Scan
-	if err := loadConfigFromFile1(path, &ret, cueScan); err != nil {
+	if err := loadConfigFromFile1(path, &ret, cueScan, expandEnvironment); err != nil {
 		return ret, err
 	}
 	fixContainersConfig(ret.Containers.Config)
@@ -459,7 +469,7 @@ type configPT interface {
 	*Config | *Scan
 }
 
-func loadConfigFromFile1[PT configPT](path string, pt PT, schema cue.Value) error {
+func loadConfigFromFile1[PT configPT](path string, pt PT, schema cue.Value, expandEnvironment bool) error {
 	var r io.Reader
 	if path == "-" {
 		r = os.Stdin
@@ -483,7 +493,7 @@ func loadConfigFromFile1[PT configPT](path string, pt PT, schema cue.Value) erro
 			}
 		}()
 	}
-	err := loadConfig1(r, pt, schema)
+	err := loadConfig1(r, pt, schema, expandEnvironment)
 	if err != nil {
 		var cuerr CueError
 		ok := errors.As(err, &cuerr)
@@ -541,7 +551,7 @@ func (f *Filesystem) resolvePaths(configRoot string) {
 	}
 }
 
-func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
+func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value, expandEnvironment bool) error {
 	b, err := io.ReadAll(r)
 	if err != nil {
 		return err
@@ -569,7 +579,9 @@ func loadConfig1[PT configPT](r io.Reader, pt PT, schema cue.Value) error {
 		return err
 	}
 
-	expandEnv(pt)
+	if expandEnvironment {
+		expandEnv(pt)
+	}
 	if err := defaults.Set(pt); err != nil {
 		return err
 	}

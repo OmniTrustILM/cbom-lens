@@ -37,8 +37,8 @@ Use `--verbose` or `service.verbose: true` for debug logging when needed. Debug 
 ## Repository and discovery
 
 - **Upload fails**. Check DNS, TLS, and connectivity from Lens to the base URL in `service.repository.base_url` and inspect the repository HTTP response. Confirm that the service accepts the selected CycloneDX version. Lens appends `/api/v1/bom` to the base URL.
-- **Discovery server fails to start**. Check that `service.repository`, `service.server`, and `service.core` are all configured. Confirm that the SQLite state file's parent directory exists and is writable, and that Lens can bind the configured listen address.
+- **Discovery server fails to start**. Check that `service.repository`, `service.server`, and `service.core` are all configured. Verify the shared checkpoint key and confirm that Lens can bind the configured listen address.
 - **Connector never becomes available**. Check that Lens can reach the Core API and that Core can reach the advertised Lens URL. Verify that the connector has been approved in ILM.
-- **Result is missing**. In the discovery result, look for the repository URI or an upload failure reason. A completed upload may appear in the platform CBOM inventory after its next synchronization. If the job stays in progress, check the Lens logs for a scan failure and verify that Core can poll the Lens server.
+- **Result is missing**. Check the discovery run status for the publication outcome and look for the exact revision URL under Metadata. A completed upload may appear in the platform CBOM inventory after its next synchronization. If the job stays in progress, check the Lens logs for a scan failure and verify that Core can poll the Lens server.
 
 Follow the [integration walkthrough](integration-ilm.md#run-a-discovery-from-ilm-core) to check startup, routing, and the upload flow.
