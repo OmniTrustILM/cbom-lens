@@ -145,16 +145,18 @@ jobs:
         run: go mod verify
 
       - name: Test discovery process cancellation on Windows
-        run: go test -mod=readonly -run '^TestDiscoveryCancellationStopsDescendant$' ./cmd/cbom-lens
+        run: go test -mod=readonly -covermode=atomic '-coverprofile=coverage.discovery-windows.out' -run '^TestDiscoveryCancellationStopsDescendant$' ./cmd/cbom-lens
 
       - name: Test Windows helper permissions with coverage
         run: go test -covermode=atomic '-coverprofile=coverage.windows.out' ./internal/bundledopenssl
 
-      - name: Upload Windows helper coverage report
+      - name: Upload Windows coverage reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-windows-report
-          path: coverage.windows.out
+          path: |
+            coverage.windows.out
+            coverage.discovery-windows.out
           if-no-files-found: error
 
       - name: Build with coverage
