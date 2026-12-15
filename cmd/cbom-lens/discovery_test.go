@@ -75,15 +75,17 @@ func TestDiscoveryCancellationStopsDescendant(t *testing.T) {
 
 	read, write, err := os.Pipe()
 	require.NoError(t, err)
-	defer func() {
-		_ = read.Close()
-		_ = write.Close()
-	}()
+	defer func() { _ = read.Close() }()
 
 	cmd := exec.CommandContext(ctx, os.Args[0], discoveryTestProcess)
 	cmd.Stdout = write
 	done := make(chan error, 1)
-	go func() { done <- runDiscoveryScanProcess(cmd) }()
+	go func() {
+		err := runDiscoveryScanProcess(cmd)
+		// Close the writer on the same goroutine that starts the process.
+		_ = write.Close()
+		done <- err
+	}()
 
 	reader := bufio.NewReader(read)
 	started := make(chan string, 1)
@@ -116,21 +118,20 @@ func TestDiscoveryCancellationStopsDescendant(t *testing.T) {
 		t.Fatal("descendant did not start")
 	}
 
-	// The driver may exit before its descendant, which holds this pipe open.
-	// EOF proves the descendant's descriptor also closed after cancellation.
-	require.NoError(t, write.Close())
 	cancel()
-	select {
-	case err := <-exited:
-		require.ErrorIs(t, err, io.EOF)
-	case <-timeout.C:
-		t.Fatal("descendant survived scan cancellation")
-	}
 	select {
 	case err := <-done:
 		require.Error(t, err)
 	case <-timeout.C:
 		t.Fatal("scan driver did not exit after cancellation")
+	}
+	// The driver may exit before its descendant, which holds this pipe open.
+	// EOF proves the descendant's descriptor also closed after cancellation.
+	select {
+	case err := <-exited:
+		require.ErrorIs(t, err, io.EOF)
+	case <-timeout.C:
+		t.Fatal("descendant survived scan cancellation")
 	}
 }
 
