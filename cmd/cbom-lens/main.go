@@ -110,6 +110,9 @@ func doScan(cmd *cobra.Command, args []string) error {
 		if configPath != "-" {
 			return errors.New("--resolved-config requires --config -")
 		}
+		if err := enterDiscoveryScanJob(); err != nil {
+			return errors.New("cannot join the discovery scan job")
+		}
 		config, err = model.LoadResolvedScanConfigFromStdin()
 	} else {
 		config, err = model.LoadScanConfigFromPath(configPath)

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -15,8 +16,11 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -30,14 +34,104 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const (
+	discoveryTestProcess    = "discovery-cancellation-test-process"
+	discoveryTestDescendant = "discovery-cancellation-test-descendant"
+)
+
 // A discovery scan launches the same executable in scanner mode. Let the
 // test executable exercise that entry point when invoked as the scan child.
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == "_scan" {
-		main()
-		return
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "_scan":
+			main()
+			return
+		case discoveryTestProcess:
+			if err := enterDiscoveryScanJob(); err != nil {
+				os.Exit(1)
+			}
+			child := exec.Command(os.Args[0], discoveryTestDescendant)
+			child.Stdout = os.Stdout
+			if err := child.Run(); err != nil {
+				os.Exit(1)
+			}
+			return
+		case discoveryTestDescendant:
+			_, _ = fmt.Fprintln(os.Stdout, os.Getpid())
+			time.Sleep(30 * time.Second)
+			return
+		}
 	}
 	os.Exit(m.Run())
+}
+
+func TestDiscoveryCancellationStopsDescendant(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip("process tree cancellation is tested on supported release platforms")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	read, write, err := os.Pipe()
+	require.NoError(t, err)
+	defer func() {
+		_ = read.Close()
+		_ = write.Close()
+	}()
+
+	cmd := exec.CommandContext(ctx, os.Args[0], discoveryTestProcess)
+	cmd.Stdout = write
+	done := make(chan error, 1)
+	go func() { done <- runDiscoveryScanProcess(cmd) }()
+
+	reader := bufio.NewReader(read)
+	started := make(chan string, 1)
+	exited := make(chan error, 1)
+	go func() {
+		line, _ := reader.ReadString('\n')
+		started <- line
+		_, err := reader.ReadByte()
+		exited <- err
+	}()
+
+	timeout := time.NewTimer(10 * time.Second)
+	defer timeout.Stop()
+	select {
+	case line := <-started:
+		pid, err := strconv.Atoi(strings.TrimSpace(line))
+		require.NoError(t, err)
+		require.Positive(t, pid)
+		child, err := os.FindProcess(pid)
+		require.NoError(t, err)
+		defer func() {
+			if t.Failed() {
+				_ = child.Kill()
+			}
+			_ = child.Release()
+		}()
+	case err := <-done:
+		t.Fatalf("scan process exited before starting the descendant: %v", err)
+	case <-timeout.C:
+		t.Fatal("descendant did not start")
+	}
+
+	// The driver may exit before its descendant, which holds this pipe open.
+	// EOF proves the descendant's descriptor also closed after cancellation.
+	require.NoError(t, write.Close())
+	cancel()
+	select {
+	case err := <-exited:
+		require.ErrorIs(t, err, io.EOF)
+	case <-timeout.C:
+		t.Fatal("descendant survived scan cancellation")
+	}
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-timeout.C:
+		t.Fatal("scan driver did not exit after cancellation")
+	}
 }
 
 func TestDiscoveryRunRegistersAndPublishesUsingV2(t *testing.T) {

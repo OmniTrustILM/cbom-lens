@@ -61,7 +61,7 @@ func executeFullDiscoveryScan(ctx context.Context, scan model.Scan) ([]byte, err
 	cmd.WaitDelay = 200 * time.Millisecond
 	var output discoveryDocumentBuffer
 	cmd.Stdout = &output
-	if err := cmd.Run(); err != nil {
+	if err := runDiscoveryScanProcess(cmd); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
