@@ -272,7 +272,7 @@ func TestWireCheckpointAndPublicationRecovery(t *testing.T) {
 			f.documents[link.Path+"?version=2"] = document(version, "later")
 			resp, err := second.repo.client.Get(link.String())
 			require.NoError(t, err)
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			saved, err := io.ReadAll(resp.Body)
 			require.NoError(t, err)
 			require.Contains(t, string(saved), "synthetic")

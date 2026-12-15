@@ -144,6 +144,9 @@ jobs:
       - name: Verify dependencies
         run: go mod verify
 
+      - name: Test discovery process cancellation on Windows
+        run: go test -mod=readonly -run '^TestDiscoveryCancellationStopsDescendant$' ./cmd/cbom-lens
+
       - name: Test Windows helper permissions with coverage
         run: go test -covermode=atomic '-coverprofile=coverage.windows.out' ./internal/bundledopenssl
 

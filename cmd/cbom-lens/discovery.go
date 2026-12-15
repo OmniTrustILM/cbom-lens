@@ -69,7 +69,7 @@ func runDiscovery(ctx context.Context, cfg model.Service, scan model.Scan) error
 		if err != nil {
 			return errors.New("cannot open the discovery CBOM output directory")
 		}
-		defer root.Close()
+		defer func() { _ = root.Close() }()
 		options.CopyPublished = func(ctx context.Context, serial string, document []byte) error {
 			return copyDiscoveryRevision(ctx, root, serial, document)
 		}
@@ -182,14 +182,14 @@ func registerDiscovery(ctx context.Context, core, advertised *url.URL) error {
 	if err != nil {
 		return errors.New("cannot reach Core for discovery registration")
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusOK {
 		return nil
 	}
 	if response.StatusCode == http.StatusConflict && alreadyRegisteredDiscovery(response.Body, data) {
 		return nil
 	}
-	return fmt.Errorf("Core rejected discovery registration (HTTP %d)", response.StatusCode)
+	return fmt.Errorf("discovery registration rejected by Core (HTTP %d)", response.StatusCode)
 }
 
 func alreadyRegisteredDiscovery(body io.Reader, data discoveryRegistration) bool {
@@ -210,7 +210,7 @@ func copyDiscoveryRevision(ctx context.Context, root *os.Root, serial string, do
 	}
 	target := "cbom-lens-" + strings.TrimPrefix(serial, "urn:uuid:") + "-1.json"
 	temporary := ".cbom-lens-" + uuid.NewString()
-	defer root.Remove(temporary)
+	defer func() { _ = root.Remove(temporary) }()
 	if err := root.WriteFile(temporary, document, 0600); err != nil {
 		return err
 	}

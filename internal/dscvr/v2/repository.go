@@ -63,7 +63,7 @@ func (r *repository) get(ctx context.Context, serial string) ([]byte, error) {
 	if err != nil {
 		return nil, errRepositoryRetry
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	switch {
 	case resp.StatusCode == http.StatusNotFound:

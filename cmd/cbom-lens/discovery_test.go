@@ -229,7 +229,7 @@ cbom:
 			revision := metadata["content"].([]any)[0].(map[string]any)["data"].(string)
 			res, err := http.Get(revision)
 			require.NoError(t, err)
-			defer res.Body.Close()
+			defer func() { _ = res.Body.Close() }()
 			require.Equal(t, http.StatusOK, res.StatusCode)
 			raw, err := io.ReadAll(res.Body)
 			require.NoError(t, err)
@@ -323,7 +323,7 @@ func validateDiscoveryEndpoints(ctx context.Context, address string) error {
 		if err != nil {
 			return nil, err
 		}
-		defer response.Body.Close()
+		defer func() { _ = response.Body.Close() }()
 		if response.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("advertised %s returned HTTP %d", path, response.StatusCode)
 		}
@@ -380,7 +380,7 @@ func discoveryTestPost(t *testing.T, url string, attributes map[string]any, code
 	require.NoError(t, err)
 	response, err := http.Post(url, "application/json", bytes.NewReader(raw))
 	require.NoError(t, err)
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	body, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
 	require.Equal(t, code, response.StatusCode, "%s", body)

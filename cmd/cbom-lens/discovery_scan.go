@@ -221,7 +221,7 @@ func scanObservationWindow(ctx context.Context, scan model.Scan, since, until ti
 
 func discoverySourceIdentity(ctx context.Context, scan model.Scan) (string, error) {
 	digest := sha256.New()
-	fmt.Fprintf(digest, "%q\n", version)
+	_, _ = fmt.Fprintf(digest, "%q\n", version)
 	hostBound, err := discoveryUsesLocalSources(scan)
 	if err != nil {
 		return "", err
@@ -231,14 +231,14 @@ func discoverySourceIdentity(ctx context.Context, scan model.Scan) (string, erro
 		if err != nil || host == "" {
 			return "", errors.New("cannot identify the local scan host")
 		}
-		fmt.Fprintf(digest, "%q\n", host)
+		_, _ = fmt.Fprintf(digest, "%q\n", host)
 	}
 	if discoveryUsesWorkingDirectory(scan) {
 		dir, err := os.Getwd()
 		if err != nil {
 			return "", errors.New("cannot identify the scan working directory")
 		}
-		fmt.Fprintf(digest, "%q\n", dir)
+		_, _ = fmt.Fprintf(digest, "%q\n", dir)
 	}
 	if scan.ExternalObservations != nil {
 		for _, path := range scan.ExternalObservations.Paths {
@@ -316,7 +316,7 @@ func hashDiscoveryObservation(ctx context.Context, path string) ([]byte, error) 
 	if reason != "" {
 		return nil, errors.New("cannot open the discovery observation file")
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	digest := sha256.New()
 	const maxObservationBytes = 1 << 20
 	count, err := io.Copy(digest, io.LimitReader(discoveryInputReader{ctx: ctx, Reader: file}, maxObservationBytes+1))
