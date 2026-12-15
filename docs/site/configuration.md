@@ -60,7 +60,7 @@ See [Scanning sources](scanning-sources.md#configure-a-scan) for examples and [c
 | `schedule.cron`, `schedule.duration` | Set one string in timer mode. See [schedule syntax](scanning-modes.md#timer-mode). |
 | `server.addr` | Listen address, either `IP:port` or `:port`. Required in discovery mode. |
 | `server.base_url` | HTTP or HTTPS URL at which ILM Core can reach Lens. Required in discovery mode. |
-| `server.state_file` | SQLite state file. Defaults to `./cbom-lens-state-file` when omitted. A relative path uses the process working directory. |
+| `server.state_file` | Accepted for compatibility with existing configurations. Discovery Provider v2 keeps its checkpoints in Core and ignores this field. |
 | `core.base_url` | ILM Core API base URL, starting with `http://` or `https://`. Required in discovery mode. |
 
 The [integration guide](integration-ilm.md) shows a full discovery configuration.
@@ -68,7 +68,7 @@ The [integration guide](integration-ilm.md) shows a full discovery configuration
 ### Output destinations
 
 - When both `service.dir` and `service.repository` are omitted, Lens writes the CBOM to stdout. For manual scans you can redirect it to a JSON file.
-- With `service.dir`, Lens writes `cbom-lens-<timestamp>.json` inside the configured directory. Create it before starting Lens and give the process permission to write there.
+- With `service.dir`, Lens writes `cbom-lens-<timestamp>.json` for manual and timer scans, or `cbom-lens-<serial UUID>-<version>.json` for a published discovery revision. Create the directory before starting Lens and give the process permission to write there.
 - With `service.repository.base_url`, Lens uploads the CBOM. Set `service.dir` as well for a local copy. When either destination is configured, stdout is no longer the CBOM destination.
 
 ## Filesystem paths

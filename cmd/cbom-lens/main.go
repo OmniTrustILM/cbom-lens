@@ -7,13 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"github.com/OmniTrustILM/cbom-lens/internal/dscvr"
 	"github.com/OmniTrustILM/cbom-lens/internal/log"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 	"github.com/OmniTrustILM/cbom-lens/internal/service"
@@ -22,8 +19,6 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
-
-const defaultHttpServerGracefulPeriod = 5 * time.Second
 
 var (
 	userConfigPath string // /default/config/path/cbom-lens on given OS
@@ -117,20 +112,7 @@ func doScan(cmd *cobra.Command, args []string) error {
 		if fallbackErr != nil {
 			return fmt.Errorf("loading config fail: %w", errors.Join(err, fallbackErr))
 		}
-		config = model.Scan{
-			Version:      0,
-			Filesystem:   serviceConfig.Filesystem,
-			Containers:   serviceConfig.Containers,
-			Ports:        serviceConfig.Ports,
-			IKEv2:        serviceConfig.IKEv2,
-			Registry:     serviceConfig.Registry,
-			TLSRecords:   serviceConfig.TLSRecords,
-			ApplianceTLS: serviceConfig.ApplianceTLS,
-			Service:      serviceConfig.Service.ServiceFields,
-			CBOM:         serviceConfig.CBOM,
-
-			ExternalObservations: serviceConfig.ExternalObservations,
-		}
+		config = scanConfig(serviceConfig)
 	}
 
 	// --verbose has a precedence over config file
@@ -178,103 +160,42 @@ func doRun(cmd *cobra.Command, args []string) error {
 	)
 	ctx = log.ContextAttrs(ctx, attrs)
 
+	scan := scanConfig(config)
+	scan.Service.Verbose = flagVerbose || scan.Service.Verbose
+	if config.Service.Mode == model.ServiceModeDiscovery {
+		return runDiscovery(ctx, config.Service, scan)
+	}
+
 	supervisor, err := service.NewSupervisor(ctx, config)
 	if err != nil {
 		return err
 	}
-
-	var dscvrSrv *dscvr.Server
-	if config.Service.Mode == model.ServiceModeDiscovery {
-		if dscvrSrv, err = configureDiscovery(ctx, config, supervisor, configPath); err != nil {
-			return err
-		}
-	}
-
 	errChan := make(chan error, 1)
 	go func() {
 		defer close(errChan)
 		errChan <- supervisor.Do(ctx)
 	}()
-	supervisor.AddJob(ctx, configPath, model.Scan{
-		Version:      0,
-		Filesystem:   config.Filesystem,
-		Containers:   config.Containers,
-		Ports:        config.Ports,
-		IKEv2:        config.IKEv2,
-		Registry:     config.Registry,
-		TLSRecords:   config.TLSRecords,
-		ApplianceTLS: config.ApplianceTLS,
-		Service: model.ServiceFields{
-			Verbose: flagVerbose || config.Service.Verbose,
-			Log:     config.Service.Log,
-		},
-		CBOM:                 config.CBOM,
-		ExternalObservations: config.ExternalObservations,
-	})
-
-	var discoveryHttp *http.Server
-	switch config.Service.Mode {
-	case model.ServiceModeManual:
+	supervisor.AddJob(ctx, configPath, scan)
+	if config.Service.Mode == model.ServiceModeManual {
 		supervisor.Start("**")
-
-	case model.ServiceModeDiscovery:
-		discoveryHttp = &http.Server{
-			Addr:    config.Service.Server.Addr.String(),
-			Handler: dscvrSrv.Handler(),
-		}
-
-		go func() {
-			slog.InfoContext(ctx, "Starting http server.", slog.String("addr", config.Service.Server.Addr.String()))
-			if err := discoveryHttp.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				slog.Error("`ListenAndServe()` failed.", slog.String("error", err.Error()))
-			}
-		}()
-		if err := dscvrSrv.RegisterConnector(ctx); err != nil {
-			return err
-		}
 	}
-
-	retErr := <-errChan
-
-	if discoveryHttp != nil {
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), defaultHttpServerGracefulPeriod)
-		defer shutdownCancel()
-
-		if err := discoveryHttp.Shutdown(shutdownCtx); err != nil {
-			slog.InfoContext(ctx, "Discovery server shutdown error.", slog.String("error", err.Error()))
-		} else {
-			slog.InfoContext(ctx, "Discovery server shutdown gracefully.")
-		}
-	}
-	if dscvrSrv != nil {
-		dscvrSrv.Close(ctx)
-	}
-
-	return retErr
+	return <-errChan
 }
 
-func configureDiscovery(ctx context.Context, config model.Config, supervisor *service.Supervisor, jobName string) (*dscvr.Server, error) {
-	server, err := dscvr.New(ctx, config.Service, supervisor, jobName)
-	if err != nil {
-		return nil, err
+func scanConfig(cfg model.Config) model.Scan {
+	return model.Scan{
+		Version:              cfg.Version,
+		Filesystem:           cfg.Filesystem,
+		Containers:           cfg.Containers,
+		Ports:                cfg.Ports,
+		IKEv2:                cfg.IKEv2,
+		Registry:             cfg.Registry,
+		TLSRecords:           cfg.TLSRecords,
+		ApplianceTLS:         cfg.ApplianceTLS,
+		Service:              cfg.Service.ServiceFields,
+		CBOM:                 cfg.CBOM,
+		ExternalObservations: cfg.ExternalObservations,
 	}
-
-	var uploaders []model.Uploader
-	if config.Service.Dir != "" {
-		uploader, err := service.NewOSRootUploader(config.Service.Dir)
-		if err != nil {
-			return nil, err
-		}
-		uploaders = append(uploaders, uploader)
-	}
-	bomUploader, err := service.NewBOMRepoUploader(config.Service.Repository.URL, config.CBOM.Version)
-	if err != nil {
-		return nil, err
-	}
-	bomUploader = bomUploader.WithUploadCallback(server.UploadedCallback)
-	uploaders = append(uploaders, bomUploader)
-	supervisor.WithUploaders(ctx, uploaders...)
-	return server, nil
 }
 
 func loadConfig(_ *cobra.Command, _ []string) (model.Config, error) {
