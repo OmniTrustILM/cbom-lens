@@ -383,15 +383,21 @@ func (p *Provider) canInterrupt(ctx context.Context, req *mdl.DiscoveryRunReques
 	if cp.Outcome != "" {
 		return discovery.ErrPastPointOfNoReturn
 	}
-	if !cp.Until.IsZero() {
-		document, err := p.repo.get(ctx, cp.serial())
-		if err == nil {
-			if _, ok := p.verifyPublication(cp, document, scan.CBOM.Version); ok {
-				return discovery.ErrPastPointOfNoReturn
-			}
-		}
+	if cp.Until.IsZero() {
+		return nil
 	}
-	return nil
+
+	document, err := p.repo.get(ctx, cp.serial())
+	switch {
+	case errors.Is(err, errRevisionMissing):
+		return nil
+	case err != nil:
+		return discovery.ErrBusy
+	}
+	if _, ok := p.verifyPublication(cp, document, scan.CBOM.Version); !ok {
+		return invalid(revisionConflictMessage)
+	}
+	return discovery.ErrPastPointOfNoReturn
 }
 
 func invalid(detail string) error {

@@ -281,6 +281,60 @@ func TestWireCheckpointAndPublicationRecovery(t *testing.T) {
 	}
 }
 
+func TestWireInterruptionRequiresKnownRepositoryState(t *testing.T) {
+	for _, action := range []struct {
+		name    string
+		success int
+	}{
+		{"stop", http.StatusOK},
+		{"cancel", http.StatusNoContent},
+	} {
+		t.Run(action.name, func(t *testing.T) {
+			f := &repoFixture{documents: make(map[string][]byte), dropAck: true}
+			p := testProvider(t, f, func(context.Context, model.Scan, Window) (ScanResult, error) {
+				return ScanResult{Document: document("1.7", "synthetic"), Outcome: OutcomeComplete}, nil
+			})
+			h, err := p.Handler()
+			require.NoError(t, err)
+			init := initiateRequest(runID)
+			initial, err := p.Initiate(t.Context(), init)
+			require.NoError(t, err)
+			req := runRequest(init, initial.Checkpoint)
+			interrupt := func(status int) *httptest.ResponseRecorder {
+				t.Helper()
+				w := request(t, h, apiPath+action.name, req)
+				require.Equal(t, status, w.Code, w.Body.String())
+				return w
+			}
+
+			// An initial checkpoint cannot have published a revision.
+			f.getStatus = http.StatusServiceUnavailable
+			interrupt(action.success)
+			pending := decodeResponse[mdl.DiscoveryResultsResponseDto](t, request(t, h, apiPath+"results", drain(req)), http.StatusOK)
+			req.Checkpoint = pending.Checkpoint
+			f.getStatus = 0
+			interrupt(action.success)
+
+			// The repository commits the revision and then loses the acknowledgment.
+			require.Equal(t, http.StatusServiceUnavailable, request(t, h, apiPath+"results", drain(req)).Code)
+			require.Equal(t, 1, f.posts)
+			interrupt(http.StatusServiceUnavailable)
+			f.getStatus = http.StatusForbidden
+			interrupt(http.StatusServiceUnavailable)
+			f.getStatus = 0
+			w := interrupt(http.StatusUnprocessableEntity)
+			require.Contains(t, w.Body.String(), discovery.ErrPastPointOfNoReturn.ErrorCode)
+
+			for key := range f.documents {
+				f.documents[key] = document("1.7", "unauthenticated revision")
+			}
+			w = interrupt(http.StatusUnprocessableEntity)
+			require.Contains(t, w.Body.String(), revisionConflictMessage)
+			require.NotContains(t, w.Body.String(), discovery.ErrPastPointOfNoReturn.ErrorCode)
+		})
+	}
+}
+
 func TestDiscoveryRejectsNonReplayableRequests(t *testing.T) {
 	f := &repoFixture{documents: make(map[string][]byte)}
 	p := testProvider(t, f, func(context.Context, model.Scan, Window) (ScanResult, error) {
