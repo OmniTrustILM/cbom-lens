@@ -23,8 +23,9 @@ import (
 var (
 	userConfigPath string // /default/config/path/cbom-lens on given OS
 
-	flagConfigFilePath string // value of --config flag
-	flagVerbose        bool   // value of --verbose flag
+	flagConfigFilePath     string // value of --config flag
+	flagVerbose            bool   // value of --verbose flag
+	flagResolvedScanConfig bool
 )
 
 var rootCmd = &cobra.Command{
@@ -76,6 +77,7 @@ func main() {
 	rootCmd.AddCommand(newEnrichCommand())
 	rootCmd.AddCommand(newImportObservationsCommand())
 	rootCmd.AddCommand(newObserveTLSCommand())
+	scanCmd.Flags().BoolVar(&flagResolvedScanConfig, "resolved-config", false, "Read an already resolved scan configuration from stdin")
 	rootCmd.AddCommand(scanCmd)
 	rootCmd.AddCommand(versionCmd, newCapabilitiesCommand(standardCapabilities()))
 
@@ -102,7 +104,16 @@ func doScan(cmd *cobra.Command, args []string) error {
 		ctx = initDoScanLog(ctx, flagVerbose)
 	}
 
-	config, err := model.LoadScanConfigFromPath(configPath)
+	var config model.Scan
+	var err error
+	if flagResolvedScanConfig {
+		if configPath != "-" {
+			return errors.New("--resolved-config requires --config -")
+		}
+		config, err = model.LoadResolvedScanConfigFromStdin()
+	} else {
+		config, err = model.LoadScanConfigFromPath(configPath)
+	}
 	if err != nil {
 		if configPath == "-" {
 			return fmt.Errorf("loading config: %w", err)

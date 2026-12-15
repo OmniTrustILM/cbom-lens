@@ -51,7 +51,7 @@ func executeFullDiscoveryScan(ctx context.Context, scan model.Scan) ([]byte, err
 	}
 	// Reuse the normal scanner in an isolated child so the work slice can
 	// cancel the scan without depending on individual detectors.
-	cmd := exec.CommandContext(ctx, executable, "_scan", "--config", "-")
+	cmd := exec.CommandContext(ctx, executable, "_scan", "--config", "-", "--resolved-config")
 	cmd.Stdin = bytes.NewReader(raw)
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(item string) bool {
 		name, _, _ := strings.Cut(item, "=")

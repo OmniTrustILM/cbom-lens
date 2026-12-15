@@ -422,6 +422,29 @@ func TestDiscoveryFullScanner(t *testing.T) {
 	require.EqualError(t, err, "scan subprocess failed")
 }
 
+func TestDiscoveryFullScannerPreservesResolvedPath(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "source-$CBOM_LENS_TEST_LITERAL")
+	require.NoError(t, os.Mkdir(root, 0700))
+	fixture, err := os.ReadFile("../../testing/quality_corpus/testdata/filesystem/shared.pem")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "fixture.pem"), fixture, 0600))
+	t.Setenv("CBOM_LENS_TEST_SOURCE", root)
+	t.Setenv("CBOM_LENS_TEST_LITERAL", "different-directory")
+	scan, err := model.LoadScanConfig(strings.NewReader(`version: 0
+filesystem:
+  enabled: true
+  paths: ["${CBOM_LENS_TEST_SOURCE}"]
+  detectors: [pem]
+`))
+	require.NoError(t, err)
+	require.Equal(t, []string{root}, scan.Filesystem.Paths)
+
+	result, err := executeDiscoveryScan(t.Context(), scan, dscvrv2.Window{})
+	require.NoError(t, err)
+	require.Equal(t, dscvrv2.OutcomeComplete, result.Outcome)
+	require.Contains(t, string(result.Document), `"assetType": "certificate"`)
+}
+
 func TestDiscoverySourceScopes(t *testing.T) {
 	absolute, err := filepath.Abs("fixture")
 	require.NoError(t, err)
