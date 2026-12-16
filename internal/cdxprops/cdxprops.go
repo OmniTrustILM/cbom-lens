@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
+	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops/ilm"
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 	"github.com/OmniTrustILM/cbom-lens/internal/model/cbom"
 )
@@ -294,18 +295,29 @@ func (c Converter) ImplementationPlatform() cdx.ImplementationPlatform {
 	return c.implementationPlatform
 }
 
-// BOMRefHash generates a unique BOM reference for components that lack inherent
-// identification (e.g., crypto/algorithm, crypto/hash). The reference is computed
-// by hashing the JSON representation of the component itself (with BOMRef cleared)
-// and formatting it as "name@hash". This ensures deterministic, collision-resistant
-// identifiers for components defined solely by their properties.
+// BOMRefHash hashes the component JSON without its reference and evidence.
+// Algorithm references also omit optional ILM family and size metadata.
 func (c Converter) BOMRefHash(compo *cdx.Component, name string) {
 	if compo == nil {
 		return
 	}
-	compo.BOMRef = ""
-	compo.Evidence = nil
-	b, _ := json.Marshal(compo)
+	identity := *compo
+	identity.BOMRef = ""
+	identity.Evidence = nil
+	if cp := identity.CryptoProperties; cp != nil && cp.AssetType == cdx.CryptoAssetTypeAlgorithm &&
+		identity.Properties != nil && len(*identity.Properties) != 0 {
+		var properties []cdx.Property
+		for _, property := range *identity.Properties {
+			if !ilm.IsAlgorithmMetadata(property.Name) {
+				properties = append(properties, property)
+			}
+		}
+		identity.Properties = nil
+		if len(properties) != 0 {
+			identity.Properties = &properties
+		}
+	}
+	b, _ := json.Marshal(&identity)
 	h := c.bomRefHasher(b)
 	compo.BOMRef = name + "@" + h
 }

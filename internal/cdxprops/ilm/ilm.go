@@ -32,6 +32,18 @@ const (
 	AlgorithmCiphertextSize = "ilm:component:algorithm:pqc:ciphertext_size"
 )
 
+// IsAlgorithmMetadata reports whether a property describes an algorithm without
+// contributing to its identity.
+func IsAlgorithmMetadata(name string) bool {
+	switch name {
+	case SignatureAlgorithmFamily, AlgorithmPrivateKeySize, AlgorithmPublicKeySize,
+		AlgorithmSignatureSize, AlgorithmCiphertextSize:
+		return true
+	default:
+		return false
+	}
+}
+
 func CertificateProperties(
 	source string,
 	cert *x509.Certificate,

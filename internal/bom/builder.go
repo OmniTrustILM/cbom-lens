@@ -152,8 +152,9 @@ func (b *Builder) WithSerial(f func() string) *Builder {
 // of a bom-ref does not replace the component already held -- what the second
 // detection knows and the first does not is merged into it explicitly, which
 // includes its evidence occurrences, its related-crypto-material format, its
-// certificate source_format, and the suites and references of a port TLS
-// protocol shared by multiple endpoints in CycloneDX 1.6. Two detections
+// certificate source_format, ILM algorithm metadata, and the suites and
+// references of a port TLS protocol shared by multiple endpoints in CycloneDX
+// 1.6. Two detections
 // naming one ref also describe the same asset's dependency edges, so
 // mergeDependsOn unions them and sorts the result.
 // That sentence used to read "first ref wins", which cost a certificate its edge
@@ -254,6 +255,7 @@ func (b *Builder) appendDetection(ctx context.Context, detection model.Detection
 			mergeRelatedCryptoMaterialFormat(ctx, stored, &compo)
 			mergeCertificateFileExtension(stored, &compo)
 			mergeCertificateSourceFormat(ctx, stored, &compo)
+			mergeAlgorithmMetadata(stored, &compo)
 			b.mergeTLS16(detection.Type, stored, &compo)
 			continue
 		}
@@ -917,6 +919,30 @@ func mergeRelatedCryptoMaterialFormat(ctx context.Context, stored, incoming *cdx
 		"kept", kept,
 		"discarded", discarded)
 	props.Format = kept
+}
+
+// mergeAlgorithmMetadata keeps family and size metadata from all detections
+// sharing an algorithm reference. Allocate a new slice to preserve the inputs.
+func mergeAlgorithmMetadata(stored, incoming *cdx.Component) {
+	if stored.CryptoProperties == nil || stored.CryptoProperties.AssetType != cdx.CryptoAssetTypeAlgorithm ||
+		incoming.CryptoProperties == nil || incoming.CryptoProperties.AssetType != cdx.CryptoAssetTypeAlgorithm ||
+		incoming.Properties == nil {
+		return
+	}
+	var properties []cdx.Property
+	if stored.Properties != nil {
+		properties = *stored.Properties
+	}
+	var added []cdx.Property
+	for _, property := range *incoming.Properties {
+		if ilm.IsAlgorithmMetadata(property.Name) && !slices.Contains(properties, property) && !slices.Contains(added, property) {
+			added = append(added, property)
+		}
+	}
+	if len(added) > 0 {
+		merged := slices.Concat(properties, added)
+		stored.Properties = &merged
+	}
 }
 
 // mergeCertificateFileExtension keeps the smallest observed nonempty extension.
