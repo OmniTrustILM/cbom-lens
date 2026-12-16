@@ -89,7 +89,11 @@ func TestLensContainerCoverage(t *testing.T) {
 				failed := report.Sources[i]
 				require.Equal(t, stats.SourceContainerImage, failed.Kind)
 				require.Equal(t, stats.OutcomeFailed, failed.Outcome)
-				require.Equal(t, []stats.CoverageReason{stats.ReasonUnavailable}, failed.Reasons)
+				reasons := []stats.CoverageReason{stats.ReasonUnavailable}
+				if i == 2 {
+					reasons = []stats.CoverageReason{stats.ReasonImageUnreadable, stats.ReasonUnavailable}
+				}
+				require.Equal(t, reasons, failed.Reasons)
 				require.Equal(t, stats.CoverageCounts{Inspected: zero, Excluded: zero}, failed.Counts)
 				require.Equal(t, stats.StateNo, failed.Analyses[0].Executed)
 				require.Nil(t, failed.Analyses[0].Findings)

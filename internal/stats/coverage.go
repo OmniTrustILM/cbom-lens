@@ -72,6 +72,8 @@ const (
 	ReasonCancelled             CoverageReason = "cancelled"
 	ReasonReadError             CoverageReason = "read_error"
 	ReasonRootUnreadable        CoverageReason = "root_unreadable"
+	ReasonInputUnreadable       CoverageReason = "input_unreadable"
+	ReasonImageUnreadable       CoverageReason = "image_unreadable"
 	ReasonDepthLimit            CoverageReason = "depth_limit"
 	ReasonUnsupported           CoverageReason = "unsupported"
 	ReasonSampling              CoverageReason = "sampling"
@@ -380,7 +382,8 @@ func coverageReasons(input []CoverageReason) []CoverageReason {
 	for _, reason := range input {
 		reason = coverageValue(reason, ReasonUnknown, ReasonFilter, ReasonDisabled, ReasonPermissionDenied,
 			ReasonSizeLimit, ReasonUnavailable, ReasonTimeout, ReasonEarlierMatch, ReasonCapabilityUnavailable,
-			ReasonCancelled, ReasonReadError, ReasonRootUnreadable, ReasonDepthLimit, ReasonUnsupported, ReasonSampling, ReasonRetention)
+			ReasonCancelled, ReasonReadError, ReasonRootUnreadable, ReasonInputUnreadable, ReasonImageUnreadable, ReasonDepthLimit,
+			ReasonUnsupported, ReasonSampling, ReasonRetention)
 		if !slices.Contains(reasons, reason) {
 			reasons = append(reasons, reason)
 		}

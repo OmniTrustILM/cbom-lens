@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -24,8 +25,12 @@ func TestWireDiscoveryCoverage(t *testing.T) {
 		unknownTCP   = `{"kind":"network","scope":"network_target","outcome":"unknown","counts":{"failed":null}}`
 		failedIKEv2  = `{"kind":"ikev2","scope":"network_target","outcome":"unknown","counts":{"considered":1,"inspected":0,"failed":1},"reasons":["timeout"]}`
 		unknownIKEv2 = `{"kind":"ikev2","scope":"network_target","outcome":"unknown","counts":{"considered":1,"inspected":0,"failed":null}}`
+		missingTLS   = `{"kind":"observation","scope":"observation_window","outcome":"failed","reasons":["unavailable","input_unreadable"]}`
+		malformedTLS = `{"kind":"observation","scope":"observation_window","outcome":"failed","reasons":["read_error"]}`
 		listeners    = `[{"name":"listener-one","endpoints":["tls://127.0.0.1:60522"]},{"name":"listener-two","endpoints":["tls://127.0.0.1:60523"]}]`
 	)
+	missingRoot, err := filepath.Abs("missing")
+	require.NoError(t, err)
 	for _, version := range []string{"1.6", "1.7"} {
 		t.Run(version, func(t *testing.T) {
 			for _, tc := range []struct {
@@ -43,6 +48,8 @@ func TestWireDiscoveryCoverage(t *testing.T) {
 				{"known failure and unknown TCP", []string{completeRoot, failedRoot, failedRoot, unknownTCP}, OutcomePartial, listeners, 1, true},
 				{"known failed IKEv2 target", []string{completeRoot, failedIKEv2}, OutcomePartial, "[]", 1, false},
 				{"unknown IKEv2 coverage", []string{completeRoot, unknownIKEv2}, OutcomePartial, "[]", 0, true},
+				{"configured TLS record input unavailable", []string{completeRoot, missingTLS}, OutcomePartial, "[]", 1, false},
+				{"readable TLS record input with malformed content", []string{completeRoot, malformedTLS}, OutcomePartial, "[]", 0, true},
 				{"complete file-only", []string{completeRoot}, OutcomeComplete, "[]", 0, false},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
@@ -57,8 +64,9 @@ func TestWireDiscoveryCoverage(t *testing.T) {
 					p.cfg.DefaultScan.CBOM.Version = version
 					p.cfg.DefaultScan.Filesystem = model.Filesystem{
 						Enabled: true,
-						Roots:   []model.FilesystemRoot{{Path: "valid"}, {Path: "missing"}, {Path: "./missing"}},
+						Roots:   []model.FilesystemRoot{{Path: "valid"}, {Path: "missing"}, {Path: missingRoot}},
 					}
+					p.cfg.DefaultScan.TLSRecords = &model.TLSRecords{Path: "records"}
 					p.cfg.DefaultScan.IKEv2 = &model.IKEv2{Targets: []string{"192.0.2.1", "192.0.2.1:500"}}
 					req := prepare(t, p, initiateRequest(runID))
 					h, err := p.Handler()
@@ -111,4 +119,14 @@ func TestPublishedCompletionPreservesExternalCoverageGap(t *testing.T) {
 	result := publishedCompletion(OutcomePartial, []byte(document), scan)
 
 	require.Equal(t, completion{Outcome: OutcomePartial, TargetsFailed: 1, CoverageIncomplete: true}, result)
+}
+
+func TestPublishedCompletionCountsImplicitRoot(t *testing.T) {
+	const coverage = `{"sources":[{"kind":"filesystem","scope":"filesystem_root","outcome":"failed","reasons":["root_unreadable","permission_denied"]}]}`
+	document := fmt.Sprintf(`{"metadata":{"properties":[{"name":"cbom-lens:scan:coverage:v1","value":%q}]}}`, coverage)
+
+	implicit := model.Scan{Filesystem: model.Filesystem{Enabled: true}}
+	require.Equal(t, completion{Outcome: OutcomePartial, TargetsFailed: 1}, publishedCompletion(OutcomePartial, []byte(document), implicit))
+	explicitEmpty := model.Scan{Filesystem: model.Filesystem{Enabled: true, Roots: []model.FilesystemRoot{}}}
+	require.Equal(t, completion{Outcome: OutcomePartial, CoverageIncomplete: true}, publishedCompletion(OutcomePartial, []byte(document), explicitEmpty))
 }
