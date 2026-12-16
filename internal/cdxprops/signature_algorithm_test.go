@@ -1,13 +1,42 @@
 package cdxprops
 
 import (
+	"crypto/x509"
 	"testing"
 
-	"crypto/x509"
 	cdx "github.com/CycloneDX/cyclonedx-go"
+	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops/cdxtest"
 	"github.com/OmniTrustILM/cbom-lens/internal/cdxprops/ilm"
 	"github.com/stretchr/testify/require"
 )
+
+func TestSignatureAlgorithmReference_RSASSAPSS(t *testing.T) {
+	t.Parallel()
+
+	const oid = "1.2.840.113549.1.1.10"
+	refs := make(map[string]string)
+	for _, tt := range []struct {
+		algorithm x509.SignatureAlgorithm
+		paramSet  string
+	}{
+		{x509.SHA256WithRSAPSS, "256"},
+		{x509.SHA384WithRSAPSS, "384"},
+	} {
+		t.Run(tt.paramSet, func(t *testing.T) {
+			cert, err := (cdxtest.CertBuilder{}).WithSignatureAlgorithm(tt.algorithm).Generate()
+			require.NoError(t, err)
+			baseline, _ := NewConverter().signatureAlgorithmComponents(t.Context(), cert.Cert.SignatureAlgorithm, cert.Der)
+			extended, _ := NewConverter().WithIlmExtensions(true).signatureAlgorithmComponents(t.Context(), cert.Cert.SignatureAlgorithm, cert.Der)
+			require.Equal(t, oid, baseline.CryptoProperties.OID)
+			require.Equal(t, tt.paramSet, baseline.CryptoProperties.AlgorithmProperties.ParameterSetIdentifier)
+			require.NotEmpty(t, baseline.BOMRef)
+			refs[tt.paramSet] = baseline.BOMRef
+			require.Equal(t, "RSASSA-PSS", cdxtest.GetProp(extended, ilm.SignatureAlgorithmFamily))
+			require.Equal(t, baseline.BOMRef, extended.BOMRef)
+		})
+	}
+	require.NotEqual(t, refs["256"], refs["384"])
+}
 
 func TestCurveInformation(t *testing.T) {
 	tests := []struct {

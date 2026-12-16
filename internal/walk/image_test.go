@@ -15,8 +15,9 @@ import (
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 	"github.com/OmniTrustILM/cbom-lens/internal/stats"
 	"github.com/OmniTrustILM/cbom-lens/internal/walk"
+	"github.com/google/uuid"
+	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 
 	"github.com/stretchr/testify/require"
 )
@@ -187,64 +188,45 @@ func TestImage(t *testing.T) {
 	tempdir := t.TempDir()
 	root, err := os.OpenRoot(tempdir)
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, root.Close()) })
 
-	err = root.Mkdir("a", 0o755)
-	require.NoError(t, err)
-	aTXT, err := root.Create("a/a.txt")
-	require.NoError(t, err)
-	_, err = aTXT.Write([]byte("hello a.txt\n"))
-	require.NoError(t, err)
-	err = root.Mkdir("a/b", 0o755)
-	require.NoError(t, err)
-	err = root.Mkdir("a/c", 0o755)
-	require.NoError(t, err)
-	xTXT, err := root.Create("a/c/c.txt")
-	require.NoError(t, err)
-	_, err = xTXT.Write([]byte("layer1\n"))
-	require.NoError(t, err)
+	require.NoError(t, root.MkdirAll("a/b", 0o755))
+	require.NoError(t, root.MkdirAll("a/c", 0o755))
+	require.NoError(t, root.WriteFile("a/a.txt", []byte("hello a.txt\n"), 0o644))
+	require.NoError(t, root.WriteFile("a/c/c.txt", []byte("layer1\n"), 0o644))
+	require.NoError(t, root.WriteFile("replacement.txt", []byte("this is a new layer, longer content is 42\n"), 0o644))
 
-	// /a/c/c.txt has a different content in new layer
-	// cbom-lens deals with squashed layers, because that's what is
-	// visible when container is running
-	dockerfile := []byte(`
-FROM busybox:latest
+	// Exercise the squashed filesystem with a file replaced in the second layer.
+	dockerfile := []byte(`FROM scratch
 COPY a/ /a/
-# overwrite c/c.txt in a new layer
-RUN echo "this is a new layer, longer content is 42" > /a/c/c.txt
+COPY replacement.txt /a/c/c.txt
 `)
-	f, err := root.Create("Dockerfile")
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		err = f.Close()
-		require.NoError(t, err)
-	})
-	_, err = f.Write(dockerfile)
-	require.NoError(t, err)
-	err = f.Sync()
-	require.NoError(t, err)
+	require.NoError(t, root.WriteFile("Dockerfile", dockerfile, 0o644))
 
-	req := testcontainers.ContainerRequest{
+	provider, err := testcontainers.NewDockerProvider()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, provider.Close()) })
+
+	// Keep the tag and image ID unique for concurrent runs on the same daemon.
+	tag := "testimage-" + uuid.NewString()
+	imageRef, err := provider.BuildImage(t.Context(), &testcontainers.ContainerRequest{
 		FromDockerfile: testcontainers.FromDockerfile{
-			Tag:        "testimage",
-			Context:    tempdir,
-			Dockerfile: "Dockerfile",
+			Repo:    "cbom-lens-test",
+			Tag:     tag,
+			Context: tempdir,
 		},
-		WaitingFor: wait.ForExit(),
-	}
-
-	c, err := testcontainers.GenericContainer(t.Context(), testcontainers.GenericContainerRequest{
-		ContainerRequest: req,
-		Started:          true,
+		Labels: map[string]string{"cbom-lens.test.fixture": tag},
 	})
 	require.NoError(t, err)
 
-	info, err := c.Inspect(t.Context())
-	require.NoError(t, err)
-
+	cli := provider.Client()
 	t.Cleanup(func() {
-		err = c.Terminate(context.Background())
+		_, err := cli.ImageRemove(context.Background(), imageRef, client.ImageRemoveOptions{})
 		require.NoError(t, err)
 	})
+	info, err := cli.ImageInspect(t.Context(), imageRef)
+	require.NoError(t, err)
+	require.Len(t, info.RootFS.Layers, 2)
 
 	t.Run("walk.OneImage", func(t *testing.T) {
 		config := model.ContainerConfig{
@@ -252,7 +234,7 @@ RUN echo "this is a new layer, longer content is 42" > /a/c/c.txt
 			Type: model.ContainerTypeDocker,
 			Host: host,
 			Images: []string{
-				info.Image,
+				info.ID,
 			},
 		}
 		configs := model.ContainersConfig{config}
@@ -268,8 +250,8 @@ RUN echo "this is a new layer, longer content is 42" > /a/c/c.txt
 		require.Len(t, actual, 2)
 		require.ElementsMatch(t,
 			[]then{
-				{location: "container://TestImage/walk.OneImage/testimage/a/a.txt", size: 12},
-				{location: "container://TestImage/walk.OneImage/testimage/a/c/c.txt", size: 42}, // len of RUN echo command above
+				{location: "container://TestImage/walk.OneImage/" + tag + "/a/a.txt", size: 12},
+				{location: "container://TestImage/walk.OneImage/" + tag + "/a/c/c.txt", size: 42},
 			},
 			actual,
 		)
@@ -301,7 +283,7 @@ RUN echo "this is a new layer, longer content is 42" > /a/c/c.txt
 					Name: "images",
 					Host: host,
 					Images: []string{
-						info.Image,
+						info.ID,
 					},
 				},
 			},
@@ -318,7 +300,7 @@ RUN echo "this is a new layer, longer content is 42" > /a/c/c.txt
 		}
 
 		require.GreaterOrEqual(t, len(actual), 2)
-		prefix := "container://images/testimage"
+		prefix := "container://images/" + tag
 		require.ElementsMatch(t,
 			[]then{
 				{
@@ -344,7 +326,7 @@ RUN echo "this is a new layer, longer content is 42" > /a/c/c.txt
 			Name:   t.Name(),
 			Type:   model.ContainerTypeDocker,
 			Host:   host,
-			Images: []string{info.Image},
+			Images: []string{info.ID},
 		}
 		var kept model.Entry
 		for entry, err := range walk.Images(t.Context(), stats.New(t.Name()), model.ContainersConfig{config}) {
