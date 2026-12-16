@@ -31,21 +31,26 @@ func TestMinimalJavaKeystoreCoverage(t *testing.T) {
 	fixtureDigest := sha256.Sum256(secretEntry)
 	require.Equal(t, "6843b8176639b113f4a2235be0f6013e635c23885dcfe0faf4412710356a3f45", hex.EncodeToString(fixtureDigest[:]))
 
+	unicodeAlias, err := os.ReadFile(filepath.Join(fixtures, "unicode-alias.jceks"))
+	require.NoError(t, err)
+
 	const truncated = "truncated.jceks"
 	cases := []struct {
 		name      string
 		files     map[string][]byte
 		certFile  string
+		certAlias string
 		outcome   stats.CoverageOutcome
 		inspected uint64
 		failed    uint64
 		findings  *uint64
 	}{
-		{"jks", map[string][]byte{"trust.jks": jks}, "trust.jks", stats.OutcomeComplete, 1, 0, new(uint64(1))},
-		{"jceks", map[string][]byte{"trust.jceks": jceks}, "trust.jceks", stats.OutcomeComplete, 1, 0, new(uint64(1))},
-		{"truncated", map[string][]byte{truncated: jceks[:12]}, "", stats.OutcomeFailed, 0, 1, nil},
-		{"mixed", map[string][]byte{"trust.jceks": jceks, truncated: jceks[:12]}, "trust.jceks", stats.OutcomePartial, 1, 1, nil},
-		{"secret entry", map[string][]byte{"public-placeholder.jceks": secretEntry}, "", stats.OutcomeFailed, 0, 1, nil},
+		{"jks", map[string][]byte{"trust.jks": jks}, "trust.jks", "corpus", stats.OutcomeComplete, 1, 0, new(uint64(1))},
+		{"jceks", map[string][]byte{"trust.jceks": jceks}, "trust.jceks", "corpus", stats.OutcomeComplete, 1, 0, new(uint64(1))},
+		{"modified UTF-8 alias", map[string][]byte{"unicode-alias.jceks": unicodeAlias}, "unicode-alias.jceks", "cert-é-😀-\x00-end", stats.OutcomeComplete, 1, 0, new(uint64(1))},
+		{"truncated", map[string][]byte{truncated: jceks[:12]}, "", "", stats.OutcomeFailed, 0, 1, nil},
+		{"mixed", map[string][]byte{"trust.jceks": jceks, truncated: jceks[:12]}, "trust.jceks", "corpus", stats.OutcomePartial, 1, 1, nil},
+		{"secret entry", map[string][]byte{"public-placeholder.jceks": secretEntry}, "", "", stats.OutcomeFailed, 0, 1, nil},
 	}
 	for _, version := range []string{"1.6", "1.7"} {
 		for _, tc := range cases {
@@ -63,7 +68,7 @@ func TestMinimalJavaKeystoreCoverage(t *testing.T) {
 				var doc cdx.BOM
 				require.NoError(t, json.Unmarshal(output, &doc))
 				require.Equal(t, version, doc.SpecVersion.String())
-				assertMinimalKeystoreCertificate(t, doc, root, tc.certFile)
+				assertMinimalKeystoreCertificate(t, doc, root, tc.certFile, tc.certAlias)
 
 				source := minimalKeystoreCoverage(t, doc)
 				require.Equal(t, tc.outcome, source.Outcome)
@@ -83,7 +88,7 @@ func TestMinimalJavaKeystoreCoverage(t *testing.T) {
 	}
 }
 
-func assertMinimalKeystoreCertificate(t *testing.T, doc cdx.BOM, root, certFile string) {
+func assertMinimalKeystoreCertificate(t *testing.T, doc cdx.BOM, root, certFile, certAlias string) {
 	t.Helper()
 	var certificates []cdx.Component
 	if doc.Components != nil {
@@ -112,7 +117,7 @@ func assertMinimalKeystoreCertificate(t *testing.T, doc cdx.BOM, root, certFile 
 	require.NoError(t, json.Unmarshal([]byte(occurrences[0].AdditionalContext), &context))
 	require.Equal(t, strings.TrimPrefix(filepath.Ext(certFile), "."), context.Detector)
 	require.Equal(t, model.OriginKeystore, context.Origin.Kind)
-	require.Equal(t, "corpus", context.Origin.Member)
+	require.Equal(t, certAlias, context.Origin.Member)
 }
 
 func minimalKeystoreCoverage(t *testing.T, doc cdx.BOM) stats.CoverageRecord {

@@ -19,8 +19,9 @@ func Test_Detect_JKS_Truststore(t *testing.T) {
 	der := selfSigned.Der
 
 	// Create a JKS with a single trusted cert entry
+	const alias = "cert-😀"
 	ks := keystore.New()
-	err = ks.SetTrustedCertificateEntry("alias1", keystore.TrustedCertificateEntry{
+	err = ks.SetTrustedCertificateEntry(alias, keystore.TrustedCertificateEntry{
 		CreationTime: time.Now(),
 		Certificate: keystore.Certificate{
 			Type:    "X509",
@@ -38,7 +39,7 @@ func Test_Detect_JKS_Truststore(t *testing.T) {
 	got, err := d.Scan(t.Context(), jksBytes, "testpath")
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	require.Equal(t, "alias1", got[0].Member)
+	require.Equal(t, alias, got[0].Member)
 }
 
 func Test_Detect_JKS_PrivateKeyEntry_WithChain(t *testing.T) {
