@@ -147,77 +147,72 @@ func TestPQCPipeline_CertificateImplementationEvidence(t *testing.T) {
 func TestPQCPipeline_MLDSACertificateAlgorithmIdentity(t *testing.T) {
 	t.Parallel()
 
-	const oid = "2.16.840.1.101.3.4.3.18"
 	for _, version := range []string{"1.6", "1.7"} {
 		t.Run(version, func(t *testing.T) {
-			var baseline cdx.Component
-			for _, enabled := range []bool{false, true} {
-				converter := cdxprops.NewConverter().WithIlmExtensions(enabled)
-				// Store the public key's algorithm before the certificate supplies its family.
-				raw := buildPQCDocumentWithConverter(t, version, converter, cdxtest.MLDSA65PublicKey, cdxtest.MLDSA65Certificate)
-				var document cdx.BOM
-				require.NoError(t, json.Unmarshal(raw, &document))
-				require.NotNil(t, document.Components)
+			baseline := requireMLDSA65CertificateAlgorithm(t, version, false)
+			require.Empty(t, baseline.Properties)
 
-				var algorithms []cdx.Component
-				var cert *cdx.CertificateProperties
-				var key *cdx.RelatedCryptoMaterialProperties
-				var keyRef string
-				for _, component := range *document.Components {
-					cp := component.CryptoProperties
-					switch cp.AssetType {
-					case cdx.CryptoAssetTypeAlgorithm:
-						if cp.OID == oid {
-							algorithms = append(algorithms, component)
-						}
-					case cdx.CryptoAssetTypeCertificate:
-						cert = cp.CertificateProperties
-					case cdx.CryptoAssetTypeRelatedCryptoMaterial:
-						key, keyRef = cp.RelatedCryptoMaterialProperties, component.BOMRef
-					}
-				}
-				require.Len(t, algorithms, 1, "ML-DSA-65 identities with ILM enabled=%t", enabled)
-				algorithm := algorithms[0]
-				require.NotEmpty(t, algorithm.BOMRef)
-				require.NotNil(t, cert)
-				require.NotNil(t, key)
-				require.Equal(t, cdx.RelatedCryptoMaterialTypePublicKey, key.Type)
-				if version == "1.6" {
-					require.Equal(t, cdx.BOMReference(algorithm.BOMRef), cert.SignatureAlgorithmRef)
-					require.Equal(t, cdx.BOMReference(keyRef), cert.SubjectPublicKeyRef)
-					require.Equal(t, cdx.BOMReference(algorithm.BOMRef), key.AlgorithmRef)
-				} else {
-					require.NotNil(t, cert.RelatedCryptographicAssets)
-					require.ElementsMatch(t, []cdx.RelatedCryptographicAsset{
-						{Type: "algorithm", Ref: algorithm.BOMRef},
-						{Type: "publicKey", Ref: keyRef},
-					}, *cert.RelatedCryptographicAssets)
-					require.NotNil(t, key.RelatedCryptographicAssets)
-					require.Equal(t, []cdx.RelatedCryptographicAsset{
-						{Type: "algorithm", Ref: algorithm.BOMRef},
-					}, *key.RelatedCryptographicAssets)
-				}
-
-				require.NotNil(t, algorithm.Evidence)
-				require.NotNil(t, algorithm.Evidence.Occurrences)
-				require.Len(t, *algorithm.Evidence.Occurrences, 2)
-				if enabled {
-					require.Equal(t, baseline.BOMRef, algorithm.BOMRef)
-					require.Equal(t, baseline.CryptoProperties, algorithm.CryptoProperties)
-					require.Equal(t, baseline.Evidence, algorithm.Evidence)
-					require.NotNil(t, algorithm.Properties)
-					require.Len(t, *algorithm.Properties, 4)
-					require.Equal(t, "ML-DSA-65", cdxtest.GetProp(algorithm, ilm.SignatureAlgorithmFamily))
-					require.Equal(t, "4032", cdxtest.GetProp(algorithm, ilm.AlgorithmPrivateKeySize))
-					require.Equal(t, "1952", cdxtest.GetProp(algorithm, ilm.AlgorithmPublicKeySize))
-					require.Equal(t, "3309", cdxtest.GetProp(algorithm, ilm.AlgorithmSignatureSize))
-				} else {
-					baseline = algorithm
-					require.Empty(t, algorithm.Properties)
-				}
-			}
+			algorithm := requireMLDSA65CertificateAlgorithm(t, version, true)
+			require.Equal(t, baseline.BOMRef, algorithm.BOMRef)
+			require.Equal(t, baseline.CryptoProperties, algorithm.CryptoProperties)
+			require.Equal(t, baseline.Evidence, algorithm.Evidence)
+			require.NotNil(t, algorithm.Properties)
+			require.Len(t, *algorithm.Properties, 4)
+			require.Equal(t, "ML-DSA-65", cdxtest.GetProp(algorithm, ilm.SignatureAlgorithmFamily))
+			require.Equal(t, "4032", cdxtest.GetProp(algorithm, ilm.AlgorithmPrivateKeySize))
+			require.Equal(t, "1952", cdxtest.GetProp(algorithm, ilm.AlgorithmPublicKeySize))
+			require.Equal(t, "3309", cdxtest.GetProp(algorithm, ilm.AlgorithmSignatureSize))
 		})
 	}
+}
+
+func requireMLDSA65CertificateAlgorithm(t *testing.T, version string, ilmEnabled bool) cdx.Component {
+	t.Helper()
+
+	converter := cdxprops.NewConverter().WithIlmExtensions(ilmEnabled)
+	// Store the public key's algorithm before the certificate supplies its family.
+	raw := buildPQCDocumentWithConverter(t, version, converter, cdxtest.MLDSA65PublicKey, cdxtest.MLDSA65Certificate)
+	var document cdx.BOM
+	require.NoError(t, json.Unmarshal(raw, &document))
+	require.NotNil(t, document.Components)
+	components := *document.Components
+
+	const oid = "2.16.840.1.101.3.4.3.18"
+	var algorithms []cdx.Component
+	for _, component := range components {
+		cp := component.CryptoProperties
+		if cp != nil && cp.AssetType == cdx.CryptoAssetTypeAlgorithm && cp.OID == oid {
+			algorithms = append(algorithms, component)
+		}
+	}
+	require.Len(t, algorithms, 1, "ML-DSA-65 identities with ILM enabled=%t", ilmEnabled)
+	algorithm := algorithms[0]
+	require.NotEmpty(t, algorithm.BOMRef)
+	require.NotNil(t, algorithm.Evidence)
+	require.NotNil(t, algorithm.Evidence.Occurrences)
+	require.Len(t, *algorithm.Evidence.Occurrences, 2)
+
+	cert := certificateComponent(t, components).CryptoProperties.CertificateProperties
+	require.NotNil(t, cert)
+	keyComponent := publicKeyComponent(t, components)
+	require.Equal(t, cdx.CryptoAssetTypeRelatedCryptoMaterial, keyComponent.CryptoProperties.AssetType)
+	key := keyComponent.CryptoProperties.RelatedCryptoMaterialProperties
+	if version == "1.6" {
+		require.Equal(t, cdx.BOMReference(algorithm.BOMRef), cert.SignatureAlgorithmRef)
+		require.Equal(t, cdx.BOMReference(keyComponent.BOMRef), cert.SubjectPublicKeyRef)
+		require.Equal(t, cdx.BOMReference(algorithm.BOMRef), key.AlgorithmRef)
+	} else {
+		require.NotNil(t, cert.RelatedCryptographicAssets)
+		require.ElementsMatch(t, []cdx.RelatedCryptographicAsset{
+			{Type: "algorithm", Ref: algorithm.BOMRef},
+			{Type: "publicKey", Ref: keyComponent.BOMRef},
+		}, *cert.RelatedCryptographicAssets)
+		require.NotNil(t, key.RelatedCryptographicAssets)
+		require.Equal(t, []cdx.RelatedCryptographicAsset{
+			{Type: "algorithm", Ref: algorithm.BOMRef},
+		}, *key.RelatedCryptographicAssets)
+	}
+	return algorithm
 }
 
 func TestPQCPipeline_SharedCertificateAlgorithmDependsOnHash(t *testing.T) {
