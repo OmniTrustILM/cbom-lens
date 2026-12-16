@@ -17,6 +17,8 @@ import (
 const (
 	jksMagic   uint32 = 0xFEEDFEED
 	jceksMagic uint32 = 0xCECECECE
+
+	javaStoreDefault = "changeit"
 )
 
 var errUnreadableJavaKeystore = fmt.Errorf("cannot read Java keystore: %w", model.ErrIncompleteInspection)
@@ -45,17 +47,21 @@ func jksAll(b []byte, kind string) ([]certHit, error) {
 		return nil, fmt.Errorf("unsupported Java keystore version: %w", errors.ErrUnsupported)
 	}
 
-	for _, password := range []string{"changeit", ""} {
+	for _, useDefault := range []bool{true, false} {
 		ks := keystore.New(keystore.WithCaseExactAliases())
 		var reader io.Reader = bytes.NewReader(b)
 		if kind == "JCEKS" {
-			reader = jceksReader(b, password)
+			reader = jceksReader(b, useDefault)
 			if reader == nil {
 				continue
 			}
 		}
 
-		if err := ks.Load(reader, []byte(password)); err != nil {
+		var password []byte
+		if useDefault {
+			password = []byte(javaStoreDefault)
+		}
+		if err := ks.Load(reader, password); err != nil {
 			continue
 		}
 		if kind == "JCEKS" {
@@ -73,31 +79,35 @@ func jksAll(b []byte, kind string) ([]certHit, error) {
 // certificate chains. Verify the original integrity digest before adapting
 // the framing for the JKS decoder. The decoder rejects secret-key entries
 // without deserializing their Java objects.
-func jceksReader(b []byte, password string) io.Reader {
+func jceksReader(b []byte, useDefault bool) io.Reader {
 	const headerSize = 12 // magic, version and entry count
 	if len(b) < headerSize+sha1.Size {
 		return nil
 	}
 	body := b[4 : len(b)-sha1.Size]
-	digest := javaKeystoreDigest(b[:4], body, password)
+	digest := javaKeystoreDigest(b[:4], body, useDefault)
 	if subtle.ConstantTimeCompare(digest, b[len(b)-sha1.Size:]) != 1 {
 		return nil
 	}
 
 	magic := binary.BigEndian.AppendUint32(nil, jksMagic)
-	digest = javaKeystoreDigest(magic, body, password)
+	digest = javaKeystoreDigest(magic, body, useDefault)
 	return io.MultiReader(bytes.NewReader(magic), bytes.NewReader(body), bytes.NewReader(digest))
 }
 
-func javaKeystoreDigest(magic, body []byte, password string) []byte {
-	// Both default password candidates contain only ASCII characters.
-	wide := make([]byte, len(password)*2)
-	for i := range len(password) {
-		wide[2*i+1] = password[i]
+func javaKeystoreDigest(magic, body []byte, useDefault bool) []byte {
+	// The format prefixes the digest input with the UTF-16BE candidate.
+	// Lens only uses the public Java default and the empty candidate.
+	var prefix []byte
+	if useDefault {
+		prefix = make([]byte, len(javaStoreDefault)*2)
+		for i := range len(javaStoreDefault) {
+			prefix[2*i+1] = javaStoreDefault[i]
+		}
 	}
 
 	digest := sha1.New()
-	for _, part := range [][]byte{wide, []byte("Mighty Aphrodite"), magic, body} {
+	for _, part := range [][]byte{prefix, []byte("Mighty Aphrodite"), magic, body} {
 		if _, err := digest.Write(part); err != nil {
 			return nil
 		}
