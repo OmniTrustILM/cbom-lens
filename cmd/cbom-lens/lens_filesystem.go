@@ -75,13 +75,29 @@ func (s Lens) scanFilesystem(ctx context.Context, source filesystemScanSource, d
 		slog.WarnContext(ctx, "can't open dir, skipping", "dir", source.path, "error", err)
 		s.counter.IncErrSources()
 		coverage.recordError(err)
+		coverage.recordUnreadableRoot()
 		return nil
 	}
 	defer func() { _ = root.Close() }()
 
 	options = append(options, walk.WithArchiveCoverage(coverage.recordArchive))
 	entries := walk.Root(ctx, s.counter, root, options...)
-	return scanEntries(ctx, scanner, entries, consume)
+	return scanEntries(ctx, scanner, trackFilesystemRootErrors(entries, coverage), consume)
+}
+
+func trackFilesystemRootErrors(entries iter.Seq2[model.Entry, error], coverage *sourceCoverage) iter.Seq2[model.Entry, error] {
+	return func(yield func(model.Entry, error) bool) {
+		entries(func(entry model.Entry, err error) bool {
+			if err != nil {
+				if source, ok := entry.(interface{ FilesystemSource() (*os.Root, string) }); ok {
+					if _, name := source.FilesystemSource(); name == "." {
+						coverage.recordUnreadableRoot()
+					}
+				}
+			}
+			return yield(entry, err)
+		})
+	}
 }
 
 func scanEntries(ctx context.Context, scanner *service.Scan, seq iter.Seq2[model.Entry, error], consume func(model.Detection) error) error {

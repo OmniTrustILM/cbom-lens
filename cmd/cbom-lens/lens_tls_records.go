@@ -22,7 +22,14 @@ func (s Lens) scanTLSRecords(ctx context.Context, out chan<- model.Detection) (s
 	if reason != "" {
 		s.counter.IncErrSources()
 		slog.WarnContext(ctx, "TLS connection records source skipped", "reason", string(reason))
-		return stats.CoverageEvent{Outcome: stats.OutcomeFailed, Reasons: []stats.CoverageReason{reason}}, nil
+		event := stats.CoverageEvent{Outcome: stats.OutcomeFailed, Reasons: []stats.CoverageReason{reason}}
+		if ctx.Err() == nil {
+			switch reason {
+			case stats.ReasonUnavailable, stats.ReasonPermissionDenied, stats.ReasonReadError:
+				event.Reasons = append(event.Reasons, stats.ReasonInputUnreadable)
+			}
+		}
+		return event, nil
 	}
 	defer func() { _ = file.Close() }()
 	observed, report, err := importTLSRecords(ctx, file, cfg)

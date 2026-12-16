@@ -148,7 +148,7 @@ func (s Lens) scanContainerEngine(ctx context.Context, source containerScanSourc
 		} else {
 			reason := imageUnavailableReason(err)
 			addReason(reason)
-			coverage.recordSourceFailure(reason)
+			recordImageLoadFailure(ctx, coverage, scope, reason)
 		}
 		s.coverage.Add(coverage.finish(ctx))
 	}
@@ -185,6 +185,13 @@ func containerEngineCoverage(scope stats.CoverageScope, selected, loaded uint64,
 	}
 	slices.Sort(reasons)
 	return stats.CoverageEvent{Outcome: outcome, Counts: counts, Reasons: reasons}
+}
+
+func recordImageLoadFailure(ctx context.Context, coverage *sourceCoverage, scope stats.CoverageScope, reason stats.CoverageReason) {
+	coverage.recordSourceFailure(reason)
+	if scope == stats.ScopeExplicitImages && ctx.Err() == nil && reason != stats.ReasonCancelled {
+		coverage.recordSourceFailure(stats.ReasonImageUnreadable)
+	}
 }
 
 func imageUnavailableReason(err error) stats.CoverageReason {

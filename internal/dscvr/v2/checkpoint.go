@@ -33,12 +33,12 @@ const (
 )
 
 type checkpoint struct {
-	Run     string     `json:"run"`
-	Config  string     `json:"config"`
-	Source  string     `json:"source"`
-	Since   *time.Time `json:"since,omitempty"`
-	Until   time.Time  `json:"until,omitzero"`
-	Outcome Outcome    `json:"outcome,omitempty"`
+	Run    string     `json:"run"`
+	Config string     `json:"config"`
+	Source string     `json:"source"`
+	Since  *time.Time `json:"since,omitempty"`
+	Until  time.Time  `json:"until,omitzero"`
+	completion
 }
 
 func (c checkpoint) serial() string {

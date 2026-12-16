@@ -138,10 +138,10 @@ func TestLensTLSRecords(t *testing.T) {
 func TestLensTLSRecordsSkipsUnavailableSource(t *testing.T) {
 	for _, test := range []struct {
 		name, path string
-		reason     stats.CoverageReason
+		reasons    []stats.CoverageReason
 	}{
-		{"missing", filepath.Join(t.TempDir(), "CANARY-missing"), stats.ReasonUnavailable},
-		{"directory", t.TempDir(), stats.ReasonUnsupported},
+		{"missing", filepath.Join(t.TempDir(), "CANARY-missing"), []stats.CoverageReason{stats.ReasonUnavailable, stats.ReasonInputUnreadable}},
+		{"directory", t.TempDir(), []stats.CoverageReason{stats.ReasonUnsupported}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			logs := captureTLSRecordsLogs(t)
@@ -160,7 +160,7 @@ func TestLensTLSRecordsSkipsUnavailableSource(t *testing.T) {
 			require.Equal(t, stats.SourceObservation, source.Kind)
 			require.Equal(t, stats.OutcomeFailed, source.Outcome)
 			require.Equal(t, stats.CoverageCounts{}, source.Counts)
-			require.Equal(t, []stats.CoverageReason{test.reason}, source.Reasons)
+			require.Equal(t, test.reasons, source.Reasons)
 			require.NotContains(t, coverageJSON, test.path)
 		})
 	}
