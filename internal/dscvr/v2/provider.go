@@ -209,10 +209,11 @@ func (p *Provider) Status(_ context.Context, req *mdl.DiscoveryRunRequestDto) (*
 		}
 	}
 	out.Progress = &mdl.DiscoveryProgressDto{Phase: &phase}
-	if cp.Outcome == OutcomePartial {
-		out.Progress.TargetsProcessed = new(int64(1))
-		out.Progress.TargetsTotal = new(int64(1))
-		out.Progress.TargetsFailed = new(int64(1))
+	if cp.TargetsFailed > 0 {
+		out.Progress.TargetsFailed = &cp.TargetsFailed
+	}
+	if cp.Outcome == OutcomePartial && (cp.CoverageIncomplete || cp.TargetsFailed == 0) {
+		out.Progress.AdditionalProperties = map[string]any{coverageIncompleteProperty: true}
 	}
 	return out, nil
 }
@@ -246,7 +247,7 @@ func (p *Provider) Results(ctx context.Context, req *mdl.DiscoveryDrainRequestDt
 			return nil, discovery.ErrBusy
 		}
 	default:
-		cp.Outcome, err = p.complete(sliceCtx, deadline.Add(-publicationReserve), cp, scan)
+		cp.completion, err = p.complete(sliceCtx, deadline.Add(-publicationReserve), cp, scan)
 		if ctx.Err() != nil {
 			return nil, discovery.ErrBusy
 		}
@@ -261,22 +262,22 @@ func (p *Provider) Results(ctx context.Context, req *mdl.DiscoveryDrainRequestDt
 	}, nil
 }
 
-func (p *Provider) complete(ctx context.Context, scanDeadline time.Time, cp checkpoint, scan model.Scan) (Outcome, error) {
+func (p *Provider) complete(ctx context.Context, scanDeadline time.Time, cp checkpoint, scan model.Scan) (completion, error) {
 	document, err := p.repo.get(ctx, cp.serial())
 	switch {
 	case err == nil:
 		if outcome, valid := p.verifyPublication(cp, document, scan.CBOM.Version); valid {
 			p.copyPublished(ctx, cp, document)
-			return outcome, nil
+			return publishedCompletion(outcome, document, scan), nil
 		}
-		return "", invalid(revisionConflictMessage)
+		return completion{}, invalid(revisionConflictMessage)
 	case errors.Is(err, errRepositoryRetry):
-		return "", discovery.ErrBusy
+		return completion{}, discovery.ErrBusy
 	case errors.Is(err, errPublicationConflict):
-		return "", invalid(revisionConflictMessage)
+		return completion{}, invalid(revisionConflictMessage)
 	case !errors.Is(err, errRevisionMissing):
 		slog.WarnContext(ctx, "Cannot read the discovery repository revision")
-		return uploadFailed, nil
+		return completion{Outcome: uploadFailed}, nil
 	}
 
 	workCtx, cancel := context.WithDeadlineCause(ctx, scanDeadline, errScanBudget)
@@ -285,29 +286,29 @@ func (p *Provider) complete(ctx context.Context, scanDeadline time.Time, cp chec
 	cancel()
 	switch {
 	case cause != nil && !errors.Is(cause, errScanBudget):
-		return "", discovery.ErrBusy
+		return completion{}, discovery.ErrBusy
 	case !time.Now().Before(scanDeadline):
 		slog.WarnContext(ctx, "Discovery scan exceeded its work budget")
-		return scanFailed, nil
+		return completion{Outcome: scanFailed}, nil
 	case err != nil:
-		return "", err
+		return completion{}, err
 	case len(result.Document) == 0:
-		return result.Outcome, nil
+		return completion{Outcome: result.Outcome}, nil
 	}
 
 	if err := p.repo.publish(ctx, cp.serial(), scan.CBOM.Version, result.Document); err != nil {
 		switch {
 		case errors.Is(err, errPublicationConflict):
-			return "", invalid(revisionConflictMessage)
+			return completion{}, invalid(revisionConflictMessage)
 		case errors.Is(err, errRepositoryRetry):
-			return "", discovery.ErrBusy
+			return completion{}, discovery.ErrBusy
 		default:
 			slog.WarnContext(ctx, "Publishing discovery CBOM failed")
-			return uploadFailed, nil
+			return completion{Outcome: uploadFailed}, nil
 		}
 	}
 	p.copyPublished(ctx, cp, result.Document)
-	return result.Outcome, nil
+	return publishedCompletion(result.Outcome, result.Document, scan), nil
 }
 
 func (p *Provider) scanAndSeal(ctx context.Context, cp checkpoint, scan model.Scan) (ScanResult, error) {

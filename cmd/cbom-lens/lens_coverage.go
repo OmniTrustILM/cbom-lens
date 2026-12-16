@@ -83,6 +83,12 @@ func (c *sourceCoverage) recordSourceFailure(reason stats.CoverageReason) {
 	c.addReason(reason)
 }
 
+func (c *sourceCoverage) recordUnreadableRoot() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.addReason(stats.ReasonRootUnreadable)
+}
+
 func (c *sourceCoverage) recordArchive(reason stats.CoverageReason) {
 	if reason != "" {
 		c.recordExcluded(reason)

@@ -82,7 +82,7 @@ func TestLensFilesystemCoverage(t *testing.T) {
 			}, complete.Analyses[0])
 
 			require.Equal(t, stats.OutcomeFailed, unavailable.Outcome)
-			require.Equal(t, []stats.CoverageReason{stats.ReasonUnavailable}, unavailable.Reasons)
+			require.Equal(t, []stats.CoverageReason{stats.ReasonRootUnreadable, stats.ReasonUnavailable}, unavailable.Reasons)
 			require.Equal(t, stats.CoverageCounts{Inspected: zero, Excluded: zero}, unavailable.Counts)
 
 			require.Equal(t, stats.OutcomePartial, partial.Outcome)
@@ -102,6 +102,40 @@ func TestLensFilesystemCoverage(t *testing.T) {
 			require.Equal(t, stats.CoverageCounts{Considered: three, Inspected: two, Excluded: one, Failed: zero}, archive.Counts)
 		})
 	}
+}
+
+func TestTrackFilesystemRootErrors(t *testing.T) {
+	for _, path := range []string{".", "unreadable-child"} {
+		t.Run(path, func(t *testing.T) {
+			entry := filesystemCoverageEntry{path: path}
+			entries := func(yield func(model.Entry, error) bool) {
+				yield(entry, fs.ErrPermission)
+			}
+			coverage := newSourceCoverage(stats.SourceFilesystem, stats.ScopeFilesystemRoot, service.DetectorPolicy{}, false)
+			for observedEntry, err := range trackFilesystemRootErrors(entries, coverage) {
+				require.Equal(t, entry, observedEntry)
+				require.ErrorIs(t, err, fs.ErrPermission)
+				coverage.recordError(err)
+			}
+			source := coverage.finish(t.Context())
+			require.Equal(t, stats.OutcomeFailed, source.Outcome)
+			require.Equal(t, stats.CoverageCounts{Inspected: new(uint64(0)), Excluded: new(uint64(0))}, source.Counts)
+			expected := []stats.CoverageReason{stats.ReasonPermissionDenied}
+			if path == "." {
+				expected = append(expected, stats.ReasonRootUnreadable)
+			}
+			require.Equal(t, expected, source.Reasons)
+		})
+	}
+}
+
+type filesystemCoverageEntry struct {
+	model.Entry
+	path string
+}
+
+func (e filesystemCoverageEntry) FilesystemSource() (*os.Root, string) {
+	return nil, e.path
 }
 
 func TestLensFilesystemCoverageWithOnlySymlink(t *testing.T) {
