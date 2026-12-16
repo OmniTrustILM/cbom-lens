@@ -30,8 +30,8 @@ identities, positions and permitted links. The tests exercise each dropped
 PEM position, a same-name merge, a missing ZIP member occurrence, a wrong
 signer link and replay of an identical observation. The fixture set covers
 PEM, compact DER, standalone PKCS#7, certificate-only PKCS#12 and JKS trust
-stores, a signed ZIP member, and a public ML-DSA-65 certificate. Genuine JCEKS
-is unscored because the current keystore loader rejects its file magic.
+stores, a signed ZIP member, and a public ML-DSA-65 certificate. A separate
+X.509 scanner regression test covers a Java-generated JCEKS truststore.
 
 The checker writes JSON to stdout. Exit status 0 means the selected scope
 passed, 1 means schema or semantic checks failed, and 2 means invocation or

@@ -245,6 +245,8 @@ func coverageReason(err error) stats.CoverageReason {
 		return stats.ReasonPermissionDenied
 	case errors.Is(err, fs.ErrNotExist):
 		return stats.ReasonUnavailable
+	case errors.Is(err, errors.ErrUnsupported):
+		return stats.ReasonUnsupported
 	default:
 		return stats.ReasonReadError
 	}

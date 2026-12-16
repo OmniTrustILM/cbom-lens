@@ -22,7 +22,7 @@ type DetectorPolicy struct {
 }
 
 // DetectorExecution records the outcome of one detector decision for an entry.
-// Findings counts returned detections. A nil count means no result was obtained.
+// Findings counts returned detections. A nil count means the total is unknown.
 type DetectorExecution struct {
 	Source     string
 	Detector   model.DetectorName

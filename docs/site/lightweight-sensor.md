@@ -29,7 +29,7 @@ cbom:
 cbom-lens run --config cbom-lens.yaml > cbom.json
 ```
 
-`x509` inventories certificates in DER, PKCS#7, JKS and PKCS#12. `pem` inventories supported PEM certificates, keys and related cryptographic material. The walk inspects regular files and eligible members of bounded ZIP archives. Oversized files, archive exclusions and unreadable inputs appear in the report's coverage. The minimal build defaults to both detectors when no list is set and supports per-root selections. The profile accepts `ilm` as an optional CBOM extension. Set `extensions: []` for standalone output.
+`x509` inventories certificates in DER, PKCS#7, PKCS#12 and supported [JKS and JCEKS keystores](scanning-sources.md#java-keystores). `pem` inventories supported PEM certificates, keys and related cryptographic material. The walk inspects regular files and eligible members of bounded ZIP archives. Oversized files, archive exclusions and unreadable inputs appear in the report's coverage. The minimal build defaults to both detectors when no list is set and supports per-root selections. The profile accepts `ilm` as an optional CBOM extension. Set `extensions: []` for standalone output.
 
 To write into an existing directory, add `dir: results` under `service` and run without a redirect. `results` is relative to the process working directory. The sensor publishes a complete report by renaming a staging file in that directory. Shell redirection can create an empty file even if a scan fails before writing stdout.
 

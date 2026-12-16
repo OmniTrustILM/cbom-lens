@@ -3,6 +3,7 @@ package x509
 import (
 	"context"
 	"crypto/sha256"
+	"log/slog"
 
 	"github.com/OmniTrustILM/cbom-lens/internal/model"
 )
@@ -13,13 +14,13 @@ type certHit = model.CertHit
 type Scanner struct{}
 
 func (s Scanner) Scan(ctx context.Context, b []byte, path string) ([]model.CertHit, error) {
-	hits := findAllCerts(ctx, b)
+	hits, err := findAllCerts(ctx, b)
 
 	for idx := range hits {
 		hits[idx].Location = path
 	}
 
-	return hits, nil
+	return hits, err
 }
 
 // -------- Certificate extraction (multi-source) --------
@@ -29,7 +30,7 @@ type scanner interface {
 	scan(ctx context.Context, b []byte) []model.CertHit
 }
 
-func findAllCerts(ctx context.Context, b []byte) []model.CertHit {
+func findAllCerts(ctx context.Context, b []byte) ([]model.CertHit, error) {
 	type occurrence struct {
 		fingerprint [32]byte
 		source      string
@@ -56,18 +57,18 @@ func findAllCerts(ctx context.Context, b []byte) []model.CertHit {
 
 	out := make([]certHit, 0, 4)
 
-	// Initialize all scanners
-	scanners := []scanner{
-		jksScanner{},    // 2) JKS / JCEKS (Java keystores)
-		pkcs12Scanner{}, // 3) PKCS#12 (PFX)
-		derScanner{},    // 4) Raw DER (single/concatenated certs, or DER-encoded PKCS#7)
+	if kind := javaKeystoreKind(b); kind != "" {
+		hits, err := jksAll(b, kind)
+		add(hits, &out)
+		slog.DebugContext(ctx, "Java keystore certificate detection", "format", kind, "hits", len(out))
+		return out, err
 	}
 
-	// Run all detectors
+	scanners := []scanner{pkcs12Scanner{}, derScanner{}}
 	for _, d := range scanners {
 		hits := d.scan(ctx, b)
 		add(hits, &out)
 	}
 
-	return out
+	return out, nil
 }

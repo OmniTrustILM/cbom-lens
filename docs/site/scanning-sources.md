@@ -39,6 +39,10 @@ Current source builds support explicit content-detector selection. Use these cas
 
 An unknown name, duplicate name, or `null` causes a configuration error. Verbose logs show effective selections, executions, and skip reasons by source. Shared parsers used within a detector count as part of that detector's work. [Trace a finding to its input](cbom-format.md#trace-an-occurrence).
 
+### Java keystores
+
+The `x509` detector finds trusted certificates and public certificate chains in JKS and JCEKS versions 1 and 2. Lens tries the conventional default and an empty store password, and reads certificate chains without decrypting private keys. A JCEKS secret-key entry prevents inspection of the entire store. Source coverage reports `unsupported` for an unrecognized version and `read_error` when Lens cannot read a recognized store, including stores with an unsupported entry, a different store password, or corrupt data. If a verified store contains an unreadable certificate, Lens reports `read_error` and retains its readable certificates.
+
 ## JVM security policy
 
 Select `jvm_policy` for a filesystem or container source to inventory static Java security restrictions. Use the same detector list at the source level or for an individual root or image. Pair it with `pem` or `x509` to collect independent certificate evidence in the same source. Select `[jvm_policy]` to inventory the policy files alone. Container scans inspect the final image filesystem.

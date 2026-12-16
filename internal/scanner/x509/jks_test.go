@@ -3,6 +3,7 @@ package x509_test
 import (
 	"bytes"
 	"crypto/x509"
+	"errors"
 	"testing"
 	"time"
 
@@ -18,8 +19,9 @@ func Test_Detect_JKS_Truststore(t *testing.T) {
 	der := selfSigned.Der
 
 	// Create a JKS with a single trusted cert entry
+	const alias = "cert-😀"
 	ks := keystore.New()
-	err = ks.SetTrustedCertificateEntry("alias1", keystore.TrustedCertificateEntry{
+	err = ks.SetTrustedCertificateEntry(alias, keystore.TrustedCertificateEntry{
 		CreationTime: time.Now(),
 		Certificate: keystore.Certificate{
 			Type:    "X509",
@@ -37,7 +39,7 @@ func Test_Detect_JKS_Truststore(t *testing.T) {
 	got, err := d.Scan(t.Context(), jksBytes, "testpath")
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	require.Equal(t, "alias1", got[0].Member)
+	require.Equal(t, alias, got[0].Member)
 }
 
 func Test_Detect_JKS_PrivateKeyEntry_WithChain(t *testing.T) {
@@ -65,7 +67,7 @@ func Test_Detect_JKS_PrivateKeyEntry_WithChain(t *testing.T) {
 			{Type: "X509", Content: caDER},
 		},
 	}
-	require.NoError(t, ks.SetPrivateKeyEntry("leaf", entry, []byte("changeit")))
+	require.NoError(t, ks.SetPrivateKeyEntry("leaf", entry, []byte("fixture-key-password")))
 
 	var buf bytes.Buffer
 	require.NoError(t, ks.Store(&buf, []byte("changeit")))
@@ -82,12 +84,12 @@ func Test_Detect_JKS_PrivateKeyEntry_WithChain(t *testing.T) {
 func Test_JKS_Edge_Cases(t *testing.T) {
 	t.Parallel()
 
-	// Test JKS with malformed data to improve sniff coverage
+	// A recognized store with an unsupported version is an inspection failure.
 	badJKSData := []byte{0xFE, 0xED, 0xFE, 0xED, 0x00, 0x00, 0x00, 0x99} // Bad version
 
 	var d czX509.Scanner
 	_, err := d.Scan(t.Context(), badJKSData, "testpath")
-	require.NoError(t, err)
+	require.ErrorIs(t, err, errors.ErrUnsupported)
 
 	// Test with data that looks like magic but isn't long enough
 	shortData := []byte{0xFE, 0xED} // Too short

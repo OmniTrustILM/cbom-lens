@@ -216,9 +216,6 @@ func (x x509Detector) LogAttrs() []slog.Attr {
 
 func (w x509Detector) Detect(ctx context.Context, b []byte, s string) ([]model.Detection, error) {
 	hits, err := w.s.Scan(ctx, b, s)
-	if err != nil {
-		return nil, err
-	}
 
 	var ret = make([]model.Detection, 0, len(hits))
 	for _, hit := range hits {
@@ -228,7 +225,7 @@ func (w x509Detector) Detect(ctx context.Context, b []byte, s string) ([]model.D
 		}
 		ret = append(ret, *dp)
 	}
-	return ret, nil
+	return ret, err
 }
 
 func (d detector[T]) Name() model.DetectorName { return d.name }
