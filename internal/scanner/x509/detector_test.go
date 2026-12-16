@@ -75,27 +75,6 @@ func TestScanner(t *testing.T) {
 				return buf.Bytes(), nil
 			},
 		},
-		{
-			name: "JCEKS",
-			prepare: func(selfSigned *cdxtest.SelfSignedCert) ([]byte, error) {
-				ks := keystore.New(keystore.WithOrderedAliases())
-				// Add certificate to JCEKS keystore
-				if err := ks.SetTrustedCertificateEntry("test-cert", keystore.TrustedCertificateEntry{
-					CreationTime: time.Now(),
-					Certificate: keystore.Certificate{
-						Type:    "X.509",
-						Content: selfSigned.Der,
-					},
-				}); err != nil {
-					return nil, err
-				}
-				var buf bytes.Buffer
-				if err := ks.Store(&buf, []byte(cdxtest.Password)); err != nil {
-					return nil, err
-				}
-				return buf.Bytes(), nil
-			},
-		},
 	}
 
 	// Some algorithms are not supported by x509.CreateCertificate

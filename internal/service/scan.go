@@ -290,6 +290,7 @@ func (s *Scan) readContents(ctx context.Context, entry model.Entry, info fs.File
 func (s *Scan) detectContents(ctx context.Context, entry model.Entry, buf []byte, result *scanResult) error {
 	explicit := s.policy != nil && s.policy.Explicit
 	var detectionErrors []error
+	var discardDetections bool
 	for _, step := range s.detectorSteps {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -304,13 +305,14 @@ func (s *Scan) detectContents(ctx context.Context, entry model.Entry, buf []byte
 		}
 		if err := s.detectStep(ctx, step, entry, buf, result); err != nil {
 			detectionErrors = append(detectionErrors, err)
+			discardDetections = discardDetections || !errors.Is(err, model.ErrIncompleteInspection)
 		}
 	}
 
 	if !explicit && len(result.detections) == 0 {
 		return nil
 	}
-	if !explicit && len(detectionErrors) > 0 {
+	if !explicit && discardDetections {
 		result.detections = nil
 	}
 	return errors.Join(detectionErrors...)
@@ -321,23 +323,28 @@ func (s *Scan) detectStep(ctx context.Context, step detectorStep, entry model.En
 		ctx = log.ContextAttrs(ctx, ld.LogAttrs()...)
 	}
 	detections, err := step.detector.Detect(ctx, buf, entry.Location())
+	var findings *int
 	switch {
 	case err == nil:
-		s.recordExecution(result, step.name, true, true, new(len(detections)), "")
-		if len(detections) != 0 {
-			addEntryEvidence(entry, detections)
-			result.detections = append(result.detections, detections...)
-		}
+		findings = new(len(detections))
 	case errors.Is(err, model.ErrNoMatch):
 		s.recordExecution(result, step.name, true, true, new(0), "")
+		return nil
 	default:
-		s.recordExecution(result, step.name, true, true, nil, "")
 		if s.observeEntry != nil {
 			result.entry.Err = errors.Join(result.entry.Err, err)
 		}
-		return err
+		if !errors.Is(err, model.ErrIncompleteInspection) {
+			detections = nil
+		}
 	}
-	return nil
+	s.recordExecution(result, step.name, true, true, findings, "")
+	if len(detections) != 0 {
+		addEntryEvidence(entry, detections)
+		result.detections = append(result.detections, detections...)
+		result.entry.Inspected = true
+	}
+	return err
 }
 
 func (s *Scan) Stats() Stats {
