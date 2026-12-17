@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	cuelang.org/go v0.18.0
 	github.com/CycloneDX/cyclonedx-go v0.12.0
-	github.com/OmniTrustILM/go-sdk v1.1.1-0.20261119151813-da6aa1d0ebde
+	github.com/OmniTrustILM/go-sdk v1.1.1-0.20261217070803-212b6fa076d4
 	github.com/Ullaakut/nmap/v4 v4.0.1
 	github.com/anchore/stereoscope v0.4.2
 	github.com/creasty/defaults v1.11.0
@@ -20,6 +20,7 @@ require (
 	github.com/kaptinlin/jsonschema v0.9.14
 	github.com/klauspost/compress v1.20.5
 	github.com/kodeart/go-problem/v2 v2.0.3
+	github.com/moby/moby/api v1.57.1
 	github.com/moby/moby/client v0.6.4
 	github.com/opencontainers/go-digest v1.0.1-0.20261015205711-63db54280247
 	github.com/opencontainers/image-spec v1.1.1
@@ -148,7 +149,6 @@ require (
 	github.com/moby/docker-image-spec v1.3.1 // indirect
 	github.com/moby/go-archive v0.3.3 // indirect
 	github.com/moby/locker v1.0.1 // indirect
-	github.com/moby/moby/api v1.57.1 // indirect
 	github.com/moby/patternmatcher v0.6.1 // indirect
 	github.com/moby/sys/capability v0.5.0 // indirect
 	github.com/moby/sys/mountinfo v0.8.0 // indirect
