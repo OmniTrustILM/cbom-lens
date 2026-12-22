@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	cuelang.org/go v0.18.0
 	github.com/CycloneDX/cyclonedx-go v0.12.0
-	github.com/OmniTrustILM/go-sdk v1.1.1-0.20261119151813-da6aa1d0ebde
+	github.com/OmniTrustILM/go-sdk v1.2.0
 	github.com/Ullaakut/nmap/v4 v4.0.1
 	github.com/anchore/stereoscope v0.4.2
 	github.com/creasty/defaults v1.11.0
