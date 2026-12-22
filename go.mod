@@ -8,7 +8,7 @@ require (
 	github.com/OmniTrustILM/go-sdk v1.2.0
 	github.com/Ullaakut/nmap/v4 v4.0.1
 	github.com/anchore/stereoscope v0.4.2
-	github.com/creasty/defaults v1.11.0
+	github.com/creasty/defaults v1.11.1
 	github.com/docker/cli v29.10.2+incompatible
 	github.com/docker/docker-credential-helpers v0.9.14
 	github.com/gliderlabs/ssh v0.3.8
@@ -20,6 +20,7 @@ require (
 	github.com/kaptinlin/jsonschema v0.9.14
 	github.com/klauspost/compress v1.20.5
 	github.com/kodeart/go-problem/v2 v2.0.3
+	github.com/moby/moby/api v1.57.1
 	github.com/moby/moby/client v0.6.4
 	github.com/opencontainers/go-digest v1.0.1-0.20261015205711-63db54280247
 	github.com/opencontainers/image-spec v1.1.1
@@ -148,7 +149,6 @@ require (
 	github.com/moby/docker-image-spec v1.3.1 // indirect
 	github.com/moby/go-archive v0.3.3 // indirect
 	github.com/moby/locker v1.0.1 // indirect
-	github.com/moby/moby/api v1.57.1 // indirect
 	github.com/moby/patternmatcher v0.6.1 // indirect
 	github.com/moby/sys/capability v0.5.0 // indirect
 	github.com/moby/sys/mountinfo v0.8.0 // indirect
