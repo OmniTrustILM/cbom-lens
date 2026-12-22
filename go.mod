@@ -3,12 +3,12 @@ module github.com/OmniTrustILM/cbom-lens
 go 1.27.5
 
 require (
-	cuelang.org/go v0.18.0
+	cuelang.org/go v0.18.1
 	github.com/CycloneDX/cyclonedx-go v0.12.0
 	github.com/OmniTrustILM/go-sdk v1.2.0
 	github.com/Ullaakut/nmap/v4 v4.0.1
-	github.com/anchore/stereoscope v0.4.2
-	github.com/creasty/defaults v1.11.0
+	github.com/anchore/stereoscope v0.4.3
+	github.com/creasty/defaults v1.11.1
 	github.com/docker/cli v29.10.2+incompatible
 	github.com/docker/docker-credential-helpers v0.9.14
 	github.com/gliderlabs/ssh v0.3.8
@@ -18,14 +18,14 @@ require (
 	github.com/gopacket/gopacket v1.8.1
 	github.com/gorilla/mux v1.8.1
 	github.com/kaptinlin/jsonschema v0.9.14
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	github.com/kodeart/go-problem/v2 v2.0.3
 	github.com/moby/moby/client v0.6.4
 	github.com/opencontainers/go-digest v1.0.1-0.20261015205711-63db54280247
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/pavlo-v-chernykh/keystore-go/v4 v4.6.0
 	github.com/robfig/cron/v3 v3.0.1
-	github.com/smallstep/pkcs7 v0.2.3
+	github.com/smallstep/pkcs7 v0.3.0
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
 	github.com/testcontainers/testcontainers-go v0.45.0
@@ -33,7 +33,7 @@ require (
 	go.uber.org/goleak v1.3.0
 	go.uber.org/mock v0.6.0
 	go.yaml.in/yaml/v4 v4.0.0
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.51.0
 	gopkg.in/yaml.v3 v3.0.1
