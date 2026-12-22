@@ -538,6 +538,8 @@ go4.org v0.0.0-20261028031214-ed6929a230fe h1:yfndMMSDkqz8+DrOJg5ntgSWVjqA8J29oh
 go4.org v0.0.0-20261028031214-ed6929a230fe/go.mod h1:ZRJnO5ZI4zAwMFp+dS1+V6J6MSyAowhRqAE+DPa1Xp0=
 golang.org/x/crypto v0.61.0 h1:+NM0C+V6ik1W6g+IfnOCluS/oMe9xRcsUPWL5QRmLqU=
 golang.org/x/crypto v0.61.0/go.mod h1:TGXmdml0XUWQoOrnHpTCpkjJrNiVRC+uPNmK7V7E5Zs=
+golang.org/x/crypto v0.62.0 h1:fnfBGeDTM7ALeYoo88VbAksoKfWscObCOiUvImAbwZo=
+golang.org/x/crypto v0.62.0/go.mod h1:qywgRrkk8CUzHAezvsBJWGQjrBXHTAgebh8POubonFg=
 golang.org/x/exp v0.0.0-20261210151726-b1bff2ab1152 h1:LXXejFFrndIFdGFpyE3oSRhrBGM+A9g8HC3Vdw61Kq4=
 golang.org/x/exp v0.0.0-20261210151726-b1bff2ab1152/go.mod h1:yQNWZSf4gBbOR5JnOhNe004XISHw2NlzKE9YD4krasM=
 golang.org/x/mod v0.44.0 h1:hg0fDBZ88WVX4qybWUskhnZCKlW/QT+FsC6RL0a8DhQ=
