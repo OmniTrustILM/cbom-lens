@@ -54,6 +54,8 @@ github.com/anchore/go-sync v0.1.2 h1:RDD5RCanrWqhbtBulqPSZpERadUlgcYjpybYzYd3Uk8
 github.com/anchore/go-sync v0.1.2/go.mod h1:grjZH059bCHM6f6jh+Y7VYvX/q8YcjkDJqG6nplHGkE=
 github.com/anchore/stereoscope v0.4.2 h1:tiLX01TpChU4+k1Jlv+uwF5lVdSCJVKuh8hQXl8iqQI=
 github.com/anchore/stereoscope v0.4.2/go.mod h1:Cru29+t2nps1BJxWzAEc4RN9RQI7AAizzoCVM9cheR0=
+github.com/anchore/stereoscope v0.4.3 h1:c7Ka2i97plCDfVN6E9tnO4v+JqknuCCwsZG04D4ffyA=
+github.com/anchore/stereoscope v0.4.3/go.mod h1:TKFciC8/UtQpgN76E4bp2Fynn08cDhTJST7wD0vnySg=
 github.com/andybalholm/brotli v1.3.0 h1:IdkhjSe/+34U+fP7FSR2Q6Poj1hnHUa2GoWmzXJd6qY=
 github.com/andybalholm/brotli v1.3.0/go.mod h1:rzTDkvFWvIrjDXZHkuS16NPggd91W3kUSvPlQ1pLaKY=
 github.com/anmitsu/go-shlex v0.0.0-20200514113438-38f4b401e2be h1:9AeTilPcZAjCFIImctFaOjnTIavg87rW78vTPkQqLI8=
