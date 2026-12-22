@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   test:
-    uses: OmniTrustILM/.github/.github/workflows/containers-test.yml@61ac5227f783a9abbbfaf50a28456ad0c4707970 # main
+    uses: OmniTrustILM/.github/.github/workflows/containers-test.yml@627f65196403f1095be244c3a9b4b2d4ae538da7 # main
     with:
       image: ilm/cbom-lens
       cache-scope: cbom-lens
