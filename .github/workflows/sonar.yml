@@ -1,124 +1,21 @@
 name: Sonar
+run-name: "Sonar: ${{ github.event.workflow_run.head_branch }}, ${{ github.event.workflow_run.display_title }}"
+
 on:
-  workflow_dispatch:
-    inputs:
-      pr_number:   { description: "PR number", required: true }
-      head_sha:    { description: "Head commit SHA", required: true }
-      head_repo:   { description: "Fork repo full_name", required: true }
-      head_branch: { description: "Fork branch", required: true }
-      base_ref:    { description: "Base branch", required: true }
-      run_id:      { description: "Upstream run ID", required: true }
+  workflow_run:
+    workflows: ["Check PR"] # each workflow that hands over files
+    types: [completed]
 
-# What appears in the Actions list
-run-name: >-
-  Sonar • PR #${{ inputs.pr_number }}
-  • ${{ inputs.head_repo }}@${{ inputs.head_branch }}
-  • ${{ inputs.head_sha }}
-
-permissions:
-  contents: read
-  checks: write
-  pull-requests: read
+permissions: {}
 
 jobs:
   sonar:
-    name: Sonar • PR #${{ inputs.pr_number }}
-    runs-on: ubuntu-latest
-    env:
-      PR_NUMBER: ${{ inputs.pr_number }}
-      HEAD_SHA: ${{ inputs.head_sha }}
-      HEAD_REPO: ${{ inputs.head_repo }}
-      PR_BRANCH: ${{ inputs.head_branch }}
-      BASE_BRANCH: ${{ inputs.base_ref }}
-      BASE_REPO_URL: ${{ github.event.repository.clone_url }}
-
-    steps:
-      - name: Generate token
-        id: app_token
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-        with:
-          app-id: ${{ secrets.SONAR_GH_APP_ID }}
-          private-key: ${{ secrets.SONAR_GH_APP_PRIVATE_KEY }}
-
-      - name: Create GitHub Check (in_progress)
-        id: create_check
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          github-token: ${{ steps.app_token.outputs.token }}
-          script: |
-            const check = await github.rest.checks.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              name: `SonarQube Analysis`,
-              head_sha: process.env.HEAD_SHA,
-              status: "in_progress"
-            });
-            core.setOutput("check_id", check.data.id);
-
-      # Analyze the same commit that produced the coverage reports.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ env.HEAD_REPO }}
-          ref: ${{ env.HEAD_SHA }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Fetch base branch
-        run: |
-          git remote add upstream "$BASE_REPO_URL"
-          git fetch --no-tags upstream "refs/heads/${BASE_BRANCH}:refs/remotes/upstream/$BASE_BRANCH"
-          git branch -- "$BASE_BRANCH" "refs/remotes/upstream/$BASE_BRANCH"
-
-      - name: Download coverage report artifact from upstream run
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: coverage-report
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: ${{ inputs.run_id }}
-          path: .
-
-      - name: Download golangci-lint report artifact from upstream run
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: golangci-lint-report
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: ${{ inputs.run_id }}
-          path: .
-
-      - name: SonarCloud Scan
-        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SONAR_TOKEN:  ${{ secrets.SONAR_TOKEN }}
-        with:
-          args: >
-            -Dsonar.scm.revision=${{ env.HEAD_SHA }}
-            -Dsonar.pullrequest.key=${{ env.PR_NUMBER }}
-            -Dsonar.pullrequest.branch=${{ env.PR_BRANCH }}
-            -Dsonar.pullrequest.base=${{ env.BASE_BRANCH }}
-
-      - name: Finalize GitHub Check
-        if: always()
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          CHECK_ID: ${{ steps.create_check.outputs.check_id }}
-          JOB_STATUS: ${{ job.status }}
-        with:
-          github-token: ${{ steps.app_token.outputs.token }}
-          script: |
-            const checkId = Number(process.env.CHECK_ID);
-            const status = process.env.JOB_STATUS;
-            const conclusions = { success: "success", failure: "failure", cancelled: "cancelled" };
-            const conclusion = conclusions[status] || "failure";
-            await github.rest.checks.update({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              check_run_id: checkId,
-              completed_at: new Date().toISOString(),
-              status: "completed",
-              conclusion,
-              output: {
-                title: "SonarQube Analysis Result",
-                summary: `✅ SonarQube analysis concluded with status: **${conclusion}**`,
-              }
-            });
+    uses: OmniTrustILM/.github/.github/workflows/sonar.yml@main
+    permissions:
+      actions: read # download the handed-over files
+      contents: read
+      pull-requests: read # find the pull request
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_GH_APP_ID: ${{ secrets.SONAR_GH_APP_ID }}
+      SONAR_GH_APP_PRIVATE_KEY: ${{ secrets.SONAR_GH_APP_PRIVATE_KEY }}
